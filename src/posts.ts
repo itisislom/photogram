@@ -1,7 +1,8 @@
 import { Env, Post, PostMediaItem, FeedPost, Comment } from './types';
 import { getUserFromRequest } from './auth';
 import { savePostTags, adjustAffinity, adjustTagAffinity, adjustPostEngagementBatch, invalidateRecommendationCaches } from './recommendations';
-import { createNotification, notifyMentionedUsers, removeNotification } from './notifications';
+import { createNotification, extractMentionUsernames, notifyMentionedUsers, removeNotification } from './notifications';
+import { isValidDeezerCoverHash, isValidDeezerTrackId } from './functions/deezer';
 import {
   acquireCooldownAtomic,
   checkContentLength,
@@ -100,6 +101,69 @@ async function purgePublicMediaEdgeCache(keys: string[]): Promise<void> {
       }
     }
   } catch {}
+}
+
+function parsePostMusicFromForm(form: FormData): {
+  ok: true;
+  music_id: string | null;
+  music_title: string | null;
+  music_artist: string | null;
+  music_cover: string | null;
+  music_start: number | null;
+  music_end: number | null;
+} | { ok: false; error: string } {
+  const rawId = typeof form.get('music_id') === 'string' ? (form.get('music_id') as string).trim() : '';
+  if (!rawId) {
+    return {
+      ok: true,
+      music_id: null,
+      music_title: null,
+      music_artist: null,
+      music_cover: null,
+      music_start: null,
+      music_end: null,
+    };
+  }
+  if (!isValidDeezerTrackId(rawId)) {
+    return { ok: false, error: 'Некорректный идентификатор трека' };
+  }
+  const rawTitle = typeof form.get('music_title') === 'string' ? (form.get('music_title') as string).trim().slice(0, 120) : '';
+  const rawArtist = typeof form.get('music_artist') === 'string' ? (form.get('music_artist') as string).trim().slice(0, 100) : '';
+  if (!rawTitle || !rawArtist) {
+    return { ok: false, error: 'Некорректные метаданные трека' };
+  }
+  const rawCover = typeof form.get('music_cover') === 'string' ? (form.get('music_cover') as string).trim().toLowerCase() : '';
+  const cover = rawCover && isValidDeezerCoverHash(rawCover) ? rawCover : null;
+
+  const rawStart = typeof form.get('music_start') === 'string' ? (form.get('music_start') as string).trim() : '';
+  const rawEnd = typeof form.get('music_end') === 'string' ? (form.get('music_end') as string).trim() : '';
+  let musicStart: number | null = null;
+  let musicEnd: number | null = null;
+  if (rawStart !== '' || rawEnd !== '') {
+    const sNum = Number(rawStart);
+    const eNum = Number(rawEnd);
+    if (
+      !Number.isFinite(sNum) ||
+      !Number.isFinite(eNum) ||
+      sNum < 0 ||
+      eNum > 31 ||
+      eNum - sNum < 4.9
+    ) {
+      return { ok: false, error: 'Некорректный отрезок музыки (минимум 5 секунд)' };
+    }
+    musicStart = Math.round(sNum * 100) / 100;
+    musicEnd = Math.round(eNum * 100) / 100;
+  }
+
+  return {
+    ok: true,
+    music_id: rawId,
+    music_title: rawTitle,
+    music_artist: rawArtist,
+    music_cover: cover,
+    music_start: musicStart,
+    music_end: musicEnd,
+  };
 }
 
 function jsonResponse(body: Record<string, unknown>, status: number): Response {
@@ -271,13 +335,17 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
     });
   }
 
+  const captionRaw = typeof form.get('caption') === 'string' ? (form.get('caption') as string) : '';
+  const caption = captionRaw.trim().slice(0, MAX_CAPTION_LEN);
+  const musicParsed = parsePostMusicFromForm(form);
+  if (!musicParsed.ok) {
+    return jsonError(musicParsed.error, 400);
+  }
+
   const cdAllowed = await acquireCooldownAtomic(env, `post:cd:${currentUser.id}`, 10);
   if (!cdAllowed) {
     return jsonError('Слишком часто. Публиковать можно не чаще одного раза в 10 секунд', 429);
   }
-
-  const captionRaw = typeof form.get('caption') === 'string' ? (form.get('caption') as string) : '';
-  const caption = captionRaw.trim().slice(0, MAX_CAPTION_LEN);
 
   const STOP_WORDS_18_PLUS = /(18\+|nsfw|nude|onlyfans|нюдс|интим|порно|секс|эротика|сиськи|писька|член|вагина|дикпик)/i;
   const isSensitive = STOP_WORDS_18_PLUS.test(caption) ? 1 : 0;
@@ -337,9 +405,23 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
   const cover = savedMedia[0];
   try {
     const result = await env.DB.prepare(
-      'INSERT INTO posts (user_id, image_key, image_width, image_height, caption, skin_score, is_sensitive, reports_count) VALUES (?, ?, ?, ?, ?, ?, ?, 0)',
+      'INSERT INTO posts (user_id, image_key, image_width, image_height, caption, skin_score, is_sensitive, reports_count, music_id, music_title, music_artist, music_cover, music_start, music_end) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)',
     )
-      .bind(currentUser.id, cover.image_key, cover.image_width || 0, cover.image_height || 0, caption, skinScore, isSensitive)
+      .bind(
+        currentUser.id,
+        cover.image_key,
+        cover.image_width || 0,
+        cover.image_height || 0,
+        caption,
+        skinScore,
+        isSensitive,
+        musicParsed.music_id,
+        musicParsed.music_title,
+        musicParsed.music_artist,
+        musicParsed.music_cover,
+        musicParsed.music_start,
+        musicParsed.music_end,
+      )
       .run();
 
     const newPostId = result.meta?.last_row_id;
@@ -389,6 +471,492 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
     } catch { }
     return jsonError('Ошибка сохранения публикации в базе данных', 500);
   }
+}
+
+export interface EditablePostData {
+  id: number;
+  caption: string;
+  media: PostMediaItem[];
+  music?: {
+    id: string;
+    title: string;
+    artist: string;
+    cover_hash: string;
+    start?: number | null;
+    end?: number | null;
+  } | null;
+}
+
+export async function getEditablePostForUser(
+  env: Env,
+  postId: number,
+  userId: number,
+): Promise<EditablePostData | null> {
+  if (!Number.isInteger(postId) || postId <= 0 || !Number.isInteger(userId) || userId <= 0) {
+    return null;
+  }
+  const post = await env.DB.prepare(
+    'SELECT id, user_id, image_key, COALESCE(image_width, 0) AS image_width, COALESCE(image_height, 0) AS image_height, COALESCE(caption, \'\') AS caption, music_id, music_title, music_artist, music_cover, music_start, music_end FROM posts WHERE id = ?',
+  )
+    .bind(postId)
+    .first<Post>();
+  if (!post || Number(post.user_id) !== Number(userId)) {
+    return null;
+  }
+  await attachPostMedia(env, [post]);
+  const media: PostMediaItem[] =
+    post.media && post.media.length > 0
+      ? post.media
+      : [
+          {
+            image_key: post.image_key,
+            image_width: Number(post.image_width) || 0,
+            image_height: Number(post.image_height) || 0,
+            position: 0,
+          },
+        ];
+  const music = post.music_id && post.music_title && post.music_artist
+    ? {
+        id: String(post.music_id),
+        title: String(post.music_title),
+        artist: String(post.music_artist),
+        cover_hash: String(post.music_cover || ''),
+        start: post.music_start !== null && post.music_start !== undefined ? Number(post.music_start) : null,
+        end: post.music_end !== null && post.music_end !== undefined ? Number(post.music_end) : null,
+      }
+    : null;
+  return {
+    id: Number(post.id),
+    caption: String(post.caption || ''),
+    media,
+    music,
+  };
+}
+
+export async function handleUpdatePost(request: Request, env: Env): Promise<Response> {
+  const currentUser = await getUserFromRequest(env, request);
+  if (!currentUser) return jsonError('Необходима авторизация', 401);
+
+  const allowed = await consumeRateLimitAtomic(env, `post:edit:${currentUser.id}`, 30, 60);
+  if (!allowed) {
+    return jsonError('Слишком много запросов. Подождите несколько секунд', 429);
+  }
+
+  if (!checkContentLength(request, MAX_CAROUSEL_TOTAL_SIZE + 131072)) {
+    return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
+  }
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return jsonError('Неверный формат запроса', 400);
+  }
+
+  const postId = parsePositiveId(form.get('post_id'));
+  if (!postId) {
+    return jsonError('Идентификатор публикации не указан', 400);
+  }
+
+  const post = await env.DB.prepare(
+    'SELECT id, user_id, image_key, COALESCE(image_width, 0) AS image_width, COALESCE(image_height, 0) AS image_height, COALESCE(caption, \'\') AS caption FROM posts WHERE id = ?',
+  )
+    .bind(postId)
+    .first<Post>();
+
+  if (!post) {
+    return jsonError('Публикация не найдена', 404);
+  }
+
+  if (Number(post.user_id) !== Number(currentUser.id)) {
+    return jsonError('Нет прав на редактирование этой публикации', 403);
+  }
+
+  const existingMediaMap = new Map<string, { image_key: string; image_width: number; image_height: number }>();
+  try {
+    const mediaRows = await env.DB.prepare(
+      'SELECT image_key, COALESCE(image_width, 0) AS image_width, COALESCE(image_height, 0) AS image_height FROM post_media WHERE post_id = ? ORDER BY position ASC',
+    )
+      .bind(postId)
+      .all<{ image_key: string; image_width: number; image_height: number }>();
+    for (const r of mediaRows.results || []) {
+      if (r.image_key) {
+        existingMediaMap.set(r.image_key, {
+          image_key: r.image_key,
+          image_width: Number(r.image_width) || 0,
+          image_height: Number(r.image_height) || 0,
+        });
+      }
+    }
+  } catch {}
+  if (post.image_key && !existingMediaMap.has(post.image_key)) {
+    existingMediaMap.set(post.image_key, {
+      image_key: post.image_key,
+      image_width: Number(post.image_width) || 0,
+      image_height: Number(post.image_height) || 0,
+    });
+  }
+
+  const rawPlan = form.get('media_plan');
+  if (typeof rawPlan !== 'string' || rawPlan.length === 0 || rawPlan.length > 16384) {
+    return jsonError('Неверный список изображений публикации', 400);
+  }
+
+  let parsedPlan: unknown;
+  try {
+    parsedPlan = JSON.parse(rawPlan);
+  } catch {
+    return jsonError('Неверный формат списка изображений', 400);
+  }
+
+  if (!Array.isArray(parsedPlan) || parsedPlan.length < 1 || parsedPlan.length > MAX_CAROUSEL_ITEMS) {
+    return jsonError(`Допустимо от 1 до ${MAX_CAROUSEL_ITEMS} фото в одной публикации`, 400);
+  }
+
+  type ResolvedSlide =
+    | {
+        kind: 'existing';
+        image_key: string;
+        width: number;
+        height: number;
+      }
+    | {
+        kind: 'new';
+        bytes: Uint8Array;
+        mime: string;
+        ext: string;
+        width: number;
+        height: number;
+        thumbBytes: Uint8Array | null;
+        fullBytes: Uint8Array | null;
+      };
+
+  const resolvedSlides: ResolvedSlide[] = [];
+  const usedExistingKeys = new Set<string>();
+  const usedFileIndices = new Set<number>();
+  let totalBytes = 0;
+
+  for (let i = 0; i < parsedPlan.length; i++) {
+    const entry = parsedPlan[i] as Record<string, unknown> | null;
+    if (!entry || typeof entry !== 'object') {
+      return jsonError('Неверный элемент списка изображений', 400);
+    }
+    if (entry.kind === 'existing') {
+      const key = typeof entry.key === 'string' ? entry.key.trim() : '';
+      const existing = key ? existingMediaMap.get(key) : undefined;
+      if (!existing || usedExistingKeys.has(key)) {
+        return jsonError('Указано недопустимое существующее изображение', 400);
+      }
+      usedExistingKeys.add(key);
+      resolvedSlides.push({
+        kind: 'existing',
+        image_key: existing.image_key,
+        width: existing.image_width,
+        height: existing.image_height,
+      });
+    } else if (entry.kind === 'new') {
+      const fileIdx = Number(entry.file_index);
+      if (!Number.isInteger(fileIdx) || fileIdx < 0 || fileIdx >= MAX_CAROUSEL_ITEMS || usedFileIndices.has(fileIdx)) {
+        return jsonError('Неверный индекс загружаемого изображения', 400);
+      }
+      usedFileIndices.add(fileIdx);
+      const mainFile = form.get(`image_${fileIdx}`);
+      if (!mainFile || typeof mainFile === 'string') {
+        return jsonError('Не все изображения карусели переданы', 400);
+      }
+      if (mainFile.size <= 0 || mainFile.size > MAX_POST_IMAGE_SIZE) {
+        return jsonError('Максимальный размер фото — 5 МБ', 400);
+      }
+      const bytes = new Uint8Array(await mainFile.arrayBuffer());
+      if (bytes.byteLength <= 0 || bytes.byteLength > MAX_POST_IMAGE_SIZE) {
+        return jsonError('Максимальный размер фото — 5 МБ', 400);
+      }
+      totalBytes += bytes.byteLength;
+      if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
+        return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
+      }
+      const detected = validateImageBytes(bytes);
+      if (!detected) {
+        return jsonError('Разрешены только форматы JPEG, PNG, WEBP', 400);
+      }
+      if (!isValidPostAspect(detected.width, detected.height)) {
+        return jsonError('Недопустимые пропорции изображения (поддерживаются от 9:16 до 1.91:1)', 400);
+      }
+
+      let thumbBytes: Uint8Array | null = null;
+      let fullBytes: Uint8Array | null = null;
+
+      if (i === 0) {
+        const tf = form.get('image_thumb_0') || form.get(`image_thumb_${fileIdx}`);
+        if (tf && typeof tf !== 'string') {
+          if (tf.size <= 0 || tf.size > MAX_THUMB_IMAGE_SIZE) {
+            return jsonError('Неверный размер миниатюры изображения', 400);
+          }
+          const tb = new Uint8Array(await tf.arrayBuffer());
+          totalBytes += tb.byteLength;
+          if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
+            return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
+          }
+          const detThumb = validateImageBytes(tb, 512);
+          if (!detThumb || detThumb.ext !== 'webp' || !isValidPostAspect(detThumb.width, detThumb.height)) {
+            return jsonError('Неверный формат миниатюры изображения', 400);
+          }
+          thumbBytes = tb;
+        }
+      }
+
+      const ff = form.get(`image_full_${fileIdx}`);
+      if (ff && typeof ff !== 'string') {
+        if (ff.size <= 0 || ff.size > MAX_FULL_IMAGE_SIZE) {
+          return jsonError('Неверный размер полной версии изображения', 400);
+        }
+        const fb = new Uint8Array(await ff.arrayBuffer());
+        totalBytes += fb.byteLength;
+        if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
+          return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
+        }
+        const detFull = validateImageBytes(fb, 2048);
+        if (!detFull || detFull.ext !== 'webp' || !isValidPostAspect(detFull.width, detFull.height)) {
+          return jsonError('Неверный формат полной версии изображения', 400);
+        }
+        fullBytes = fb;
+      }
+
+      resolvedSlides.push({
+        kind: 'new',
+        bytes,
+        mime: detected.mime,
+        ext: detected.ext,
+        width: detected.width,
+        height: detected.height,
+        thumbBytes,
+        fullBytes,
+      });
+    } else {
+      return jsonError('Неверный тип элемента изображения', 400);
+    }
+  }
+
+  let firstRatio = 0;
+  for (let i = 0; i < resolvedSlides.length; i++) {
+    const s = resolvedSlides[i];
+    if (s.width > 0 && s.height > 0) {
+      const ratio = s.width / s.height;
+      if (i === 0) {
+        firstRatio = ratio;
+      } else if (firstRatio > 0 && Math.abs(ratio - firstRatio) > MAX_CAROUSEL_ASPECT_DIFF) {
+        return jsonError('Все фото в карусели должны соответствовать формату первого фото', 400);
+      }
+    }
+  }
+
+  let existingCoverThumbBytes: Uint8Array | null = null;
+  let existingCoverThumbKey: string | null = null;
+  if (resolvedSlides[0].kind === 'existing') {
+    const ctf = form.get('cover_thumb');
+    const derived = derivePostVariantKeys(resolvedSlides[0].image_key);
+    if (ctf && typeof ctf !== 'string' && derived.thumbKey) {
+      if (ctf.size <= 0 || ctf.size > MAX_THUMB_IMAGE_SIZE) {
+        return jsonError('Неверный размер миниатюры изображения', 400);
+      }
+      const tb = new Uint8Array(await ctf.arrayBuffer());
+      totalBytes += tb.byteLength;
+      if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
+        return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
+      }
+      const detThumb = validateImageBytes(tb, 512);
+      if (!detThumb || detThumb.ext !== 'webp' || !isValidPostAspect(detThumb.width, detThumb.height)) {
+        return jsonError('Неверный формат миниатюры изображения', 400);
+      }
+      existingCoverThumbBytes = tb;
+      existingCoverThumbKey = derived.thumbKey;
+    }
+  }
+
+  const captionRaw = typeof form.get('caption') === 'string' ? (form.get('caption') as string) : '';
+  const caption = captionRaw.trim().slice(0, MAX_CAPTION_LEN);
+  const musicParsed = parsePostMusicFromForm(form);
+  if (!musicParsed.ok) {
+    return jsonError(musicParsed.error, 400);
+  }
+  const STOP_WORDS_18_PLUS = /(18\+|nsfw|nude|onlyfans|нюдс|интим|порно|секс|эротика|сиськи|писька|член|вагина|дикпик)/i;
+  const isSensitive = STOP_WORDS_18_PLUS.test(caption) ? 1 : 0;
+
+  const uploadedNewKeys: string[] = [];
+  const putTasks: Promise<unknown>[] = [];
+  const finalMedia: PostMediaItem[] = [];
+  const stamp = Date.now();
+  const groupUid = crypto.randomUUID().slice(0, 8);
+
+  for (let i = 0; i < resolvedSlides.length; i++) {
+    const s = resolvedSlides[i];
+    if (s.kind === 'existing') {
+      finalMedia.push({
+        image_key: s.image_key,
+        image_width: s.width,
+        image_height: s.height,
+        position: i,
+      });
+    } else {
+      const suffix = i === 0 ? '' : `_m${i}`;
+      const baseKey = `posts/${currentUser.id}_${stamp}_${groupUid}${suffix}`;
+      const imageKey = `${baseKey}.${s.ext}`;
+      const thumbKey = i === 0 && s.ext === 'webp' && s.thumbBytes ? `${baseKey}_thumb.webp` : null;
+      const fullKey = s.ext === 'webp' && s.fullBytes ? `${baseKey}_full.webp` : null;
+
+      uploadedNewKeys.push(imageKey);
+      putTasks.push(
+        env.STORAGE.put(imageKey, s.bytes, {
+          httpMetadata: { contentType: s.mime, cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
+        }),
+      );
+      if (thumbKey && s.thumbBytes) {
+        uploadedNewKeys.push(thumbKey);
+        putTasks.push(
+          env.STORAGE.put(thumbKey, s.thumbBytes, {
+            httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
+          }),
+        );
+      }
+      if (fullKey && s.fullBytes) {
+        uploadedNewKeys.push(fullKey);
+        putTasks.push(
+          env.STORAGE.put(fullKey, s.fullBytes, {
+            httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
+          }),
+        );
+      }
+      finalMedia.push({
+        image_key: imageKey,
+        image_width: s.width,
+        image_height: s.height,
+        position: i,
+      });
+    }
+  }
+
+  if (existingCoverThumbKey && existingCoverThumbBytes) {
+    putTasks.push(
+      env.STORAGE.put(existingCoverThumbKey, existingCoverThumbBytes, {
+        httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
+      }),
+    );
+  }
+
+  if (putTasks.length > 0) {
+    await Promise.all(putTasks);
+  }
+
+  const cover = finalMedia[0];
+  const editedAtIso = new Date().toISOString();
+  try {
+    await env.DB.prepare(
+      "UPDATE posts SET image_key = ?, image_width = ?, image_height = ?, caption = ?, is_sensitive = ?, music_id = ?, music_title = ?, music_artist = ?, music_cover = ?, music_start = ?, music_end = ?, edited_at = datetime('now') WHERE id = ? AND user_id = ?",
+    )
+      .bind(
+        cover.image_key,
+        cover.image_width || 0,
+        cover.image_height || 0,
+        caption,
+        isSensitive,
+        musicParsed.music_id,
+        musicParsed.music_title,
+        musicParsed.music_artist,
+        musicParsed.music_cover,
+        musicParsed.music_start,
+        musicParsed.music_end,
+        postId,
+        currentUser.id,
+      )
+      .run();
+
+    await env.DB.prepare('DELETE FROM post_media WHERE post_id = ?').bind(postId).run();
+    if (finalMedia.length > 1) {
+      const valueClauses = finalMedia.map(() => '(?, ?, ?, ?, ?)').join(', ');
+      const bindVals: Array<number | string> = [];
+      for (const m of finalMedia) {
+        bindVals.push(postId, m.image_key, m.image_width || 0, m.image_height || 0, m.position);
+      }
+      await env.DB.prepare(
+        `INSERT INTO post_media (post_id, image_key, image_width, image_height, position) VALUES ${valueClauses}`,
+      )
+        .bind(...bindVals)
+        .run();
+    }
+
+    await env.DB.prepare('DELETE FROM post_tags WHERE post_id = ?').bind(postId).run();
+    if (caption) {
+      await savePostTags(env, postId, caption);
+      const prevMentions = extractMentionUsernames(String(post.caption || ''));
+      const nextMentions = extractMentionUsernames(caption);
+      const prevSet = new Set(prevMentions);
+      const addedMentions = nextMentions.filter((m) => !prevSet.has(m));
+      if (addedMentions.length > 0) {
+        let excludeIds: number[] = [];
+        if (prevMentions.length > 0) {
+          try {
+            const ph = prevMentions.map((_, idx) => `?${idx + 1}`).join(', ');
+            const prevRows = await env.DB.prepare(
+              `SELECT id FROM users WHERE LOWER(username) IN (${ph})`,
+            )
+              .bind(...prevMentions)
+              .all<{ id: number }>();
+            excludeIds = (prevRows.results || []).map((r) => Number(r.id)).filter((id) => id > 0);
+          } catch {}
+        }
+        await notifyMentionedUsers(env, {
+          text: caption,
+          actorId: currentUser.id,
+          postId,
+          excludeUserIds: excludeIds,
+        });
+      }
+    }
+
+    await invalidateRecommendationCaches({ postChanged: true });
+  } catch {
+    if (uploadedNewKeys.length > 0) {
+      try {
+        await Promise.all(uploadedNewKeys.map((k) => env.STORAGE.delete(k).catch(() => {})));
+      } catch {}
+    }
+    return jsonError('Ошибка сохранения изменений публикации', 500);
+  }
+
+  const keptKeys = new Set(finalMedia.map((m) => m.image_key));
+  const keysToDeleteSet = new Set<string>();
+  for (const oldKey of existingMediaMap.keys()) {
+    if (!keptKeys.has(oldKey)) {
+      keysToDeleteSet.add(oldKey);
+      const { thumbKey, fullKey } = derivePostVariantKeys(oldKey);
+      if (thumbKey) keysToDeleteSet.add(thumbKey);
+      if (fullKey) keysToDeleteSet.add(fullKey);
+    }
+  }
+  const keysToDelete = Array.from(keysToDeleteSet);
+  if (keysToDelete.length > 0) {
+    try {
+      await Promise.all(keysToDelete.map((k) => env.STORAGE.delete(k).catch(() => {})));
+    } catch {}
+    await purgePublicMediaEdgeCache(keysToDelete);
+  }
+  if (existingCoverThumbKey) {
+    await purgePublicMediaEdgeCache([existingCoverThumbKey]);
+  }
+
+  return jsonResponse(
+    {
+      success: true,
+      post_id: postId,
+      image_key: cover.image_key,
+      image_width: cover.image_width,
+      image_height: cover.image_height,
+      caption,
+      edited_at: editedAtIso,
+      media: finalMedia.length > 1 ? finalMedia : undefined,
+    },
+    200,
+  );
 }
 
 export async function handleDeletePost(request: Request, env: Env): Promise<Response> {
@@ -552,7 +1120,8 @@ export async function getFeedPosts(env: Env, viewerId: number): Promise<FeedPost
       `SELECT p.id, p.user_id, p.image_key,
               COALESCE(p.image_width, 0) AS image_width,
               COALESCE(p.image_height, 0) AS image_height,
-              p.caption, p.created_at,
+              p.caption, p.created_at, p.edited_at,
+              p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
               COALESCE(p.shares_count, 0) AS shares_count,
               u.username, u.display_name, u.avatar_key, u.is_verified,
               (SELECT COUNT(*) FROM likes WHERE post_id = p.id) AS likes_count,

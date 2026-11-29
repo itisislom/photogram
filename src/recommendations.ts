@@ -214,7 +214,7 @@ async function hydratePostsByIds(
   const placeholders = cleanIds.map((_, idx) => `?${idx + 2}`).join(', ');
   const res = await env.DB.prepare(
     `WITH target_posts AS (
-       SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
+       SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, p.edited_at, p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end, COALESCE(p.shares_count, 0) AS shares_count
        FROM posts p
        WHERE p.id IN (${placeholders})
          AND (p.reports_count IS NULL OR p.reports_count < 5)
@@ -231,7 +231,7 @@ async function hydratePostsByIds(
        JOIN target_posts tp ON tp.id = c.post_id
        GROUP BY c.post_id
      )
-     SELECT tp.id, tp.user_id, tp.image_key, tp.image_width, tp.image_height, tp.caption, tp.created_at, tp.shares_count,
+     SELECT tp.id, tp.user_id, tp.image_key, tp.image_width, tp.image_height, tp.caption, tp.created_at, tp.edited_at, tp.music_id, tp.music_title, tp.music_artist, tp.music_cover, tp.music_start, tp.music_end, tp.shares_count,
             u.username, u.display_name, u.avatar_key, u.is_verified,
             COALESCE(pl.likes_count, 0) AS likes_count,
             COALESCE(pc.comments_count, 0) AS comments_count,
@@ -257,6 +257,13 @@ async function hydratePostsByIds(
       image_height: Number(p.image_height) || 0,
       caption: p.caption,
       created_at: p.created_at,
+      edited_at: p.edited_at || null,
+      music_id: p.music_id || null,
+      music_title: p.music_title || null,
+      music_artist: p.music_artist || null,
+      music_cover: p.music_cover || null,
+      music_start: p.music_start !== null && p.music_start !== undefined ? Number(p.music_start) : null,
+      music_end: p.music_end !== null && p.music_end !== undefined ? Number(p.music_end) : null,
       username: p.username,
       display_name: p.display_name,
       avatar_key: p.avatar_key,
@@ -951,7 +958,7 @@ export async function getPersonalizedExplore(
       const postRows = beforeId > 0
         ? await env.DB.prepare(
             `WITH candidate_posts AS (
-               SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
+               SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, p.edited_at, p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end, COALESCE(p.shares_count, 0) AS shares_count
                FROM posts p
                WHERE (p.reports_count IS NULL OR p.reports_count < 5)
                  AND p.id < ?2
@@ -970,7 +977,7 @@ export async function getPersonalizedExplore(
                JOIN candidate_posts cp ON cp.id = c.post_id
                GROUP BY c.post_id
              )
-             SELECT cp.id, cp.user_id, cp.image_key, cp.image_width, cp.image_height, cp.caption, cp.created_at, cp.shares_count,
+             SELECT cp.id, cp.user_id, cp.image_key, cp.image_width, cp.image_height, cp.caption, cp.created_at, cp.edited_at, cp.music_id, cp.music_title, cp.music_artist, cp.music_cover, cp.music_start, cp.music_end, cp.shares_count,
                     u.username, u.display_name, u.avatar_key AS author_avatar_key, u.is_verified,
                     COALESCE(pl.likes_count, 0) AS likes_count,
                     COALESCE(pc.comments_count, 0) AS comments_count,
@@ -986,7 +993,7 @@ export async function getPersonalizedExplore(
           ).bind(viewerId, beforeId, fetchLimit).all<any>()
         : await env.DB.prepare(
             `WITH candidate_posts AS (
-               SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
+               SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, p.edited_at, p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end, COALESCE(p.shares_count, 0) AS shares_count
                FROM posts p
                WHERE (p.reports_count IS NULL OR p.reports_count < 5)
                ORDER BY p.id DESC
@@ -1004,7 +1011,7 @@ export async function getPersonalizedExplore(
                JOIN candidate_posts cp ON cp.id = c.post_id
                GROUP BY c.post_id
              )
-             SELECT cp.id, cp.user_id, cp.image_key, cp.image_width, cp.image_height, cp.caption, cp.created_at, cp.shares_count,
+             SELECT cp.id, cp.user_id, cp.image_key, cp.image_width, cp.image_height, cp.caption, cp.created_at, cp.edited_at, cp.music_id, cp.music_title, cp.music_artist, cp.music_cover, cp.music_start, cp.music_end, cp.shares_count,
                     u.username, u.display_name, u.avatar_key AS author_avatar_key, u.is_verified,
                     COALESCE(pl.likes_count, 0) AS likes_count,
                     COALESCE(pc.comments_count, 0) AS comments_count,
@@ -1030,6 +1037,13 @@ export async function getPersonalizedExplore(
         image_height: Number(p.image_height) || 0,
         caption: p.caption,
         created_at: p.created_at,
+      edited_at: p.edited_at || null,
+      music_id: p.music_id || null,
+      music_title: p.music_title || null,
+      music_artist: p.music_artist || null,
+      music_cover: p.music_cover || null,
+      music_start: p.music_start !== null && p.music_start !== undefined ? Number(p.music_start) : null,
+      music_end: p.music_end !== null && p.music_end !== undefined ? Number(p.music_end) : null,
         username: p.username,
         display_name: p.display_name,
         author_avatar_key: p.author_avatar_key,
@@ -1185,7 +1199,7 @@ export async function getRelatedPosts(env: Env, postId: number, viewerId: number
 
     const rows = await env.DB.prepare(
       `WITH candidate_posts AS (
-         SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
+         SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, p.edited_at, p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end, COALESCE(p.shares_count, 0) AS shares_count
          FROM posts p
          WHERE p.id != ?1
            AND (p.reports_count IS NULL OR p.reports_count < 5)
@@ -1230,7 +1244,7 @@ export async function getRelatedPosts(env: Env, postId: number, viewerId: number
          JOIN candidate_posts cp ON cp.id = c.post_id
          GROUP BY c.post_id
        )
-       SELECT cp.id, cp.user_id, cp.image_key, cp.image_width, cp.image_height, cp.caption, cp.created_at, cp.shares_count,
+       SELECT cp.id, cp.user_id, cp.image_key, cp.image_width, cp.image_height, cp.caption, cp.created_at, cp.edited_at, cp.music_id, cp.music_title, cp.music_artist, cp.music_cover, cp.music_start, cp.music_end, cp.shares_count,
               u.username, u.display_name, u.avatar_key AS author_avatar_key, u.is_verified,
               COALESCE(pl.likes_count, 0) AS likes_count,
               COALESCE(pc.comments_count, 0) AS comments_count,
@@ -1260,6 +1274,13 @@ export async function getRelatedPosts(env: Env, postId: number, viewerId: number
       image_height: Number(p.image_height) || 0,
       caption: p.caption,
       created_at: p.created_at,
+      edited_at: p.edited_at || null,
+      music_id: p.music_id || null,
+      music_title: p.music_title || null,
+      music_artist: p.music_artist || null,
+      music_cover: p.music_cover || null,
+      music_start: p.music_start !== null && p.music_start !== undefined ? Number(p.music_start) : null,
+      music_end: p.music_end !== null && p.music_end !== undefined ? Number(p.music_end) : null,
       username: p.username,
       display_name: p.display_name,
       avatar_key: p.author_avatar_key,

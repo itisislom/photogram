@@ -1,10 +1,13 @@
 import { User } from '../types';
-import { layout, esc, safeJsonForScript } from './layout';
+import { EditablePostData } from '../posts';
+import { layout, esc, safeJsonForScript, postMediaUrl } from './layout';
 import { SEND_COMMENT_ICON } from './commentsModal';
+import { MUSIC_NOTE_ICON, renderChooseMusicHtml, renderChooseMusicScript } from './choosemusic';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 
 const BACK_ARROW_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>`;
+const CHECK_SAVE_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
 const UPLOAD_ICON = `<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>`;
 const ZOOM_OUT_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
 const ZOOM_IN_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
@@ -18,11 +21,36 @@ const GALLERY_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none
 export function publishPostPage(
   currentUser: User,
   t: Translations = ru,
-  theme?: string
+  theme?: string,
+  editPost?: EditablePostData
 ): string {
+  const isEditMode = Boolean(editPost && editPost.id > 0);
+  const pageTitle = isEditMode ? t.post.editPostTitle : t.post.newPostTitle;
+  const actionBtnLabel = isEditMode ? t.post.saveChanges : t.post.publishBtn;
+  const actionBusyLabel = isEditMode ? t.post.saving : t.post.publishing;
+  const actionIcon = isEditMode ? CHECK_SAVE_ICON : SEND_COMMENT_ICON;
+  const initialCaption = isEditMode && editPost ? String(editPost.caption || '') : '';
+
+  const editPayload = isEditMode && editPost
+    ? {
+        id: editPost.id,
+        caption: initialCaption,
+        media: editPost.media.map((m) => ({
+          key: m.image_key,
+          url: postMediaUrl(m.image_key, 'full'),
+          width: m.image_width || 0,
+          height: m.image_height || 0,
+        })),
+        music: editPost.music || null,
+      }
+    : null;
+
   const clientI18n = safeJsonForScript({
-    publishBtn: t.post.publishBtn,
-    publishing: t.post.publishing,
+    isEditMode,
+    editPost: editPayload,
+    publishBtn: actionBtnLabel,
+    publishing: actionBusyLabel,
+    postUpdated: t.post.postUpdated,
     networkError: t.common.networkError,
     errInvalidImage: t.messages.errInvalidImage,
     carouselMaxError: t.post.carouselMaxError,
@@ -34,13 +62,18 @@ export function publishPostPage(
   const body = `
 <div class="app-layout publishpost-layout">
   <header class="publishpost-top-bar">
-    <a href="/feed" class="publishpost-back-btn" id="publishBackBtn" aria-label="${esc(t.post.back)}">
+    <a href="${isEditMode ? `/u/${encodeURIComponent(currentUser.username)}` : '/feed'}" class="publishpost-back-btn" id="publishBackBtn" aria-label="${esc(t.post.back)}">
       ${BACK_ARROW_ICON}
     </a>
-    <h1 class="publishpost-title">${esc(t.post.newPostTitle)}</h1>
-    <button type="submit" form="publishPostForm" class="publishpost-submit-btn" id="submitPostBtn" aria-label="${esc(t.post.publishBtn)}" title="${esc(t.post.publishBtn)}" disabled>
-      ${SEND_COMMENT_ICON}
-    </button>
+    <h1 class="publishpost-title">${esc(pageTitle)}</h1>
+    <div class="publishpost-top-actions">
+      <button type="button" class="publishpost-music-btn" id="postMusicBtn" aria-label="${esc(t.post.addMusic)}" title="${esc(t.post.addMusic)}">
+        ${MUSIC_NOTE_ICON}
+      </button>
+      <button type="submit" form="publishPostForm" class="publishpost-submit-btn" id="submitPostBtn" aria-label="${esc(actionBtnLabel)}" title="${esc(actionBtnLabel)}" disabled>
+        ${actionIcon}
+      </button>
+    </div>
   </header>
 
   <main class="publishpost-container">
@@ -123,12 +156,23 @@ export function publishPostPage(
       <div class="publishpost-body">
         <div class="publishpost-error" id="publishPostError" role="alert"></div>
 
+        <div class="publishpost-music-chip" id="postMusicChip" style="display:none;">
+          <button type="button" class="publishpost-music-chip-main" id="postMusicChipMain">
+            <span class="publishpost-music-chip-cover" id="postMusicChipCover">${MUSIC_NOTE_ICON}</span>
+            <span class="publishpost-music-chip-meta">
+              <span class="publishpost-music-chip-title" id="postMusicChipTitle"></span>
+              <span class="publishpost-music-chip-artist" id="postMusicChipArtist"></span>
+            </span>
+          </button>
+          <button type="button" class="publishpost-music-chip-remove" id="postMusicRemoveBtn" aria-label="${esc(t.post.removeMusic)}" title="${esc(t.post.removeMusic)}">×</button>
+        </div>
+
         <div class="post-caption-block">
           <div class="post-caption-header">
             <label for="postCaptionInput" class="post-caption-label">${esc(t.post.captionLabel)}</label>
-            <span class="post-caption-counter" id="postCaptionCounter">0 / 1000</span>
+            <span class="post-caption-counter" id="postCaptionCounter">${initialCaption.length} / 1000</span>
           </div>
-          <textarea id="postCaptionInput" name="caption" maxlength="1000" rows="4" class="post-caption-textarea" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="${esc(t.post.captionPlaceholder)}"></textarea>
+          <textarea id="postCaptionInput" name="caption" maxlength="1000" rows="4" class="post-caption-textarea" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="${esc(t.post.captionPlaceholder)}">${esc(initialCaption)}</textarea>
         </div>
       </div>
     </form>
@@ -152,9 +196,11 @@ export function publishPostPage(
       <button type="button" class="add-source-cancel" id="addSourceCancelBtn">${esc(t.common.cancel)}</button>
     </div>
   </div>
+  ${renderChooseMusicHtml(t)}
 </div>`;
 
   const script = `
+${renderChooseMusicScript(t)}
 (function() {
   var i18n = ${clientI18n};
   var backBtn = document.getElementById('publishBackBtn');
@@ -189,6 +235,86 @@ export function publishPostPage(
   var MAX_SLIDES = 10;
   var MIN_IG_ASPECT = 9 / 16;
   var MAX_IG_ASPECT = 1.91;
+  var isEditMode = Boolean(i18n.isEditMode && i18n.editPost && i18n.editPost.id);
+  var initialCoverKey = isEditMode && i18n.editPost.media && i18n.editPost.media[0] ? String(i18n.editPost.media[0].key || '') : '';
+  var postMusicBtn = document.getElementById('postMusicBtn');
+  var postMusicChip = document.getElementById('postMusicChip');
+  var postMusicChipMain = document.getElementById('postMusicChipMain');
+  var postMusicChipCover = document.getElementById('postMusicChipCover');
+  var postMusicChipTitle = document.getElementById('postMusicChipTitle');
+  var postMusicChipArtist = document.getElementById('postMusicChipArtist');
+  var postMusicRemoveBtn = document.getElementById('postMusicRemoveBtn');
+  var selectedMusic = (isEditMode && i18n.editPost && i18n.editPost.music && i18n.editPost.music.id) ? i18n.editPost.music : null;
+
+  function formatMusicRangeLabel(m) {
+    if (!m || typeof m.start !== 'number' || typeof m.end !== 'number' || !Number.isFinite(m.start) || !Number.isFinite(m.end)) {
+      return '';
+    }
+    var fmt = function(sec) {
+      var s = Math.max(0, Math.round(sec));
+      var mm = Math.floor(s / 60);
+      var rr = s % 60;
+      return mm + ':' + (rr < 10 ? '0' : '') + rr;
+    };
+    return ' (' + fmt(m.start) + '–' + fmt(m.end) + ')';
+  }
+
+  function renderSelectedMusicUi() {
+    if (postMusicBtn) {
+      postMusicBtn.classList.toggle('is-active', Boolean(selectedMusic && selectedMusic.id));
+    }
+    if (!postMusicChip) return;
+    if (!selectedMusic || !selectedMusic.id) {
+      postMusicChip.style.display = 'none';
+      return;
+    }
+    postMusicChip.style.display = 'flex';
+    if (postMusicChipTitle) postMusicChipTitle.textContent = String(selectedMusic.title || '');
+    if (postMusicChipArtist) {
+      postMusicChipArtist.textContent = String(selectedMusic.artist || '') + formatMusicRangeLabel(selectedMusic);
+    }
+    if (postMusicChipCover) {
+      while (postMusicChipCover.firstChild) postMusicChipCover.removeChild(postMusicChipCover.firstChild);
+      if (selectedMusic.cover_hash && /^[a-f0-9]{32}$/.test(String(selectedMusic.cover_hash))) {
+        var cImg = document.createElement('img');
+        cImg.src = '/api/deezer/cover/' + encodeURIComponent(String(selectedMusic.cover_hash));
+        cImg.alt = '';
+        postMusicChipCover.appendChild(cImg);
+      } else {
+        postMusicChipCover.innerHTML = ${safeJsonForScript(MUSIC_NOTE_ICON)};
+      }
+    }
+  }
+
+  function openMusicPicker(openTrimmerDirect) {
+    if (window.openChooseMusicModal) {
+      window.openChooseMusicModal({
+        selectedId: selectedMusic && selectedMusic.id ? selectedMusic.id : '',
+        selectedTrack: selectedMusic && selectedMusic.id ? selectedMusic : null,
+        openTrimmer: Boolean(openTrimmerDirect && selectedMusic && selectedMusic.id),
+        onSelect: function(track) {
+          selectedMusic = track;
+          renderSelectedMusicUi();
+        }
+      });
+    }
+  }
+
+  if (postMusicBtn) {
+    postMusicBtn.addEventListener('click', function() { openMusicPicker(false); });
+  }
+  if (postMusicChipMain) {
+    postMusicChipMain.addEventListener('click', function() { openMusicPicker(true); });
+  }
+  if (postMusicRemoveBtn) {
+    postMusicRemoveBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      selectedMusic = null;
+      renderSelectedMusicUi();
+    });
+  }
+  renderSelectedMusicUi();
 
   var slides = [];
   var activeIdx = 0;
@@ -449,7 +575,7 @@ export function publishPostPage(
     renderCarouselChrome();
   }
 
-  function applyAspectMode(mode, keepGridFlash) {
+  function applyAspectMode(mode, keepGridFlash, markIncompatibleDirty) {
     aspectMode = mode || 'original';
     updateAspectOptionActive();
     if (slides.length === 0) return;
@@ -458,7 +584,14 @@ export function publishPostPage(
     viewportW = dims.w;
     viewportH = dims.h;
     for (var i = 0; i < slides.length; i++) {
-      fitSlideToViewport(slides[i]);
+      var sl = slides[i];
+      fitSlideToViewport(sl);
+      if (markIncompatibleDirty && sl && sl.existingKey && !sl.dirty && sl.img && sl.img.naturalWidth > 0 && sl.img.naturalHeight > 0) {
+        var natRatio = sl.img.naturalWidth / sl.img.naturalHeight;
+        if (Math.abs(natRatio - currentAspectRatio) > 0.03) {
+          sl.dirty = true;
+        }
+      }
     }
     selectSlide(activeIdx);
     if (keepGridFlash) setGridActive(true);
@@ -477,6 +610,9 @@ export function publishPostPage(
     var u = (focalX - slide.currentX) / prevW;
     var v = (focalY - slide.currentY) / prevH;
 
+    if (Math.abs(newZoom - slide.zoom) > 0.001) {
+      slide.dirty = true;
+    }
     slide.zoom = newZoom;
     if (zoomSlider) zoomSlider.value = String(slide.zoom);
     updateSliderProgress(slide.zoom);
@@ -494,7 +630,7 @@ export function publishPostPage(
 
   function revokeAllObjectUrls() {
     for (var i = 0; i < slides.length; i++) {
-      if (slides[i] && slides[i].objectUrl) {
+      if (slides[i] && slides[i].objectUrl && slides[i].isBlobUrl) {
         try { URL.revokeObjectURL(slides[i].objectUrl); } catch (e) {}
       }
     }
@@ -541,7 +677,7 @@ export function publishPostPage(
     if (idx < 0 || idx >= slides.length) return;
     hideError();
     var removed = slides.splice(idx, 1)[0];
-    if (removed && removed.objectUrl) {
+    if (removed && removed.objectUrl && removed.isBlobUrl) {
       try { URL.revokeObjectURL(removed.objectUrl); } catch (e) {}
     }
     if (slides.length === 0) {
@@ -550,7 +686,7 @@ export function publishPostPage(
     }
     if (activeIdx >= slides.length) activeIdx = slides.length - 1;
     if (idx === 0 && aspectMode === 'original') {
-      applyAspectMode('original', false);
+      applyAspectMode('original', false, true);
     } else {
       selectSlide(activeIdx);
     }
@@ -576,7 +712,10 @@ export function publishPostPage(
           zoom: 1.0,
           baseScale: 1.0,
           currentX: 0,
-          currentY: 0
+          currentY: 0,
+          existingKey: null,
+          dirty: true,
+          isBlobUrl: true
         });
       };
       img.onerror = function() {
@@ -584,6 +723,31 @@ export function publishPostPage(
         reject(new Error('invalid'));
       };
       img.src = objUrl;
+    });
+  }
+
+  function loadExistingSlide(item) {
+    return new Promise(function(resolve, reject) {
+      if (!item || !item.key || !item.url) return reject(new Error('invalid'));
+      var img = new Image();
+      img.onload = function() {
+        resolve({
+          file: null,
+          objectUrl: item.url,
+          img: img,
+          zoom: 1.0,
+          baseScale: 1.0,
+          currentX: 0,
+          currentY: 0,
+          existingKey: String(item.key),
+          dirty: false,
+          isBlobUrl: false
+        });
+      };
+      img.onerror = function() {
+        reject(new Error('invalid'));
+      };
+      img.src = item.url;
     });
   }
 
@@ -657,11 +821,11 @@ export function publishPostPage(
     }
     var prev = slides[activeIdx];
     slides[activeIdx] = nextSlide;
-    if (prev && prev.objectUrl) {
+    if (prev && prev.objectUrl && prev.isBlobUrl) {
       try { URL.revokeObjectURL(prev.objectUrl); } catch (re) {}
     }
     if (activeIdx === 0 && aspectMode === 'original') {
-      applyAspectMode('original', false);
+      applyAspectMode('original', false, true);
     } else {
       fitSlideToViewport(nextSlide);
       selectSlide(activeIdx);
@@ -700,7 +864,7 @@ export function publishPostPage(
         showError(i18n.carouselMaxError, 3500);
         return;
       }
-      if (isMobileDevice() && addSourceModal) {
+      if (!isEditMode && isMobileDevice() && addSourceModal) {
         openAddSourceModal();
         return;
       }
@@ -773,6 +937,9 @@ export function publishPostPage(
         captionCounter.textContent = captionInput.value.length + ' / 1000';
       }
     });
+    if (window.pgBindMentionAutocomplete) {
+      window.pgBindMentionAutocomplete(captionInput, { anchor: captionInput });
+    }
   }
 
   window.addEventListener('pagehide', function() {
@@ -850,7 +1017,7 @@ export function publishPostPage(
       e.preventDefault();
       e.stopPropagation();
       var mode = btn.getAttribute('data-aspect') || 'original';
-      applyAspectMode(mode, true);
+      applyAspectMode(mode, true, true);
       closeAspectMenu();
     });
 
@@ -929,9 +1096,14 @@ export function publishPostPage(
       if (!isDragging) return;
       var slide = getActiveSlide();
       if (!slide) return;
+      var prevX = slide.currentX;
+      var prevY = slide.currentY;
       slide.currentX = dragInitialX + (e.clientX - dragStartX);
       slide.currentY = dragInitialY + (e.clientY - dragStartY);
       clampSlideOffsets(slide);
+      if (Math.abs(slide.currentX - prevX) > 0.5 || Math.abs(slide.currentY - prevY) > 0.5) {
+        slide.dirty = true;
+      }
       applyTransform();
       setGridActive(true);
     });
@@ -978,9 +1150,14 @@ export function publishPostPage(
         var factor = dist / initialPinchDistance;
         setZoom(initialPinchZoom * factor, pinchFocalX, pinchFocalY);
       } else if (e.touches.length === 1 && isDragging) {
+        var prevTx = slide.currentX;
+        var prevTy = slide.currentY;
         slide.currentX = dragInitialX + (e.touches[0].clientX - dragStartX);
         slide.currentY = dragInitialY + (e.touches[0].clientY - dragStartY);
         clampSlideOffsets(slide);
+        if (Math.abs(slide.currentX - prevTx) > 0.5 || Math.abs(slide.currentY - prevTy) > 0.5) {
+          slide.dirty = true;
+        }
         applyTransform();
         setGridActive(true);
       }
@@ -1094,8 +1271,36 @@ export function publishPostPage(
       hideError();
 
       var fd = new FormData();
+      var endpoint = isEditMode ? '/api/posts/update' : '/api/posts/create';
       try {
-        if (slides.length === 1) {
+        if (isEditMode) {
+          fd.append('post_id', String(i18n.editPost.id));
+          var mediaPlan = [];
+          var nextFileIdx = 0;
+          for (var ei = 0; ei < slides.length; ei++) {
+            var sl = slides[ei];
+            if (sl.existingKey && !sl.dirty) {
+              mediaPlan.push({ kind: 'existing', key: sl.existingKey });
+              if (ei === 0 && initialCoverKey && sl.existingKey !== initialCoverKey && sl.img && sl.img.naturalWidth > 0 && sl.img.naturalHeight > 0) {
+                try {
+                  var cDims = computeOutputDims(sl.img.naturalWidth, sl.img.naturalHeight, 480, 480);
+                  var cThumb = await renderCroppedBlob(sl.img, 0, 0, sl.img.naturalWidth, sl.img.naturalHeight, cDims.w, cDims.h, 'image/webp', 0.78);
+                  if (cThumb && cThumb.type === 'image/webp') {
+                    fd.append('cover_thumb', cThumb, 'cover_thumb.webp');
+                  }
+                } catch (ctErr) {}
+              }
+            } else {
+              var ev = await getCroppedVariantsForSlide(sl, ei === 0);
+              var fIdx = nextFileIdx++;
+              fd.append('image_' + fIdx, ev.feed, 'post_' + fIdx + (ev.feedName === 'post.webp' ? '.webp' : '.jpg'));
+              if (ei === 0 && ev.thumb) fd.append('image_thumb_0', ev.thumb, 'post_thumb_0.webp');
+              if (ev.full) fd.append('image_full_' + fIdx, ev.full, 'post_full_' + fIdx + '.webp');
+              mediaPlan.push({ kind: 'new', file_index: fIdx });
+            }
+          }
+          fd.append('media_plan', JSON.stringify(mediaPlan));
+        } else if (slides.length === 1) {
           var v0 = await getCroppedVariantsForSlide(slides[0], true);
           fd.append('image', v0.feed, v0.feedName);
           if (v0.thumb) fd.append('image_thumb', v0.thumb, 'post_thumb.webp');
@@ -1122,9 +1327,21 @@ export function publishPostPage(
       }
 
       fd.append('caption', captionInput ? captionInput.value : '');
+      if (selectedMusic && selectedMusic.id) {
+        fd.append('music_id', String(selectedMusic.id));
+        fd.append('music_title', String(selectedMusic.title || ''));
+        fd.append('music_artist', String(selectedMusic.artist || ''));
+        fd.append('music_cover', String(selectedMusic.cover_hash || ''));
+        if (typeof selectedMusic.start === 'number' && typeof selectedMusic.end === 'number' && Number.isFinite(selectedMusic.start) && Number.isFinite(selectedMusic.end)) {
+          fd.append('music_start', String(selectedMusic.start));
+          fd.append('music_end', String(selectedMusic.end));
+        }
+      } else {
+        fd.append('music_id', '');
+      }
 
       try {
-        var res = await fetch('/api/posts/create', {
+        var res = await fetch(endpoint, {
           method: 'POST',
           body: fd
         });
@@ -1138,7 +1355,12 @@ export function publishPostPage(
         } catch (parseErr) {}
 
         if (res.ok) {
-          clearPublishDraft();
+          if (isEditMode) {
+            if (window.__pgClearSpaCache) window.__pgClearSpaCache();
+            if (window.showAppToast && i18n.postUpdated) window.showAppToast(i18n.postUpdated);
+          } else {
+            clearPublishDraft();
+          }
           if (window.spaNavigate) window.spaNavigate(i18n.targetProfileUrl);
           else window.location.href = i18n.targetProfileUrl;
         } else {
@@ -1354,12 +1576,40 @@ export function publishPostPage(
     }
   }
 
+  async function initEditSlides(editData) {
+    if (!editData || !Array.isArray(editData.media) || editData.media.length === 0) return;
+    var loaded = [];
+    for (var i = 0; i < editData.media.length && i < MAX_SLIDES; i++) {
+      try {
+        var sl = await loadExistingSlide(editData.media[i]);
+        loaded.push(sl);
+      } catch (e) {}
+    }
+    if (loaded.length === 0) return;
+    for (var j = 0; j < loaded.length; j++) {
+      slides.push(loaded[j]);
+    }
+    if (dropzone) dropzone.style.display = 'none';
+    if (cropWrap) cropWrap.style.display = 'flex';
+    if (submitBtn && !isSubmitting) {
+      submitBtn.disabled = false;
+      submitBtn.classList.remove('sending');
+      submitBtn.setAttribute('aria-label', i18n.publishBtn);
+      submitBtn.title = i18n.publishBtn;
+    }
+    activeIdx = 0;
+    closeAspectMenu();
+    applyAspectMode('original', false, false);
+  }
+
   var initSearch = window.location.search || '';
   var isCaptured = initSearch.indexOf('captured=1') !== -1;
   var isAppend = initSearch.indexOf('append=1') !== -1;
   var isResume = initSearch.indexOf('resume=1') !== -1;
 
-  if (isCaptured || isResume) {
+  if (isEditMode) {
+    initEditSlides(i18n.editPost);
+  } else if (isCaptured || isResume) {
     try {
       history.replaceState(history.state, '', '/publishpost');
     } catch (he) {}
@@ -1382,5 +1632,5 @@ export function publishPostPage(
 })();
 `;
 
-  return layout(`${t.common.appName} — ${t.post.newPostTitle}`, body, script, t, theme);
+  return layout(`${t.common.appName} — ${pageTitle}`, body, script, t, theme);
 }

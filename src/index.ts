@@ -2,7 +2,8 @@ import { Env, User } from './types';
 import { getStyles } from './styles';
 import { handleLogin, handleRegister, handleLogout, handleChangePassword, handleSwitchAccount, handleRemoveAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
 import { getProfileData, handleUpdateProfile, handleUploadAvatar, getExploreData, handleSearchUsers, handleResolveMentions, handleToggleFollow, getFollowersList, getFollowingList } from './profile';
-import { handleCreatePost, handleDeletePost, handleToggleLike, handleGetPostLikes, handleGetCommentLikes, getFeedPosts, handleGetComments, handleCreateComment, handleDeleteComment, handleToggleCommentLike, handleToggleCommentPin } from './posts';
+import { handleCreatePost, handleUpdatePost, getEditablePostForUser, handleDeletePost, handleToggleLike, handleGetPostLikes, handleGetCommentLikes, getFeedPosts, handleGetComments, handleCreateComment, handleDeleteComment, handleToggleCommentLike, handleToggleCommentPin } from './posts';
+import { handleDeezerChart, handleDeezerSearch, handleDeezerStream, handleDeezerCover } from './functions/deezer';
 import { loginPage } from './pages/login';
 import { registerPage } from './pages/register';
 import { profilePage, userNotFoundPage } from './pages/profile';
@@ -441,6 +442,17 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       return html(() => publishPostPage(user, t, userTheme), setLangCookie, isHttps);
     }
 
+    if (pathname.startsWith('/editpost/') && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (!user) return redirect('/login', request, setLangCookie);
+      const rawId = pathname.slice('/editpost/'.length).replace(/\/+$/, '');
+      const editPostId = /^\d+$/.test(rawId) ? parseInt(rawId, 10) : 0;
+      if (!editPostId || editPostId <= 0) return redirect('/feed', request, setLangCookie);
+      const editablePost = await getEditablePostForUser(env, editPostId, user.id);
+      if (!editablePost) return redirect('/feed', request, setLangCookie);
+      return html(() => publishPostPage(user, t, userTheme, editablePost), setLangCookie, isHttps);
+    }
+
     if ((pathname === '/publishmenu' || pathname === '/publishmenu.ts') && method === 'GET') {
       const user = await getUserFromRequest(env, request);
       if (!user) return redirect('/login', request, setLangCookie);
@@ -661,6 +673,28 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/posts/create' && method === 'POST') {
       return handleCreatePost(request, env);
+    }
+
+    if (pathname === '/api/posts/update' && method === 'POST') {
+      return handleUpdatePost(request, env);
+    }
+
+    if (pathname === '/api/deezer/chart' && method === 'GET') {
+      return handleDeezerChart(request, env);
+    }
+
+    if (pathname === '/api/deezer/search' && method === 'GET') {
+      return handleDeezerSearch(request, env);
+    }
+
+    if (pathname.startsWith('/api/deezer/stream/') && method === 'GET') {
+      const trackId = pathname.slice('/api/deezer/stream/'.length).replace(/\/+$/, '');
+      return handleDeezerStream(request, env, trackId);
+    }
+
+    if (pathname.startsWith('/api/deezer/cover/') && method === 'GET') {
+      const coverHash = pathname.slice('/api/deezer/cover/'.length).replace(/\/+$/, '');
+      return handleDeezerCover(request, env, coverHash);
     }
 
     if (pathname === '/api/posts/delete' && method === 'POST') {

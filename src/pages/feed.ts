@@ -1,5 +1,5 @@
 import { FeedPost, User } from '../types';
-import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, postMediaUrl } from './layout';
+import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav } from './nav';
 import { COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
 import { SHARE_ICON, renderShareSheetHtml, renderShareSheetScript } from './share';
@@ -69,7 +69,7 @@ function formatPostAspectStyle(w?: number, h?: number): string {
   return '';
 }
 
-function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean = false, canAdminDelete: boolean = false): string {
+function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean = false, canAdminDelete: boolean = false, currentUserId: number = 0): string {
   const initial = (p.display_name || p.username || '?').charAt(0).toUpperCase();
   const avatarHtml = p.avatar_key
     ? `<img src="/media/${encodeURIComponent(p.avatar_key)}" alt="${escapeHtml(p.username)}">`
@@ -93,15 +93,26 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
     ? `<div class="pg-carousel-dots" data-post-id="${p.id}">${mediaList.map((_, dIdx) => `<button type="button" class="pg-carousel-dot${dIdx === 0 ? ' active' : ''}" aria-label="${dIdx + 1}"></button>`).join('')}</div>`
     : '';
 
+  const hasMusic = Boolean(p.music_id && p.music_title);
+  const musicSubtitleHtml = hasMusic
+    ? `<span class="post-header-music"><span class="post-header-music-icon">${POST_MUSIC_MINI_ICON}</span><span class="post-header-music-text">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span>`
+    : '';
+  const musicSoundBtnHtml = hasMusic
+    ? `<button type="button" class="post-music-sound-btn post-music-sound-corner is-muted" data-music-toggle-post="${p.id}" data-music-id="${escapeHtml(p.music_id || '')}" data-music-title="${escapeHtml(p.music_title || '')}" data-music-artist="${escapeHtml(p.music_artist || '')}" data-music-cover="${escapeHtml(p.music_cover || '')}" data-music-start="${p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : ''}" data-music-end="${p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : ''}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button>`
+    : '';
+
   return `
-  <article class="feed-card" data-post-id="${p.id}" data-author-id="${p.user_id}">
+  <article class="feed-card" data-post-id="${p.id}" data-author-id="${p.user_id}"${hasMusic ? ` data-music-id="${escapeHtml(p.music_id || '')}" data-music-title="${escapeHtml(p.music_title || '')}" data-music-artist="${escapeHtml(p.music_artist || '')}" data-music-cover="${escapeHtml(p.music_cover || '')}" data-music-start="${p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : ''}" data-music-end="${p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : ''}"` : ''}>
     <header class="feed-card-header">
       <a href="/u/${encodeURIComponent(p.username)}" class="feed-card-author">
         <div class="feed-card-avatar">${avatarHtml}</div>
-        <div class="feed-card-author-meta">
-          <span class="feed-card-username">${escapeHtml(p.username)}${p.is_verified ? renderVerifiedBadge(13) : ''}</span>
-          <span class="feed-card-dot">•</span>
-          <span class="feed-card-time" data-ts="${escapeHtml(p.created_at || '')}">${formatFeedTime(p.created_at, t)}</span>
+        <div class="feed-card-author-col">
+          <div class="feed-card-author-meta">
+            <span class="feed-card-username">${escapeHtml(p.username)}${p.is_verified ? renderVerifiedBadge(13) : ''}</span>
+            <span class="feed-card-dot">•</span>
+            <span class="feed-card-time" data-ts="${escapeHtml(p.created_at || '')}">${formatFeedTime(p.created_at, t)}</span>${p.edited_at ? `<span class="feed-card-dot">•</span><span class="feed-card-time post-edited-marker">${escapeHtml(t.messages.editedLabel)}</span>` : ''}
+          </div>
+          ${musicSubtitleHtml}
         </div>
       </a>
       <div class="feed-card-header-right">
@@ -110,7 +121,7 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
           ${escapeHtml(t.recommendations.follow)}
         </button>` : ''}
         ${canAdminDelete ? `<button type="button" class="modal-icon-btn modal-icon-danger feed-delete-post-btn" data-delete-post-id="${p.id}" aria-label="${escapeHtml(t.post.deletePost)}" title="${escapeHtml(t.post.deletePost)}">${TRASH_POST_ICON}</button>` : ''}
-        <button type="button" class="post-more-btn" data-post-more-img="${postMediaUrl(p.image_key, 'full')}" data-post-more-id="${p.id}" data-post-more-user="${escapeHtml(p.username)}" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
+        <button type="button" class="post-more-btn" data-post-more-img="${postMediaUrl(p.image_key, 'full')}" data-post-more-id="${p.id}" data-post-more-user="${escapeHtml(p.username)}" data-post-more-owner="${Number(p.user_id) === Number(currentUserId) && Number(currentUserId) > 0 ? '1' : '0'}" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
       </div>
     </header>
 
@@ -119,6 +130,7 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
       <div class="post-like-burst">
         ${HEART_BURST_ICON}
       </div>
+      ${musicSoundBtnHtml}
     </div>
     ${dotsHtml}
 
@@ -217,10 +229,10 @@ export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], current
   const feedContentHtml = hasAnyPosts
     ? `
     <div class="feed-container" id="feedContainer">
-      ${followedPosts.map(p => renderFeedPostCard(p, t, false, isAdmin)).join('')}
+      ${followedPosts.map(p => renderFeedPostCard(p, t, false, isAdmin, currentUser.id)).join('')}
       ${caughtUpBannerHtml}
       ${whoToFollowHtml}
-      ${suggestedPosts.map(p => renderFeedPostCard(p, t, true, isAdmin)).join('')}
+      ${suggestedPosts.map(p => renderFeedPostCard(p, t, true, isAdmin, currentUser.id)).join('')}
       <div id="feedLoadSentinel" style="height: 1px;"></div>
     </div>`
     : `
@@ -271,6 +283,7 @@ export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], current
     feedAlt: t.nav.feed,
     moreOptions: t.post.moreOptions,
     deletePostLabel: t.post.deletePost,
+    editedLabel: t.messages.editedLabel,
     likeAria: t.common.likesCount(1),
     justNow: t.common.justNow,
     minShort: t.common.minutesShort,
@@ -427,25 +440,43 @@ ${renderShareSheetScript(currentUser.id, t)}
     } else {
       mediaBodyHtml = '<img src="/media/' + encodeURIComponent(p.image_key || '') + '" class="feed-card-img" alt="' + escapeHtmlClient(i18n.feedAlt) + '" loading="lazy">';
     }
-    return '<article class="feed-card" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '">' +
+    var hasMusic = Boolean(p.music_id && p.music_title);
+    var musicLabel = hasMusic ? (p.music_artist ? (p.music_artist + ' • ' + p.music_title) : String(p.music_title || '')) : '';
+    var musicSubtitleStr = hasMusic
+      ? '<span class="post-header-music"><span class="post-header-music-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span><span class="post-header-music-text">' + escapeHtmlClient(musicLabel) + '</span></span>'
+      : '';
+    var mStartAttr = (p.music_start !== null && p.music_start !== undefined) ? String(p.music_start) : '';
+    var mEndAttr = (p.music_end !== null && p.music_end !== undefined) ? String(p.music_end) : '';
+    var musicSoundBtnStr = hasMusic
+      ? '<button type="button" class="post-music-sound-btn post-music-sound-corner is-muted" data-music-toggle-post="' + Number(p.id) + '" data-music-id="' + escapeHtmlClient(p.music_id || '') + '" data-music-title="' + escapeHtmlClient(p.music_title || '') + '" data-music-artist="' + escapeHtmlClient(p.music_artist || '') + '" data-music-cover="' + escapeHtmlClient(p.music_cover || '') + '" data-music-start="' + escapeHtmlClient(mStartAttr) + '" data-music-end="' + escapeHtmlClient(mEndAttr) + '">' + ${safeJsonForScript(POST_SOUND_OFF_ICON)} + '</button>'
+      : '';
+    var musicCardAttrs = hasMusic
+      ? ' data-music-id="' + escapeHtmlClient(p.music_id || '') + '" data-music-title="' + escapeHtmlClient(p.music_title || '') + '" data-music-artist="' + escapeHtmlClient(p.music_artist || '') + '" data-music-cover="' + escapeHtmlClient(p.music_cover || '') + '" data-music-start="' + escapeHtmlClient(mStartAttr) + '" data-music-end="' + escapeHtmlClient(mEndAttr) + '"'
+      : '';
+    return '<article class="feed-card" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '"' + musicCardAttrs + '>' +
       '<header class="feed-card-header">' +
         '<a href="/u/' + encodeURIComponent(username) + '" class="feed-card-author">' +
           '<div class="feed-card-avatar">' + avatarHtml + '</div>' +
-          '<div class="feed-card-author-meta">' +
-            '<span class="feed-card-username">' + escapeHtmlClient(username) + verified13 + '</span>' +
-            '<span class="feed-card-dot">•</span>' +
-            '<span class="feed-card-time">' + escapeHtmlClient(formatFeedTimeClient(p.created_at)) + '</span>' +
+          '<div class="feed-card-author-col">' +
+            '<div class="feed-card-author-meta">' +
+              '<span class="feed-card-username">' + escapeHtmlClient(username) + verified13 + '</span>' +
+              '<span class="feed-card-dot">•</span>' +
+              '<span class="feed-card-time">' + escapeHtmlClient(formatFeedTimeClient(p.created_at)) + '</span>' +
+              (p.edited_at ? '<span class="feed-card-dot">•</span><span class="feed-card-time post-edited-marker">' + escapeHtmlClient(i18n.editedLabel) + '</span>' : '') +
+            '</div>' +
+            musicSubtitleStr +
           '</div>' +
         '</a>' +
         '<div class="feed-card-header-right">' +
           (isSuggested ? '<button type="button" class="feed-card-follow-btn" data-author-id="' + Number(p.user_id) + '" data-username="' + escapeHtmlClient(username) + '" data-following="false">' + escapeHtmlClient(i18n.follow) + '</button>' : '') +
           ${isAdmin ? `'<button type="button" class="modal-icon-btn modal-icon-danger feed-delete-post-btn" data-delete-post-id="' + Number(p.id) + '" aria-label="' + escapeHtmlClient(i18n.deletePostLabel) + '" title="' + escapeHtmlClient(i18n.deletePostLabel) + '">' + TRASH_POST_HTML + '</button>' +` : ''}
-          '<button type="button" class="post-more-btn" data-post-more-img="/media/' + encodeURIComponent(p.image_key || '') + (typeof p.image_key === 'string' && p.image_key.slice(-5) === '.webp' ? '?v=full' : '') + '" data-post-more-id="' + Number(p.id) + '" data-post-more-user="' + escapeHtmlClient(username) + '" aria-label="' + escapeHtmlClient(i18n.moreOptions) + '" title="' + escapeHtmlClient(i18n.moreOptions) + '">' + MORE_DOTS_HTML + '</button>' +
+          '<button type="button" class="post-more-btn" data-post-more-img="/media/' + encodeURIComponent(p.image_key || '') + (typeof p.image_key === 'string' && p.image_key.slice(-5) === '.webp' ? '?v=full' : '') + '" data-post-more-id="' + Number(p.id) + '" data-post-more-user="' + escapeHtmlClient(username) + '" data-post-more-owner="' + (Number(p.user_id) === ${Number(currentUser.id)} ? '1' : '0') + '" aria-label="' + escapeHtmlClient(i18n.moreOptions) + '" title="' + escapeHtmlClient(i18n.moreOptions) + '">' + MORE_DOTS_HTML + '</button>' +
         '</div>' +
       '</header>' +
       '<div class="feed-card-image-wrap" data-post-id="' + Number(p.id) + '"' + arAttr + '>' +
         mediaBodyHtml +
         '<div class="post-like-burst">' + HEART_BURST_HTML + '</div>' +
+        musicSoundBtnStr +
       '</div>' +
       dotsBodyHtml +
       '<div class="feed-card-actions">' +
@@ -925,6 +956,84 @@ ${renderShareSheetScript(currentUser.id, t)}
   }
 
   syncRenderedFeedDates();
+
+  if (feedContainer) {
+    feedContainer.addEventListener('click', function(e) {
+      var mBtn = e.target && e.target.closest ? e.target.closest('.post-music-sound-btn') : null;
+      if (!mBtn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!window.pgPostMusic) return;
+      var pid = mBtn.getAttribute('data-music-toggle-post') || '';
+      var st = window.pgPostMusic.getState ? window.pgPostMusic.getState() : null;
+      if (st && st.active && st.postId === pid) {
+        window.pgPostMusic.toggleMute();
+      } else {
+        window.pgPostMusic.play(
+          {
+            id: mBtn.getAttribute('data-music-id') || '',
+            title: mBtn.getAttribute('data-music-title') || '',
+            artist: mBtn.getAttribute('data-music-artist') || '',
+            cover_hash: mBtn.getAttribute('data-music-cover') || '',
+            start: mBtn.getAttribute('data-music-start') || '',
+            end: mBtn.getAttribute('data-music-end') || ''
+          },
+          { postId: pid }
+        );
+      }
+    });
+  }
+
+  var feedMusicObs = null;
+  function observeFeedMusicCards() {
+    if (!feedContainer || typeof IntersectionObserver === 'undefined' || !window.pgPostMusic) return;
+    if (!feedMusicObs) {
+      feedMusicObs = new IntersectionObserver(function(entries) {
+        if (!document.body.contains(feedContainer)) {
+          feedMusicObs.disconnect();
+          return;
+        }
+        var bestCard = null;
+        var bestRatio = 0;
+        for (var i = 0; i < entries.length; i++) {
+          var ent = entries[i];
+          if (ent.isIntersecting && ent.intersectionRatio >= 0.65 && ent.intersectionRatio > bestRatio) {
+            bestRatio = ent.intersectionRatio;
+            bestCard = ent.target;
+          } else if (!ent.isIntersecting) {
+            var leftPid = ent.target.getAttribute('data-post-id') || '';
+            var curSt = window.pgPostMusic.getState();
+            if (curSt && curSt.active && curSt.postId === leftPid) {
+              window.pgPostMusic.stop();
+            }
+          }
+        }
+        if (bestCard) {
+          var pid = bestCard.getAttribute('data-post-id') || '';
+          var mId = bestCard.getAttribute('data-music-id') || '';
+          if (mId) {
+            window.pgPostMusic.play(
+              {
+                id: mId,
+                title: bestCard.getAttribute('data-music-title') || '',
+                artist: bestCard.getAttribute('data-music-artist') || '',
+                cover_hash: bestCard.getAttribute('data-music-cover') || '',
+                start: bestCard.getAttribute('data-music-start') || '',
+                end: bestCard.getAttribute('data-music-end') || ''
+              },
+              { postId: pid }
+            );
+          }
+        }
+      }, { threshold: [0, 0.65, 0.85] });
+    }
+    feedContainer.querySelectorAll('.feed-card[data-music-id]').forEach(function(card) {
+      if (card.dataset.musicObserved) return;
+      card.dataset.musicObserved = '1';
+      feedMusicObs.observe(card);
+    });
+  }
+  observeFeedMusicCards();
 
   if (feedHasMore && feedContainer) {
     setTimeout(prefetchNextFeedPage, 150);

@@ -3198,6 +3198,9 @@ export function messagesPage(
       }
     });
   }
+  if (inputEl && window.pgBindMentionAutocomplete) {
+    window.pgBindMentionAutocomplete(inputEl, { anchor: document.getElementById('dmComposeForm') || inputEl });
+  }
   if (searchInput && window.pgBindPlainEditable) {
     window.pgBindPlainEditable(searchInput, {});
   }

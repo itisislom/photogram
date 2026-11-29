@@ -807,6 +807,9 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       }
     });
   }
+  if (input && window.pgBindMentionAutocomplete) {
+    window.pgBindMentionAutocomplete(input, { anchor: form || input });
+  }
 
   if (input) {
     input.addEventListener('input', function() {

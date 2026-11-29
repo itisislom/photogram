@@ -36,7 +36,14 @@ CREATE TABLE IF NOT EXISTS posts (
     is_sensitive  INTEGER NOT NULL DEFAULT 0,
     reports_count INTEGER NOT NULL DEFAULT 0,
     shares_count  INTEGER NOT NULL DEFAULT 0,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    edited_at     TIMESTAMPTZ DEFAULT NULL,
+    music_id      TEXT DEFAULT NULL,
+    music_title   TEXT DEFAULT NULL,
+    music_artist  TEXT DEFAULT NULL,
+    music_cover   TEXT DEFAULT NULL,
+    music_start   REAL DEFAULT NULL,
+    music_end     REAL DEFAULT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_posts_user_id       ON posts(user_id);

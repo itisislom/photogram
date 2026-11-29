@@ -1,5 +1,5 @@
 import { ExploreData, User } from '../types';
-import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, postMediaUrl } from './layout';
+import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { COMMENT_ICON, MINI_COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
 import { SHARE_ICON, renderShareSheetHtml, renderShareSheetScript } from './share';
@@ -143,7 +143,7 @@ export function explorePage(
       : '';
 
     return `
-    <div class="pics-slide" data-post-id="${p.id}" data-author-id="${p.user_id}" data-post-img="${postMediaUrl(p.image_key, 'full')}" data-post-username="${escapeHtml(p.username)}" data-author-avatar="${escapeHtml(p.author_avatar_key || '')}" data-author-verified="${p.is_verified ? '1' : '0'}" data-image-key="${escapeHtml(p.image_key)}" data-img-w="${pw}" data-img-h="${ph}" data-caption="${escapeHtml((p.caption || '').slice(0, 200))}" data-index="${idx}">
+    <div class="pics-slide" data-post-id="${p.id}" data-author-id="${p.user_id}" data-post-img="${postMediaUrl(p.image_key, 'full')}" data-post-username="${escapeHtml(p.username)}" data-author-avatar="${escapeHtml(p.author_avatar_key || '')}" data-author-verified="${p.is_verified ? '1' : '0'}" data-image-key="${escapeHtml(p.image_key)}" data-img-w="${pw}" data-img-h="${ph}" data-caption="${escapeHtml((p.caption || '').slice(0, 200))}" data-music-id="${escapeHtml(p.music_id || '')}" data-music-title="${escapeHtml(p.music_title || '')}" data-music-artist="${escapeHtml(p.music_artist || '')}" data-music-cover="${escapeHtml(p.music_cover || '')}" data-music-start="${p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : ''}" data-music-end="${p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : ''}" data-index="${idx}">
       <div class="pics-image-wrap">
         ${picsMediaHtml}
         <div class="post-like-burst">
@@ -158,7 +158,8 @@ export function explorePage(
           <span class="pics-author-name">${escapeHtml(p.username)}${p.is_verified ? renderVerifiedBadge(13) : ''}</span>
         </a>
         ${p.caption ? `<div class="pics-caption">${escapeHtml(p.caption)}</div>` : ''}
-        <div class="pics-date" data-ts="${escapeHtml(p.created_at || '')}">${escapeHtml(p.created_at ? formatPostDateTime(p.created_at, t) : '')}</div>
+        ${p.music_id && p.music_title ? `<div class="pics-music-pill"><span class="post-music-bar-icon">${POST_MUSIC_MINI_ICON}</span><span class="post-music-bar-text">${escapeHtml(p.music_artist ? `${p.music_artist} — ${p.music_title}` : String(p.music_title || ''))}</span><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="${p.id}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button></div>` : ''}
+        <div class="pics-date" data-ts="${escapeHtml(p.created_at || '')}">${escapeHtml(p.created_at ? formatPostDateTime(p.created_at, t) : '')}${p.edited_at ? ` • ${escapeHtml(t.messages.editedLabel)}` : ''}</div>
       </div>
       <div class="pics-side-bar">
         <button class="pics-action-btn pics-like-btn ${p.is_liked ? 'liked' : ''}" type="button" aria-label="${escapeHtml(t.common.likesCount(1))}">
@@ -227,6 +228,7 @@ export function explorePage(
     deletePostDesc: t.profile.deletePostConfirmDesc,
     deleteBtn: t.common.delete,
     cancelBtn: t.common.cancel,
+    editedLabel: t.messages.editedLabel,
     initialTag: activeTag,
     nextCursor: initialCursor,
     hasMore: initialHasMore
@@ -375,6 +377,32 @@ ${renderShareSheetScript(currentUser.id, t)}
   var closePicsBtn = document.getElementById('closePicsBtn');
   var picsFeed = document.getElementById('picsFeed');
 
+  function syncActivePicsMusic(slideEl) {
+    if (!window.pgPostMusic) return;
+    var sl = slideEl || getActivePicsSlide();
+    if (!sl || !picsModal || !picsModal.classList.contains('visible')) {
+      window.pgPostMusic.stop();
+      return;
+    }
+    var mId = sl.dataset.musicId || '';
+    var mTitle = sl.dataset.musicTitle || '';
+    if (mId && mTitle) {
+      window.pgPostMusic.play(
+        {
+          id: mId,
+          title: mTitle,
+          artist: sl.dataset.musicArtist || '',
+          cover_hash: sl.dataset.musicCover || '',
+          start: sl.dataset.musicStart || '',
+          end: sl.dataset.musicEnd || ''
+        },
+        { postId: sl.dataset.postId || '' }
+      );
+    } else {
+      window.pgPostMusic.stop();
+    }
+  }
+
   function openPics(postId) {
     if (!picsModal || !picsFeed) return;
     var targetSlide = picsFeed.querySelector('.pics-slide[data-post-id="' + postId + '"]');
@@ -383,6 +411,7 @@ ${renderShareSheetScript(currentUser.id, t)}
 
     if (targetSlide) {
       targetSlide.scrollIntoView({ behavior: 'instant', block: 'start' });
+      syncActivePicsMusic(targetSlide);
       var authorId = parseInt(targetSlide.dataset.authorId, 10) || undefined;
       var pidNum = parseInt(postId, 10);
       if (window.markPostEngaged) window.markPostEngaged(pidNum);
@@ -402,6 +431,7 @@ ${renderShareSheetScript(currentUser.id, t)}
 
   function closePics(fromPop) {
     if (!picsModal) return;
+    if (window.pgPostMusic && window.pgPostMusic.stop) window.pgPostMusic.stop();
     if (window.flushActivePostDwell) window.flushActivePostDwell();
     if (fromPop) {
       picsModal.classList.add('pg-no-transition');
@@ -442,6 +472,23 @@ ${renderShareSheetScript(currentUser.id, t)}
   }
 
   var picsMoreBtn = document.getElementById('picsMoreBtn');
+  if (picsFeed) {
+    var picsMusicScrollTimer = null;
+    picsFeed.addEventListener('scroll', function() {
+      if (!picsModal || !picsModal.classList.contains('visible')) return;
+      if (picsMusicScrollTimer) clearTimeout(picsMusicScrollTimer);
+      picsMusicScrollTimer = setTimeout(function() {
+        syncActivePicsMusic();
+      }, 140);
+    }, { passive: true });
+    picsFeed.addEventListener('click', function(e) {
+      var mBtn = e.target && e.target.closest ? e.target.closest('.post-music-sound-btn') : null;
+      if (!mBtn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (window.pgPostMusic) window.pgPostMusic.toggleMute();
+    });
+  }
   if (picsMoreBtn && picsFeed) {
     picsMoreBtn.addEventListener('click', function(e) {
       e.stopPropagation();
@@ -453,7 +500,8 @@ ${renderShareSheetScript(currentUser.id, t)}
         window.openPostOptionsMenu({
           img: imgUrl,
           postId: activeSlide.dataset.postId || '',
-          username: activeSlide.dataset.postUsername || ''
+          username: activeSlide.dataset.postUsername || '',
+          canEdit: Number(activeSlide.dataset.authorId) === ${Number(currentUser.id)} && ${Number(currentUser.id)} > 0
         });
       }
     });
@@ -1027,7 +1075,7 @@ ${renderShareSheetScript(currentUser.id, t)}
         picsMediaInner = '<img class="pics-image" src="' + fullUrl + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" loading="' + (idx < 3 ? 'eager' : 'lazy') + '">';
       }
 
-      slidesHtml += '<div class="pics-slide" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-post-img="' + fullUrl + '" data-post-username="' + escapeHtmlClient(p.username) + '" data-author-avatar="' + escapeHtmlClient(avKey) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-image-key="' + escapeHtmlClient(p.image_key || '') + '" data-img-w="' + pw + '" data-img-h="' + ph + '" data-caption="' + escapeHtmlClient((p.caption || '').slice(0, 200)) + '" data-index="' + idx + '">' +
+      slidesHtml += '<div class="pics-slide" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-post-img="' + fullUrl + '" data-post-username="' + escapeHtmlClient(p.username) + '" data-author-avatar="' + escapeHtmlClient(avKey) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-image-key="' + escapeHtmlClient(p.image_key || '') + '" data-img-w="' + pw + '" data-img-h="' + ph + '" data-caption="' + escapeHtmlClient((p.caption || '').slice(0, 200)) + '" data-music-id="' + escapeHtmlClient(p.music_id || '') + '" data-music-title="' + escapeHtmlClient(p.music_title || '') + '" data-music-artist="' + escapeHtmlClient(p.music_artist || '') + '" data-music-cover="' + escapeHtmlClient(p.music_cover || '') + '" data-music-start="' + (p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : '') + '" data-music-end="' + (p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : '') + '" data-index="' + idx + '">' +
         '<div class="pics-image-wrap">' +
           picsMediaInner +
           '<div class="post-like-burst">' + ${safeJsonForScript(HEART_BURST_ICON)} + '</div>' +
@@ -1040,7 +1088,8 @@ ${renderShareSheetScript(currentUser.id, t)}
             '<span class="pics-author-name">' + escapeHtmlClient(p.username) + verifiedHtml + '</span>' +
           '</a>' +
           (p.caption ? '<div class="pics-caption">' + escapeHtmlClient(p.caption) + '</div>' : '') +
-          '<div class="pics-date">' + escapeHtmlClient(formatExploreDateClient(p.created_at || '')) + '</div>' +
+          (p.music_id && p.music_title ? '<div class="pics-music-pill"><span class="post-music-bar-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span><span class="post-music-bar-text">' + escapeHtmlClient(p.music_artist ? (p.music_artist + ' — ' + p.music_title) : String(p.music_title || '')) + '</span><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="' + Number(p.id) + '">' + ${safeJsonForScript(POST_SOUND_OFF_ICON)} + '</button></div>' : '') +
+          '<div class="pics-date">' + escapeHtmlClient(formatExploreDateClient(p.created_at || '')) + (p.edited_at ? ' • ' + escapeHtmlClient(i18n.editedLabel) : '') + '</div>' +
         '</div>' +
         '<div class="pics-side-bar">' +
           '<button class="pics-action-btn pics-like-btn ' + (p.is_liked ? 'liked' : '') + '" type="button">' +

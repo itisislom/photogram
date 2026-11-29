@@ -5,7 +5,7 @@ export function formatBioHtml(bio?: string | null): string {
 }
 
 import { ProfileData } from '../types';
-import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, postMediaUrl } from './layout';
+import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, POST_SOUND_ON_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { SEND_COMMENT_ICON, COMMENT_HEART_ICON, REPLY_CHEVRON_ICON, REPLY_ARROW_ICON, PIN_COMMENT_ICON, DELETE_COMMENT_ICON, AUTHOR_HEART_MINI_ICON } from './commentsModal';
 import { SHARE_ICON, renderShareSheetHtml, renderShareSheetScript } from './share';
@@ -82,7 +82,7 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
           ? JSON.stringify(p.media.map(m => postMediaUrl(m.image_key, 'full')))
           : '';
         return `
-        <button class="profile-grid-item post-item-btn" type="button" data-post-id="${p.id}" data-author-id="${user.id}" data-author-username="${usernameSafe}" data-author-avatar="${escapeHtml(user.avatar_key || '')}" data-author-verified="${(p.is_verified ?? user.is_verified) ? '1' : '0'}" data-image-key="${escapeHtml(p.image_key)}" data-img="${postMediaUrl(p.image_key, 'full')}" data-media="${escapeHtml(mediaJson)}" data-img-w="${Number(p.image_width) || 0}" data-img-h="${Number(p.image_height) || 0}" data-caption="${escapeHtml(p.caption)}" data-date="${escapeHtml(p.created_at)}" data-likes-count="${p.likes_count ?? 0}" data-comments-count="${p.comments_count ?? 0}" data-shares-count="${p.shares_count ?? 0}" data-is-liked="${p.is_liked ? '1' : '0'}">
+        <button class="profile-grid-item post-item-btn" type="button" data-post-id="${p.id}" data-author-id="${user.id}" data-author-username="${usernameSafe}" data-author-avatar="${escapeHtml(user.avatar_key || '')}" data-author-verified="${(p.is_verified ?? user.is_verified) ? '1' : '0'}" data-image-key="${escapeHtml(p.image_key)}" data-img="${postMediaUrl(p.image_key, 'full')}" data-media="${escapeHtml(mediaJson)}" data-img-w="${Number(p.image_width) || 0}" data-img-h="${Number(p.image_height) || 0}" data-caption="${escapeHtml(p.caption)}" data-date="${escapeHtml(p.created_at)}" data-edited="${p.edited_at ? '1' : '0'}" data-music-id="${escapeHtml(p.music_id || '')}" data-music-title="${escapeHtml(p.music_title || '')}" data-music-artist="${escapeHtml(p.music_artist || '')}" data-music-cover="${escapeHtml(p.music_cover || '')}" data-music-start="${p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : ''}" data-music-end="${p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : ''}" data-likes-count="${p.likes_count ?? 0}" data-comments-count="${p.comments_count ?? 0}" data-shares-count="${p.shares_count ?? 0}" data-is-liked="${p.is_liked ? '1' : '0'}">
           <img src="${postMediaUrl(p.image_key, 'thumb')}" alt="${escapeHtml(t.profile.postsTab)}" loading="lazy">
           ${mediaJson ? `<span class="grid-carousel-badge" aria-hidden="true">${CAROUSEL_BADGE_ICON}</span>` : ''}
           <div class="profile-grid-overlay">
@@ -166,7 +166,13 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
         </button>
         <a id="viewPostAuthorLink" href="/u/${usernameSafe}" class="post-view-author-link">
           <div class="post-view-header-avatar" id="viewPostAuthorAvatar">${avatarHtml}</div>
-          <span class="post-view-header-author" id="viewPostAuthorName">${usernameSafe}</span>
+          <div class="post-view-author-col">
+            <span class="post-view-header-author" id="viewPostAuthorName">${usernameSafe}</span>
+            <span class="post-header-music" id="viewPostMusicSubtitle" style="display:none;">
+              <span class="post-header-music-icon">${POST_MUSIC_MINI_ICON}</span>
+              <span class="post-header-music-text" id="viewPostMusicText"></span>
+            </span>
+          </div>
         </a>
         <div class="post-view-header-actions">
           <button class="modal-icon-btn modal-icon-danger" id="openDeletePostModalBtn" type="button" style="display:none;" aria-label="${escapeHtml(t.post.deletePost)}" title="${escapeHtml(t.post.deletePost)}">${TRASH_ICON}</button>
@@ -180,6 +186,7 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
           <div class="post-like-burst" id="likeBurstIcon">
             ${HEART_BURST_ICON}
           </div>
+          <button type="button" class="post-music-sound-btn post-music-sound-corner" id="viewPostMusicToggleBtn" data-music-toggle-post="" style="display:none;" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_ON_ICON}</button>
         </div>
         <div class="pg-carousel-dots post-view-carousel-dots" id="viewPostCarouselDots" style="display:none;"></div>
         <div class="post-view-actions">
@@ -301,7 +308,8 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
     following: t.recommendations.following,
     unfollowTitle: t.profile.unfollowTitle,
     unfollowConfirmTpl: t.profile.unfollowConfirm('{username}'),
-    unfollowBtn: t.profile.unfollowBtn
+    unfollowBtn: t.profile.unfollowBtn,
+    editedLabel: t.messages.editedLabel
   });
 
   const script = `
@@ -1025,7 +1033,14 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
             'data-comments-count="' + (p.comments_count || 0) + '" ' +
             'data-shares-count="' + (p.shares_count || 0) + '" ' +
             'data-is-liked="' + (p.is_liked ? '1' : '0') + '" ' +
-            'data-date="' + escapeHtmlClient(p.created_at || '') + '">';
+            'data-date="' + escapeHtmlClient(p.created_at || '') + '" ' +
+            'data-edited="' + (p.edited_at ? '1' : '0') + '" ' +
+            'data-music-id="' + escapeHtmlClient(p.music_id || '') + '" ' +
+            'data-music-title="' + escapeHtmlClient(p.music_title || '') + '" ' +
+            'data-music-artist="' + escapeHtmlClient(p.music_artist || '') + '" ' +
+            'data-music-cover="' + escapeHtmlClient(p.music_cover || '') + '" ' +
+            'data-music-start="' + (p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : '') + '" ' +
+            'data-music-end="' + (p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : '') + '">';
           html += '<img src="/media/' + encodeURIComponent(p.image_key) + '" loading="lazy" alt="Related">';
           html += '</button>';
         });
@@ -1149,6 +1164,17 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
 
   var viewCarouselHost = document.getElementById('viewPostCarouselHost');
   var viewCarouselDots = document.getElementById('viewPostCarouselDots');
+  var viewMusicSubtitle = document.getElementById('viewPostMusicSubtitle');
+  var viewMusicText = document.getElementById('viewPostMusicText');
+  var viewMusicToggleBtn = document.getElementById('viewPostMusicToggleBtn');
+
+  if (viewMusicToggleBtn) {
+    viewMusicToggleBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (window.pgPostMusic) window.pgPostMusic.toggleMute();
+    });
+  }
 
   function openPost(btn, opts) {
     if (!btn || !viewModal) return;
@@ -1239,6 +1265,7 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
       viewPostMoreBtn.setAttribute('data-post-more-img', btn.dataset.img || '');
       viewPostMoreBtn.setAttribute('data-post-more-id', activePostId || '');
       viewPostMoreBtn.setAttribute('data-post-more-user', postAuthorUsername || '');
+      viewPostMoreBtn.setAttribute('data-post-more-owner', (Number(postAuthorId) === Number(currentUserId) && Number(currentUserId) > 0) ? '1' : '0');
     }
     var viewShareBtn = document.getElementById('viewPostShareBtn');
     if (viewShareBtn) {
@@ -1259,15 +1286,49 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
         : '';
     }
 
+    var dateText = '';
     if (btn.dataset.date) {
       try {
         var d = parseDateClient(btn.dataset.date);
-        viewDate.textContent = isNaN(d.getTime()) ? btn.dataset.date : formatFullDateClient(d);
+        dateText = isNaN(d.getTime()) ? btn.dataset.date : formatFullDateClient(d);
       } catch(e) {
-        viewDate.textContent = btn.dataset.date;
+        dateText = btn.dataset.date;
+      }
+    }
+    if (btn.dataset.edited === '1' && i18n.editedLabel) {
+      dateText = dateText ? (dateText + ' • ' + i18n.editedLabel) : i18n.editedLabel;
+    }
+    viewDate.textContent = dateText;
+
+    var mId = btn.dataset.musicId || '';
+    var mTitle = btn.dataset.musicTitle || '';
+    var mArtist = btn.dataset.musicArtist || '';
+    var mCover = btn.dataset.musicCover || '';
+    var mStart = btn.dataset.musicStart !== undefined && btn.dataset.musicStart !== '' ? Number(btn.dataset.musicStart) : null;
+    var mEnd = btn.dataset.musicEnd !== undefined && btn.dataset.musicEnd !== '' ? Number(btn.dataset.musicEnd) : null;
+    if (mId && mTitle) {
+      if (viewMusicSubtitle) viewMusicSubtitle.style.display = 'inline-flex';
+      if (viewMusicText) {
+        viewMusicText.textContent = mArtist ? (mArtist + ' • ' + mTitle) : mTitle;
+      }
+      if (viewMusicToggleBtn) {
+        viewMusicToggleBtn.style.display = 'inline-flex';
+        viewMusicToggleBtn.setAttribute('data-music-toggle-post', activePostId || '');
+      }
+      if (window.pgPostMusic) {
+        window.pgPostMusic.play(
+          { id: mId, title: mTitle, artist: mArtist, cover_hash: mCover, start: mStart, end: mEnd },
+          { postId: activePostId || '' }
+        );
       }
     } else {
-      viewDate.textContent = '';
+      if (viewMusicSubtitle) viewMusicSubtitle.style.display = 'none';
+      if (viewMusicText) viewMusicText.textContent = '';
+      if (viewMusicToggleBtn) {
+        viewMusicToggleBtn.style.display = 'none';
+        viewMusicToggleBtn.setAttribute('data-music-toggle-post', '');
+      }
+      if (window.pgPostMusic) window.pgPostMusic.stop();
     }
 
     var commentsCount = parseInt(btn.dataset.commentsCount, 10) || 0;
@@ -1306,6 +1367,7 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
   }
 
   function closePostView(fromPop) {
+    if (window.pgPostMusic && window.pgPostMusic.stop) window.pgPostMusic.stop();
     if (window.endModalDwell) window.endModalDwell();
     cancelReplyMode();
     if (!fromPop && chatReturnTarget) {
@@ -1491,6 +1553,9 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
         submitProfileComment();
       }
     });
+  }
+  if (viewCommentInput && window.pgBindMentionAutocomplete) {
+    window.pgBindMentionAutocomplete(viewCommentInput, { anchor: document.getElementById('viewPostCommentForm') || viewCommentInput });
   }
 
   if (viewCommentInput) {
@@ -1901,6 +1966,10 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
         }
       });
     }
+  }
+
+  if (window.pgBindAvatarZoomPreview) {
+    window.pgBindAvatarZoomPreview(document.getElementById('avatarBox'));
   }
 
   var followBtn = document.getElementById('followBtn');

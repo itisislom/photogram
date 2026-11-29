@@ -163,6 +163,10 @@ export function editProfilePage(
     });
   }
 
+  if (window.pgBindAvatarZoomPreview) {
+    window.pgBindAvatarZoomPreview(avatarBox);
+  }
+
   if (form) {
     form.addEventListener('submit', async function(e) {
       e.preventDefault();

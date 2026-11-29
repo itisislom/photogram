@@ -86,12 +86,13 @@
 
 ### 4. Social Feed, Profiles, Comments & Media
 - Mobile-first Instagram-grade UI in Light and Dark themes.
-- Double-tap heart reaction on posts, mobile two-finger pinch-to-zoom with snap-back animation, and fullscreen vertical Pics Mode.
-- Threaded comments with replies, author likes, pinning, unified context-menu actions (long-press on mobile / right-click on desktop), and responsive like lists (`src/pages/likelist.ts` — centered desktop modal and mobile bottom sheet with tap/swipe-down grabber across Feed, Profile, Explore Pics Mode, and Comments).
-- Client-side image compression/cropping to WebP with full + thumbnail variants stored in R2, adaptive aspect ratios (`Original`, `1:1`, `4:5`, `3:4`, `9:16`, `16:9` up to `1.91:1`), and multi-photo Instagram/TikTok carousels (up to 10 photos per post in `post_media`, locked to slide 1's aspect ratio with per-slide zoom/pan and touch + mouse swipe across Feed, Profile modal, and Pics Mode).
-- Mobile-only fullscreen in-browser camera (`src/pages/publishmenu.ts`, `/publishmenu`) with live format switching (`9:16` default, persisted in `localStorage`), WYSIWYG capture crop, instant IndexedDB handoff into `/publishpost`, and in-session Camera/Gallery append modal for multi-photo shoots.
+- Double-tap heart reaction on posts, mobile two-finger pinch-to-zoom with snap-back animation, long-press circular profile avatar zoom preview (`#avatarZoomOverlay`), and fullscreen vertical Pics Mode.
+- Threaded comments with replies, author likes, pinning, unified context-menu actions (long-press on mobile / right-click on desktop), Instagram-style `@username` mention autocomplete across comments, messenger chats, and post captions, and responsive like lists (`src/pages/likelist.ts` — centered desktop modal and mobile bottom sheet with tap/swipe-down grabber across Feed, Profile, Explore Pics Mode, and Comments).
+- Client-side image compression/cropping to WebP with full + thumbnail variants stored in R2, adaptive aspect ratios (`Original`, `1:1`, `4:5`, `3:4`, `9:16`, `16:9` up to `1.91:1`), multi-photo Instagram/TikTok carousels (up to 10 photos per post in `post_media`, locked to slide 1's aspect ratio with per-slide zoom/pan and touch + mouse swipe across Feed, Profile modal, and Pics Mode), and full post editing (`/editpost/:id`, `POST /api/posts/update`) for both captions and photos with an `Edited` (`edited_at`) badge.
+- Deezer music integration (`src/functions/deezer/index.ts`, `src/pages/choosemusic.ts`): trending charts by default, live track search, interactive 44-bar waveform clip trimmer (`5–30 s`, saved as `music_start`/`music_end`), swipe-down sheet dismiss, Instagram-style track subtitle directly under the post author's username, and a Web Audio API (`GainNode`) post player with smooth fade-in/fade-out infinite looping, instant volume-key/button mute, and same-origin SSRF-hardened audio & cover proxies.
+- Mobile-only fullscreen in-browser camera (`src/pages/publishmenu.ts`, `/publishmenu`) with live format switching (`9:16` default, persisted in `localStorage`), rear-camera torch probing + screen-flash fallback, WYSIWYG capture crop, instant IndexedDB handoff into `/publishpost`, and in-session Camera/Gallery append modal for multi-photo shoots.
 - Circular avatar crop modal (`#avatarCropModal`) across profile and edit-profile screens with pinch-to-zoom on mobile and wheel/middle-button/slider zoom on desktop.
-- Multi-account switcher (`/accountlist`), Activity center (`/activity`), PWA App Permissions panel in `/settings` (Camera, Microphone, Media & persistent storage), and Instagram-style Web Push notifications (VAPID, `src/push.ts`, adaptive monochrome camera badge `/push-badge.svg`, actor avatars, post thumbnails, deep links to exact chats/posts/profiles, and zero duplicate app logos).
+- Multi-account switcher (`/accountlist`), Activity center (`/activity`), instant in-place 4-language switching in `/settings`, PWA App Permissions panel in `/settings` (Camera, Microphone, Media & persistent storage), and Instagram-style Web Push notifications (VAPID, `src/push.ts`, adaptive monochrome camera badge `/push-badge.svg`, actor avatars, post thumbnails, deep links to exact chats/posts/profiles, and zero duplicate app logos).
 
 ### 5. Progressive Web App (PWA) & 4-Language i18n
 - Installable PWA (`public/manifest.webmanifest`, `public/sw.js`) with offline fallback (`/offline`) and versioned cache invalidation.
@@ -139,18 +140,24 @@ Photogram/
 │   │   │   ├── 2026-11-27_encrypted_backup_transfer.sql
 │   │   │   ├── 2026-11-29_cloud_history_sync.sql
 │   │   │   ├── 2026-11-29_post_aspect_ratio.sql
-│   │   │   └── 2026-11-29_post_carousel.sql
+│   │   │   ├── 2026-11-29_post_carousel.sql
+│   │   │   ├── 2026-11-29_post_edited_at.sql
+│   │   │   ├── 2026-11-29_post_music.sql
+│   │   │   └── 2026-11-29_post_music_trim.sql
+│   ├── functions/
+│   │   └── deezer/
+│   │       └── index.ts                # Deezer chart/search/audio-stream/cover proxy handlers
 │   ├── languages/
 │   │   ├── types.ts                    # Strongly-typed i18n dictionary contract
 │   │   ├── ru.ts / en.ts / uz.ts / kz.ts
 │   │   └── index.ts                    # Locale detection & date/number formatting
 │   ├── pages/
-│   │   ├── layout.ts                   # App shell, SPA router, realtime WS client, device approval prompt, avatar cropper, carousel & telemetry
+│   │   ├── layout.ts                   # App shell, SPA router, realtime WS client, @mention autocomplete, post music player, avatar zoom/cropper, carousel & telemetry
 │   │   ├── feed.ts / explore.ts / profile.ts
 │   │   ├── messages.ts                 # E2EE messenger UI, voice recorder, Safety Number/QR
 │   │   ├── settings.ts                 # Theme, language, notifications, App Permissions, Link Previews, Devices & Backup
 │   │   ├── activity.ts / accountlist.ts / notifications.ts
-│   │   ├── commentsModal.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
+│   │   ├── choosemusic.ts / commentsModal.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
 │   │   ├── sublist.ts / subslist.ts / nav.ts / login.ts / register.ts / useraccept.ts / error.ts
 │   ├── activity.ts / auth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts
 │   ├── index.ts                        # Main Cloudflare Pages Worker router

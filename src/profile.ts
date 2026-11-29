@@ -65,7 +65,8 @@ export async function getProfileData(
         `SELECT p.id, p.user_id, p.image_key,
                 COALESCE(p.image_width, 0) AS image_width,
                 COALESCE(p.image_height, 0) AS image_height,
-                p.caption, p.created_at,
+                p.caption, p.created_at, p.edited_at,
+                p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
                 COALESCE(p.shares_count, 0) AS shares_count,
                 (SELECT COUNT(*) FROM likes WHERE post_id = p.id) AS likes_count,
                 (SELECT COUNT(*) FROM comments WHERE post_id = p.id) AS comments_count,
@@ -381,35 +382,61 @@ export async function handleSearchUsers(request: Request, env: Env): Promise<Res
   const currentUser = await getUserFromRequest(env, request);
   if (!currentUser) return jsonError('Необходима авторизация', 401);
 
-  const allowed = await consumeRateLimitAtomic(env, `search:user:${currentUser.id}`, 30, 60);
+  const allowed = await consumeRateLimitAtomic(env, `search:user:${currentUser.id}`, 60, 60);
   if (!allowed) return jsonError('Слишком много запросов. Подождите несколько секунд', 429);
 
   const url = new URL(request.url);
+  const isMention = url.searchParams.get('mode') === 'mention';
   let q = (url.searchParams.get('q') || '').trim();
   q = q.replace(/^@+/, '').trim();
   if (!q || q.length < 1) {
-    return jsonResponse({ users: [] }, 200);
+    if (!isMention) {
+      return jsonResponse({ users: [] }, 200);
+    }
+    try {
+      const suggested = await env.DB.prepare(
+        `SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified
+         FROM users u
+         LEFT JOIN follows f ON f.following_id = u.id AND f.follower_id = ?1
+         ORDER BY
+           CASE WHEN f.following_id IS NOT NULL THEN 0 ELSE 1 END,
+           CASE WHEN u.id = ?1 THEN 1 ELSE 0 END,
+           u.is_verified DESC,
+           u.id DESC
+         LIMIT 8`
+      )
+        .bind(currentUser.id)
+        .all<ExploreUser>();
+      return jsonResponse({ users: suggested.results || [] }, 200);
+    } catch (err) {
+      return jsonError('Ошибка выполнения поиска', 500);
+    }
   }
   q = q.slice(0, 50);
 
   const safeQ = q.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
   const prefix = safeQ + '%';
   const substr = '%' + safeQ + '%';
+  const rowLimit = isMention ? 8 : 20;
 
   try {
     const rows = await env.DB.prepare(
-      `SELECT id, username, display_name, avatar_key, is_verified
-       FROM users
-       WHERE (username LIKE ?3 ESCAPE '\\' OR display_name LIKE ?3 ESCAPE '\\')
+      `SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified
+       FROM users u
+       LEFT JOIN follows f ON f.following_id = u.id AND f.follower_id = ?4
+       WHERE (LOWER(u.username) LIKE LOWER(?3) ESCAPE '\\' OR LOWER(u.display_name) LIKE LOWER(?3) ESCAPE '\\')
        ORDER BY CASE
-         WHEN LOWER(username) = LOWER(?1) THEN 0
-         WHEN LOWER(username) LIKE LOWER(?2) ESCAPE '\\' THEN 1
-         WHEN LOWER(display_name) LIKE LOWER(?2) ESCAPE '\\' THEN 2
+         WHEN LOWER(u.username) = LOWER(?1) THEN 0
+         WHEN LOWER(u.username) LIKE LOWER(?2) ESCAPE '\\' THEN 1
+         WHEN LOWER(u.display_name) LIKE LOWER(?2) ESCAPE '\\' THEN 2
          ELSE 3
-       END, is_verified DESC, id DESC
-       LIMIT 20`
+       END,
+       CASE WHEN f.following_id IS NOT NULL THEN 0 ELSE 1 END,
+       u.is_verified DESC,
+       u.id DESC
+       LIMIT ${rowLimit}`
     )
-      .bind(q, prefix, substr)
+      .bind(q, prefix, substr, currentUser.id)
       .all<ExploreUser>();
 
     return jsonResponse({ users: rows.results || [] }, 200);

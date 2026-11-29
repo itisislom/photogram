@@ -44,6 +44,13 @@ export interface Post {
   is_sensitive?: number;
   reports_count?: number;
   created_at: string;
+  edited_at?: string | null;
+  music_id?: string | null;
+  music_title?: string | null;
+  music_artist?: string | null;
+  music_cover?: string | null;
+  music_start?: number | null;
+  music_end?: number | null;
   likes_count?: number;
   comments_count?: number;
   shares_count?: number;

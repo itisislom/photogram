@@ -205,12 +205,23 @@ export function renderLangScript(): string {
     document.cookie = name + '=' + encodeURIComponent(val) + '; path=/; max-age=31536000; SameSite=Lax' + secureFlag;
   }
 
-  var isSwitchingLang = false;
+  var langSwitchSeq = 0;
+
+  function syncLangButtons(targetCode) {
+    var activeCode = (targetCode || document.documentElement.getAttribute('lang') || 'ru').toLowerCase();
+    document.querySelectorAll('.lang-switch-btn[data-lang-code]').forEach(function(btn) {
+      var code = btn.getAttribute('data-lang-code');
+      if (code === activeCode) btn.classList.add('active');
+      else btn.classList.remove('active');
+    });
+  }
+  window.syncLangButtons = syncLangButtons;
 
   async function setLanguage(code) {
-    if (!code || isSwitchingLang) return;
+    if (!code) return;
     var currentHtmlLang = (document.documentElement.getAttribute('lang') || 'ru').toLowerCase();
     if (code === currentHtmlLang) {
+      syncLangButtons(code);
       try {
         localStorage.setItem('photogram_lang', code);
       } catch(e) {}
@@ -220,39 +231,67 @@ export function renderLangScript(): string {
       return;
     }
 
-    isSwitchingLang = true;
+    var mySeq = ++langSwitchSeq;
+    syncLangButtons(code);
+    document.documentElement.setAttribute('lang', code);
     try {
       localStorage.setItem('photogram_lang', code);
     } catch(e) {}
     setCookie('lang', code);
+    if (typeof window.__pgClearSpaCache === 'function') {
+      try { window.__pgClearSpaCache(); } catch(e) {}
+    }
 
-    try {
-      await fetch('/api/lang', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lang: code })
-      });
-    } catch(e) {}
-
-    try {
-      if (typeof window.ensurePushSubscription === 'function' && 'Notification' in window && Notification.permission === 'granted') {
-        await window.ensurePushSubscription(false);
+    var langReq = (function() {
+      try {
+        var ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var tid = ac ? setTimeout(function() { try { ac.abort(); } catch(ae) {} }, 1500) : null;
+        return fetch('/api/lang', {
+          method: 'POST',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lang: code }),
+          signal: ac ? ac.signal : undefined
+        }).catch(function() {}).finally(function() {
+          if (tid) clearTimeout(tid);
+        });
+      } catch(e) {
+        return Promise.resolve();
       }
-    } catch(e) {}
+    })();
 
-    try {
-      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-        navigator.serviceWorker.controller.postMessage({ type: 'REFRESH_OFFLINE' });
-      }
-    } catch(e) {}
+    setTimeout(function() {
+      if (mySeq !== langSwitchSeq) return;
+      try {
+        if (typeof window.ensurePushSubscription === 'function' && 'Notification' in window && Notification.permission === 'granted') {
+          window.ensurePushSubscription(false);
+        }
+      } catch(e) {}
+      try {
+        if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: 'REFRESH_OFFLINE' });
+        }
+      } catch(e) {}
+    }, 0);
 
     var path = window.location.pathname;
     if ((path === '/login' || path === '/register') && typeof window.softReloadAuthLanguage === 'function') {
-      var swapped = await window.softReloadAuthLanguage(code);
-      isSwitchingLang = false;
-      if (swapped) return;
+      var swappedAuth = await window.softReloadAuthLanguage(code);
+      if (mySeq !== langSwitchSeq) return;
+      if (swappedAuth) return;
     }
 
+    if (path === '/settings' && typeof window.softReloadPageLanguage === 'function') {
+      var swappedPage = await window.softReloadPageLanguage(code);
+      if (mySeq !== langSwitchSeq) return;
+      if (swappedPage) {
+        await langReq;
+        return;
+      }
+    }
+
+    await langReq;
+    if (mySeq !== langSwitchSeq) return;
     window.location.reload();
   }
 
@@ -265,7 +304,7 @@ export function renderLangScript(): string {
         if (code) {
           e.preventDefault();
           var currentHtmlLang = (document.documentElement.getAttribute('lang') || 'ru').toLowerCase();
-          if (btn.classList.contains('active') || code === currentHtmlLang) {
+          if (btn.classList.contains('active') && code === currentHtmlLang) {
             try {
               localStorage.setItem('photogram_lang', code);
             } catch(err) {}
