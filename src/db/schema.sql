@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS posts (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id       INTEGER NOT NULL,
     image_key     TEXT    NOT NULL,
+    image_width   INTEGER NOT NULL DEFAULT 0,
+    image_height  INTEGER NOT NULL DEFAULT 0,
     caption       TEXT    NOT NULL DEFAULT '',
     skin_score    REAL    NOT NULL DEFAULT 0,
     is_sensitive  INTEGER NOT NULL DEFAULT 0,
@@ -39,6 +41,19 @@ CREATE TABLE IF NOT EXISTS posts (
 CREATE INDEX IF NOT EXISTS idx_posts_user_id ON posts(user_id);
 CREATE INDEX IF NOT EXISTS idx_posts_user_created ON posts(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_sensitive ON posts(is_sensitive, reports_count, skin_score);
+
+CREATE TABLE IF NOT EXISTS post_media (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id      INTEGER NOT NULL,
+    image_key    TEXT    NOT NULL,
+    image_width  INTEGER NOT NULL DEFAULT 0,
+    image_height INTEGER NOT NULL DEFAULT 0,
+    position     INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_post_media_post_pos ON post_media(post_id, position ASC);
 
 CREATE TABLE IF NOT EXISTS post_shares (
     post_id      INTEGER NOT NULL,

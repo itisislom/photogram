@@ -11,6 +11,8 @@ import { PersonalizedFeedResult } from '../recommendations';
 const HEART_ICON = `<svg class="heart-icon-svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
 const HEART_BURST_ICON = `<svg viewBox="0 0 24 24" width="80" height="80" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="filter: drop-shadow(0 4px 14px rgba(0,0,0,0.45));"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
 const CAMERA_ICON = `<svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#B0B0B0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
+const CAROUSEL_PREV_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`;
+const CAROUSEL_NEXT_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
 
 function parseDateSafe(dateStr: string): Date {
   if (!dateStr) return new Date();
@@ -54,11 +56,42 @@ function formatCaptionWithHashtags(caption: string): string {
   });
 }
 
+function formatPostAspectStyle(w?: number, h?: number): string {
+  const nw = Number(w) || 0;
+  const nh = Number(h) || 0;
+  if (nw > 0 && nh > 0) {
+    const ratio = nw / nh;
+    if (ratio >= 0.54 && ratio <= 1.95) {
+      const clamped = Math.max(9 / 16, Math.min(1.91, ratio));
+      return ` style="aspect-ratio:${clamped.toFixed(4)}"`;
+    }
+  }
+  return '';
+}
+
 function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean = false, canAdminDelete: boolean = false): string {
   const initial = (p.display_name || p.username || '?').charAt(0).toUpperCase();
   const avatarHtml = p.avatar_key
     ? `<img src="/media/${encodeURIComponent(p.avatar_key)}" alt="${escapeHtml(p.username)}">`
     : `<span>${escapeHtml(initial)}</span>`;
+  const aspectStyle = formatPostAspectStyle(p.image_width, p.image_height);
+  const mediaList = Array.isArray(p.media) && p.media.length > 1 ? p.media : null;
+  const mediaInnerHtml = mediaList
+    ? `
+      <div class="pg-carousel-track">
+        ${mediaList.map((m, mIdx) => `
+          <div class="pg-carousel-slide" data-full-src="${postMediaUrl(m.image_key, 'full')}">
+            <img src="/media/${encodeURIComponent(m.image_key)}" class="feed-card-img" alt="${escapeHtml(t.nav.feed)}" loading="${mIdx === 0 ? 'lazy' : 'lazy'}">
+          </div>
+        `).join('')}
+      </div>
+      <div class="pg-carousel-counter">1/${mediaList.length}</div>
+      <button type="button" class="pg-carousel-prev" aria-label="${escapeHtml(t.post.carouselPrev)}" style="display:none;">${CAROUSEL_PREV_ICON}</button>
+      <button type="button" class="pg-carousel-next" aria-label="${escapeHtml(t.post.carouselNext)}">${CAROUSEL_NEXT_ICON}</button>`
+    : `<img src="/media/${encodeURIComponent(p.image_key)}" class="feed-card-img" alt="${escapeHtml(t.nav.feed)}" loading="lazy">`;
+  const dotsHtml = mediaList
+    ? `<div class="pg-carousel-dots" data-post-id="${p.id}">${mediaList.map((_, dIdx) => `<button type="button" class="pg-carousel-dot${dIdx === 0 ? ' active' : ''}" aria-label="${dIdx + 1}"></button>`).join('')}</div>`
+    : '';
 
   return `
   <article class="feed-card" data-post-id="${p.id}" data-author-id="${p.user_id}">
@@ -81,12 +114,13 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
       </div>
     </header>
 
-    <div class="feed-card-image-wrap" data-post-id="${p.id}">
-      <img src="/media/${encodeURIComponent(p.image_key)}" class="feed-card-img" alt="${escapeHtml(t.nav.feed)}" loading="lazy">
+    <div class="feed-card-image-wrap" data-post-id="${p.id}"${aspectStyle}>
+      ${mediaInnerHtml}
       <div class="post-like-burst">
         ${HEART_BURST_ICON}
       </div>
     </div>
+    ${dotsHtml}
 
     <div class="feed-card-actions">
       <button type="button" class="feed-like-btn ${p.is_liked ? 'liked' : ''}" data-post-id="${p.id}" aria-label="${escapeHtml(t.common.likesCount(1))}">
@@ -364,6 +398,35 @@ ${renderShareSheetScript(currentUser.id, t)}
     var sharesCount = Number(p.shares_count) || 0;
     var sharesLabel = sharesCount > 0 ? (window.formatPhotogramCompactCount ? window.formatPhotogramCompactCount(sharesCount) : String(sharesCount)) : '';
 
+    var iw = Number(p.image_width) || 0;
+    var ih = Number(p.image_height) || 0;
+    var arAttr = '';
+    if (iw > 0 && ih > 0) {
+      var arVal = iw / ih;
+      if (arVal >= 0.54 && arVal <= 1.95) {
+        arAttr = ' style="aspect-ratio:' + Math.max(9 / 16, Math.min(1.91, arVal)).toFixed(4) + '"';
+      }
+    }
+    var mediaArr = Array.isArray(p.media) && p.media.length > 1 ? p.media : null;
+    var mediaBodyHtml = '';
+    var dotsBodyHtml = '';
+    if (mediaArr) {
+      var slidesStr = '';
+      var dotsStr = '';
+      for (var mi = 0; mi < mediaArr.length; mi++) {
+        var mk = mediaArr[mi].image_key || '';
+        var fullSrc = '/media/' + encodeURIComponent(mk) + (mk.slice(-5) === '.webp' ? '?v=full' : '');
+        slidesStr += '<div class="pg-carousel-slide" data-full-src="' + fullSrc + '"><img src="/media/' + encodeURIComponent(mk) + '" class="feed-card-img" alt="' + escapeHtmlClient(i18n.feedAlt) + '" loading="lazy"></div>';
+        dotsStr += '<button type="button" class="pg-carousel-dot' + (mi === 0 ? ' active' : '') + '" aria-label="' + (mi + 1) + '"></button>';
+      }
+      mediaBodyHtml = '<div class="pg-carousel-track">' + slidesStr + '</div>' +
+        '<div class="pg-carousel-counter">1/' + mediaArr.length + '</div>' +
+        '<button type="button" class="pg-carousel-prev" style="display:none;">' + ${safeJsonForScript(CAROUSEL_PREV_ICON)} + '</button>' +
+        '<button type="button" class="pg-carousel-next">' + ${safeJsonForScript(CAROUSEL_NEXT_ICON)} + '</button>';
+      dotsBodyHtml = '<div class="pg-carousel-dots" data-post-id="' + Number(p.id) + '">' + dotsStr + '</div>';
+    } else {
+      mediaBodyHtml = '<img src="/media/' + encodeURIComponent(p.image_key || '') + '" class="feed-card-img" alt="' + escapeHtmlClient(i18n.feedAlt) + '" loading="lazy">';
+    }
     return '<article class="feed-card" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '">' +
       '<header class="feed-card-header">' +
         '<a href="/u/' + encodeURIComponent(username) + '" class="feed-card-author">' +
@@ -380,10 +443,11 @@ ${renderShareSheetScript(currentUser.id, t)}
           '<button type="button" class="post-more-btn" data-post-more-img="/media/' + encodeURIComponent(p.image_key || '') + (typeof p.image_key === 'string' && p.image_key.slice(-5) === '.webp' ? '?v=full' : '') + '" data-post-more-id="' + Number(p.id) + '" data-post-more-user="' + escapeHtmlClient(username) + '" aria-label="' + escapeHtmlClient(i18n.moreOptions) + '" title="' + escapeHtmlClient(i18n.moreOptions) + '">' + MORE_DOTS_HTML + '</button>' +
         '</div>' +
       '</header>' +
-      '<div class="feed-card-image-wrap" data-post-id="' + Number(p.id) + '">' +
-        '<img src="/media/' + encodeURIComponent(p.image_key || '') + '" class="feed-card-img" alt="' + escapeHtmlClient(i18n.feedAlt) + '" loading="lazy">' +
+      '<div class="feed-card-image-wrap" data-post-id="' + Number(p.id) + '"' + arAttr + '>' +
+        mediaBodyHtml +
         '<div class="post-like-burst">' + HEART_BURST_HTML + '</div>' +
       '</div>' +
+      dotsBodyHtml +
       '<div class="feed-card-actions">' +
         '<button type="button" class="feed-like-btn ' + (p.is_liked ? 'liked' : '') + '" data-post-id="' + Number(p.id) + '" aria-label="' + escapeHtmlClient(i18n.likeAria) + '">' + HEART_ICON_HTML + '</button>' +
         '<button type="button" class="feed-comment-btn" data-post-id="' + Number(p.id) + '" data-comments-count="' + commentsCount + '" aria-label="' + escapeHtmlClient(i18n.addComment) + '">' + COMMENT_ICON_HTML + '</button>' +
@@ -602,6 +666,19 @@ ${renderShareSheetScript(currentUser.id, t)}
     scope.querySelectorAll('.feed-card-image-wrap').forEach(function(wrap) {
       if (wrap.dataset.feedBound) return;
       wrap.dataset.feedBound = '1';
+      if (wrap.querySelector('.pg-carousel-track') && window.pgBindCarousel) {
+        var card = wrap.closest('.feed-card');
+        var dotsEl = card ? card.querySelector('.pg-carousel-dots') : null;
+        var moreBtn = card ? card.querySelector('.post-more-btn') : null;
+        window.pgBindCarousel(wrap, {
+          dotsEl: dotsEl,
+          onIndexChange: function(_idx, slideEl) {
+            if (moreBtn && slideEl && slideEl.dataset.fullSrc) {
+              moreBtn.setAttribute('data-post-more-img', slideEl.dataset.fullSrc);
+            }
+          }
+        });
+      }
       if (window.pgBindPostPhotoGestures) {
         window.pgBindPostPhotoGestures(wrap, {
           imgSelector: '.feed-card-img',

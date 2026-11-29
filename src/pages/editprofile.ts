@@ -149,60 +149,17 @@ export function editProfilePage(
   if (avatarInput) {
     avatarInput.addEventListener('change', function(e) {
       var file = e.target.files && e.target.files[0];
+      avatarInput.value = '';
       if (!file) return;
-
-      var img = new Image();
-      var reader = new FileReader();
-
-      reader.onload = function(evt) {
-        img.src = evt.target.result;
-      };
-
-      img.onload = function() {
-        var canvas = document.createElement('canvas');
-        var size = 400;
-        canvas.width = size;
-        canvas.height = size;
-        var ctx = canvas.getContext('2d');
-
-        var srcWidth = img.naturalWidth;
-        var srcHeight = img.naturalHeight;
-        var cropSize = Math.min(srcWidth, srcHeight);
-        var sx = (srcWidth - cropSize) / 2;
-        var sy = (srcHeight - cropSize) / 2;
-
-        ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, size, size);
-
-        canvas.toBlob(async function(blob) {
-          if (!blob) return;
-          var fd = new FormData();
-          fd.append('avatar', blob, 'avatar.webp');
-
-          try {
-            var res = await fetch('/api/profile/avatar', {
-              method: 'POST',
-              body: fd
-            });
-            var data = {};
-            try {
-              data = await res.json();
-            } catch(e) {}
-            if (res.ok && data.avatar_url) {
-              if (avatarBox) {
-                avatarBox.innerHTML = '<img id="editAvatarImg" src="' + data.avatar_url + '" alt="Avatar">';
-              }
-            } else {
-              if (window.showAppAlert) {
-                window.showAppAlert({ message: (data && data.error) ? data.error : i18n.networkError });
-              }
+      if (window.openAvatarCropModal) {
+        window.openAvatarCropModal(file, {
+          onUploaded: function(avatarUrl) {
+            if (avatarBox) {
+              avatarBox.innerHTML = '<img id="editAvatarImg" src="' + avatarUrl + '" alt="Avatar">';
             }
-          } catch(err) {
-            if (window.showAppAlert) window.showAppAlert({ message: i18n.networkError });
           }
-        }, 'image/webp', 0.85);
-      };
-
-      reader.readAsDataURL(file);
+        });
+      }
     });
   }
 

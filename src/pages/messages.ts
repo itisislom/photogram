@@ -18,6 +18,7 @@ const CHECK_DOUBLE_ICON = `<svg class="dm-check-svg dm-check-double" viewBox="0 
 const MIC_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/><line x1="8.5" y1="21" x2="15.5" y2="21"/></svg>`;
 const PLAY_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><polygon points="6.5 4 20 12 6.5 20 6.5 4"/></svg>`;
 const PAUSE_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2"/><rect x="14" y="4" width="4.5" height="16" rx="1.2"/></svg>`;
+const MORE_VERT_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>`;
 
 function parseDateSafe(dateStr: string): Date {
   if (!dateStr) return new Date();
@@ -296,6 +297,15 @@ export function messagesPage(
           <div class="dm-thread-display${partnerOnline ? ' is-online' : ''}" id="dmThreadSubtitle" data-default-text="${escapeHtml(activePartner.display_name || activePartner.username)}">${escapeHtml(partnerOnline ? t.messages.online : t.messages.offline)}</div>
         </div>
       </a>
+      <div class="dm-thread-menu-wrap" id="dmThreadMenuWrap">
+        <button type="button" class="dm-thread-menu-btn" id="dmThreadMenuBtn" aria-label="${escapeHtml(t.post.moreOptions)}" aria-haspopup="menu" aria-expanded="false">${MORE_VERT_ICON}</button>
+        <div class="dm-thread-dropdown" id="dmThreadDropdown" role="menu" aria-hidden="true">
+          <button type="button" class="dm-ctx-item dm-ctx-danger" id="dmClearHistoryMenuBtn" role="menuitem">
+            ${TRASH_SM_ICON}
+            <span>${escapeHtml(t.messages.clearHistory)}</span>
+          </button>
+        </div>
+      </div>
     </header>
 
     <div class="dm-e2ee-banner" id="dmE2eeBanner">
@@ -373,6 +383,15 @@ export function messagesPage(
           <div class="dm-thread-display" id="dmThreadSubtitle" data-default-text=""></div>
         </div>
       </a>
+      <div class="dm-thread-menu-wrap" id="dmThreadMenuWrap">
+        <button type="button" class="dm-thread-menu-btn" id="dmThreadMenuBtn" aria-label="${escapeHtml(t.post.moreOptions)}" aria-haspopup="menu" aria-expanded="false">${MORE_VERT_ICON}</button>
+        <div class="dm-thread-dropdown" id="dmThreadDropdown" role="menu" aria-hidden="true">
+          <button type="button" class="dm-ctx-item dm-ctx-danger" id="dmClearHistoryMenuBtn" role="menuitem">
+            ${TRASH_SM_ICON}
+            <span>${escapeHtml(t.messages.clearHistory)}</span>
+          </button>
+        </div>
+      </div>
     </header>
 
     <div class="dm-e2ee-banner" id="dmE2eeBanner">
@@ -674,6 +693,11 @@ export function messagesPage(
     deleteChatConfirmDesc: t.messages.deleteChatConfirmDesc,
     deleteChatAlsoFor: t.messages.deleteChatAlsoFor,
     deleteChatSuccess: t.messages.deleteChatSuccess,
+    clearHistoryConfirmTitle: t.messages.clearHistoryConfirmTitle,
+    clearHistoryConfirmDesc: t.messages.clearHistoryConfirmDesc,
+    clearHistoryAlsoFor: t.messages.clearHistoryAlsoFor,
+    clearHistoryBtn: t.messages.clearHistoryBtn,
+    clearHistorySuccess: t.messages.clearHistorySuccess,
     deleteMessageConfirmTitle: t.messages.deleteMessageConfirmTitle,
     deleteMessageConfirmDesc: t.messages.deleteMessageConfirmDesc,
     copiedToast: t.messages.copiedToast,
@@ -2184,6 +2208,10 @@ export function messagesPage(
     img.alt = author;
     img.loading = 'lazy';
     img.addEventListener('load', function() {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        var ar = Math.max(9 / 16, Math.min(1.91, img.naturalWidth / img.naturalHeight));
+        mediaWrap.style.aspectRatio = ar.toFixed(4);
+      }
       if (isPinnedToBottom || Date.now() < kbOpeningUntil) {
         pinScrollBottomNow();
       }
@@ -5362,7 +5390,10 @@ export function messagesPage(
       deleteForBothLabel.textContent = state.deleteChatAlsoFor.replace('{username}', target.username);
     }
     if (deleteForBothCheck) deleteForBothCheck.checked = false;
-    if (deleteChatConfirmBtn) deleteChatConfirmBtn.disabled = false;
+    if (deleteChatConfirmBtn) {
+      deleteChatConfirmBtn.textContent = state.deleteBtn;
+      deleteChatConfirmBtn.disabled = false;
+    }
     deleteChatModal.classList.add('visible');
     deleteChatModal.setAttribute('aria-hidden', 'false');
   }
@@ -5385,9 +5416,146 @@ export function messagesPage(
       deleteForBothLabel.textContent = state.deleteChatAlsoFor.replace('{username}', partnerUname);
     }
     if (deleteForBothCheck) deleteForBothCheck.checked = false;
-    if (deleteChatConfirmBtn) deleteChatConfirmBtn.disabled = false;
+    if (deleteChatConfirmBtn) {
+      deleteChatConfirmBtn.textContent = state.deleteBtn;
+      deleteChatConfirmBtn.disabled = false;
+    }
     deleteChatModal.classList.add('visible');
     deleteChatModal.setAttribute('aria-hidden', 'false');
+  }
+
+  var threadMenuBtn = document.getElementById('dmThreadMenuBtn');
+  var threadDropdown = document.getElementById('dmThreadDropdown');
+  var clearHistoryMenuBtn = document.getElementById('dmClearHistoryMenuBtn');
+
+  function closeThreadMenu() {
+    if (threadDropdown) {
+      threadDropdown.classList.remove('visible');
+      threadDropdown.setAttribute('aria-hidden', 'true');
+    }
+    if (threadMenuBtn) {
+      threadMenuBtn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function openClearHistoryModal() {
+    if (!deleteChatModal) return;
+    var partnerUname = state.activePartnerUsername || '';
+    deleteTarget = {
+      kind: 'clear-history',
+      convId: Number(state.activeConversationId || 0),
+      username: partnerUname,
+      lastMsgId: Number(state.lastMsgId || 0)
+    };
+    if (deleteChatTitle) {
+      deleteChatTitle.textContent = state.clearHistoryConfirmTitle;
+    }
+    if (deleteChatDesc) {
+      deleteChatDesc.textContent = state.clearHistoryConfirmDesc.replace('{username}', partnerUname);
+    }
+    if (deleteForBothLabel) {
+      deleteForBothLabel.textContent = state.clearHistoryAlsoFor.replace('{username}', partnerUname);
+    }
+    if (deleteForBothCheck) deleteForBothCheck.checked = false;
+    if (deleteChatConfirmBtn) {
+      deleteChatConfirmBtn.textContent = state.clearHistoryBtn;
+      deleteChatConfirmBtn.disabled = false;
+    }
+    deleteChatModal.classList.add('visible');
+    deleteChatModal.setAttribute('aria-hidden', 'false');
+  }
+
+  async function applyClearedConversationUI(convId, clearedIds) {
+    var cid = Number(convId || 0);
+    if (cid > 0) {
+      delete threadFragCache[cid];
+      delete convEncryptedMeta[String(cid)];
+      if (convListEl) {
+        var cEl = convListEl.querySelector('.dm-conv-item[data-conv-id="' + cid + '"]');
+        if (cEl) {
+          cEl.setAttribute('data-last-msg-id', '0');
+          cEl.setAttribute('data-last-encrypted', '0');
+          cEl.setAttribute('data-last-mine', '0');
+          cEl.setAttribute('data-last-read', '0');
+          cEl.setAttribute('data-last-edit-version', '0');
+          cEl.setAttribute('data-preview-hydrated', '');
+          cEl.classList.remove('unread');
+          var cPrev = cEl.querySelector('.dm-conv-preview');
+          if (cPrev) cPrev.textContent = '';
+          var cDot = cEl.querySelector('.dm-conv-unread');
+          if (cDot) cDot.remove();
+          setConvItemCheck(cEl, false, false);
+        }
+      }
+    }
+    if (cid > 0 && Number(state.activeConversationId) === cid) {
+      if (typeof stopActiveVoicePlayback === 'function') stopActiveVoicePlayback();
+      cancelReplyMode();
+      cancelEditMode();
+      if (e2eeClient && typeof e2eeClient.revokeAllMediaUrls === 'function') {
+        try { e2eeClient.revokeAllMediaUrls(); } catch (re) {}
+      }
+      if (listEl) {
+        while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+        var emptyEl = document.createElement('div');
+        emptyEl.className = 'dm-no-msgs';
+        emptyEl.id = 'dmNoMsgs';
+        emptyEl.textContent = state.noMessagesYet;
+        listEl.appendChild(emptyEl);
+      }
+      state.lastMsgId = 0;
+      state.oldestMsgId = 0;
+      state.lastReadOwnId = 0;
+      if (loadOlderBtn) loadOlderBtn.style.display = 'none';
+      if (seenEl) seenEl.classList.remove('visible');
+    }
+    if (Array.isArray(clearedIds) && clearedIds.length > 0) {
+      try {
+        var ecClear = e2eeClient || await ensureE2eeReady();
+        if (ecClear && typeof ecClear.clearCachedMessages === 'function') {
+          await ecClear.clearCachedMessages(clearedIds);
+        }
+      } catch (ce) {}
+    }
+  }
+
+  function onDocClickCloseThreadMenu(e) {
+    if (!threadDropdown || !threadDropdown.classList.contains('visible')) return;
+    if (threadMenuBtn && threadMenuBtn.contains(e.target)) return;
+    if (threadDropdown.contains(e.target)) return;
+    closeThreadMenu();
+  }
+
+  function onDocKeyCloseThreadMenu(e) {
+    if (e.key === 'Escape' && threadDropdown && threadDropdown.classList.contains('visible')) {
+      closeThreadMenu();
+    }
+  }
+
+  if (threadMenuBtn && threadDropdown) {
+    threadMenuBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      var nextOpen = !threadDropdown.classList.contains('visible');
+      if (nextOpen) {
+        threadDropdown.classList.add('visible');
+        threadDropdown.setAttribute('aria-hidden', 'false');
+        threadMenuBtn.setAttribute('aria-expanded', 'true');
+      } else {
+        closeThreadMenu();
+      }
+    });
+    document.addEventListener('click', onDocClickCloseThreadMenu);
+    document.addEventListener('keydown', onDocKeyCloseThreadMenu);
+  }
+
+  if (clearHistoryMenuBtn) {
+    clearHistoryMenuBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeThreadMenu();
+      openClearHistoryModal();
+    });
   }
 
   function renderEmptyConvListIfNeeded() {
@@ -5578,6 +5746,44 @@ export function messagesPage(
             deleteChatConfirmBtn.disabled = false;
             if (window.showAppToast) {
               window.showAppToast((mData && mData.error) || state.networkError);
+            }
+          }
+          return;
+        }
+
+        if (target.kind === 'clear-history') {
+          if (!target.convId) {
+            closeDeleteChatModal();
+            if (window.showAppToast) window.showAppToast(state.clearHistorySuccess);
+            return;
+          }
+          var clrRes = await fetch('/api/messages/conversation/clear', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              conversation_id: target.convId,
+              for_both: forBoth
+            })
+          });
+          var clrData = await clrRes.json();
+          if (clrRes.ok && clrData && clrData.success) {
+            closeDeleteChatModal();
+            var clrIds = Array.isArray(clrData.cleared_message_ids) ? clrData.cleared_message_ids.slice() : [];
+            if (target.lastMsgId > 0 && clrIds.indexOf(target.lastMsgId) === -1) {
+              clrIds.push(target.lastMsgId);
+            }
+            await applyClearedConversationUI(target.convId, clrIds);
+            if (typeof clrData.unread_total === 'number' && window.updateUnreadMessagesBadge) {
+              window.updateUnreadMessagesBadge(clrData.unread_total);
+            }
+            if (window.showAppToast) {
+              window.showAppToast(state.clearHistorySuccess);
+            }
+          } else {
+            deleteChatConfirmBtn.disabled = false;
+            if (window.showAppToast) {
+              window.showAppToast((clrData && clrData.error) || state.networkError);
             }
           }
           return;
@@ -6303,6 +6509,16 @@ export function messagesPage(
       return;
     }
 
+    if (ev.type === 'conversation.cleared') {
+      var clearedConvId = Number(ev.conversation_id || 0);
+      if (!clearedConvId) return;
+      await applyClearedConversationUI(
+        clearedConvId,
+        Array.isArray(ev.cleared_message_ids) ? ev.cleared_message_ids : [],
+      );
+      return;
+    }
+
     if (ev.type === 'conversation.deleted') {
       var delConvId = Number(ev.conversation_id || 0);
       if (!delConvId) return;
@@ -6631,6 +6847,7 @@ export function messagesPage(
     }
     if (voiceRecording || voiceStarting) abortVoiceRecording();
     if (typeof stopActiveVoicePlayback === 'function') stopActiveVoicePlayback();
+    closeThreadMenu();
     photoPickerOpen = false;
     if (photoPickerFocusTimer) {
       clearTimeout(photoPickerFocusTimer);
@@ -6684,6 +6901,7 @@ export function messagesPage(
 
     if (voiceRecording || voiceStarting) abortVoiceRecording();
     if (typeof stopActiveVoicePlayback === 'function') stopActiveVoicePlayback();
+    closeThreadMenu();
     photoPickerOpen = false;
     if (photoPickerFocusTimer) {
       clearTimeout(photoPickerFocusTimer);
@@ -6954,6 +7172,9 @@ export function messagesPage(
       clearTimeout(photoPickerFocusTimer);
       photoPickerFocusTimer = null;
     }
+    closeThreadMenu();
+    document.removeEventListener('click', onDocClickCloseThreadMenu);
+    document.removeEventListener('keydown', onDocKeyCloseThreadMenu);
     window.removeEventListener('focus', onPhotoPickerWindowFocus);
     if (e2eeClient && typeof e2eeClient.flushHistoryCopyUploads === 'function') {
       e2eeClient.flushHistoryCopyUploads().catch(function() {});

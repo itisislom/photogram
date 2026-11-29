@@ -11,6 +11,9 @@ const SEARCH_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"
 const HEART_ICON = `<svg class="heart-icon-svg" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
 const MINI_HEART_ICON = `<svg viewBox="0 0 24 24" width="12" height="12" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
 const HEART_BURST_ICON = `<svg viewBox="0 0 24 24" width="88" height="88" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="filter: drop-shadow(0 4px 16px rgba(0,0,0,0.5));"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
+const CAROUSEL_BADGE_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M18 2H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/><path d="M4 8H2v12a2 2 0 0 0 2 2h12v-2H4V8z"/></svg>`;
+const CAROUSEL_PREV_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`;
+const CAROUSEL_NEXT_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
 
 function parseDateSafe(dateStr: string): Date {
   if (!dateStr) return new Date();
@@ -97,6 +100,7 @@ export function explorePage(
             data-comments-count="${p.comments_count ?? 0}"
             data-is-liked="${p.is_liked ? '1' : '0'}">
             <img src="${postMediaUrl(p.image_key, 'thumb')}" alt="${escapeHtml(t.nav.explore)}" loading="${idx < 6 ? 'eager' : 'lazy'}">
+            ${Array.isArray(p.media) && p.media.length > 1 ? `<span class="grid-carousel-badge" aria-hidden="true">${CAROUSEL_BADGE_ICON}</span>` : ''}
             <div class="explore-item-likes-badge">
               <span class="explore-badge-part">${MINI_HEART_ICON} <span class="badge-count">${p.likes_count ?? 0}</span></span>
               <span class="explore-badge-part">${MINI_COMMENT_ICON} <span class="badge-comments-count">${p.comments_count ?? 0}</span></span>
@@ -117,16 +121,37 @@ export function explorePage(
     const avatarHtml = p.author_avatar_key
       ? `<img src="/media/${encodeURIComponent(p.author_avatar_key)}" alt="${escapeHtml(p.username)}">`
       : `<span>${escapeHtml(authorInit)}</span>`;
+    const pw = Number(p.image_width) || 0;
+    const ph = Number(p.image_height) || 0;
+    const picsAr = pw > 0 && ph > 0 ? Math.max(9 / 16, Math.min(1.91, pw / ph)) : 1;
+    const mediaList: Array<{ image_key: string }> | null = Array.isArray(p.media) && p.media.length > 1 ? p.media : null;
+    const picsMediaHtml = mediaList
+      ? `
+        <div class="pg-carousel-track">
+          ${mediaList.map((m: { image_key: string }, mIdx: number) => `
+            <div class="pg-carousel-slide pics-carousel-slide" data-full-src="${postMediaUrl(m.image_key, 'full')}">
+              <img class="pics-image" src="${postMediaUrl(m.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" loading="${idx < 3 && mIdx === 0 ? 'eager' : 'lazy'}">
+            </div>
+          `).join('')}
+        </div>
+        <div class="pg-carousel-counter pics-carousel-counter">1/${mediaList.length}</div>
+        <button type="button" class="pg-carousel-prev" aria-label="${escapeHtml(t.post.carouselPrev)}" style="display:none;">${CAROUSEL_PREV_ICON}</button>
+        <button type="button" class="pg-carousel-next" aria-label="${escapeHtml(t.post.carouselNext)}">${CAROUSEL_NEXT_ICON}</button>`
+      : `<img class="pics-image" src="${postMediaUrl(p.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" loading="${idx < 3 ? 'eager' : 'lazy'}">`;
+    const picsDotsHtml = mediaList
+      ? `<div class="pg-carousel-dots pics-carousel-dots">${mediaList.map((_: unknown, dIdx: number) => `<button type="button" class="pg-carousel-dot${dIdx === 0 ? ' active' : ''}" aria-label="${dIdx + 1}"></button>`).join('')}</div>`
+      : '';
 
     return `
-    <div class="pics-slide" data-post-id="${p.id}" data-author-id="${p.user_id}" data-post-img="${postMediaUrl(p.image_key, 'full')}" data-post-username="${escapeHtml(p.username)}" data-author-avatar="${escapeHtml(p.author_avatar_key || '')}" data-author-verified="${p.is_verified ? '1' : '0'}" data-image-key="${escapeHtml(p.image_key)}" data-caption="${escapeHtml((p.caption || '').slice(0, 200))}" data-index="${idx}">
+    <div class="pics-slide" data-post-id="${p.id}" data-author-id="${p.user_id}" data-post-img="${postMediaUrl(p.image_key, 'full')}" data-post-username="${escapeHtml(p.username)}" data-author-avatar="${escapeHtml(p.author_avatar_key || '')}" data-author-verified="${p.is_verified ? '1' : '0'}" data-image-key="${escapeHtml(p.image_key)}" data-img-w="${pw}" data-img-h="${ph}" data-caption="${escapeHtml((p.caption || '').slice(0, 200))}" data-index="${idx}">
       <div class="pics-image-wrap">
-        <img class="pics-image" src="${postMediaUrl(p.image_key, 'full')}" alt="${escapeHtml(t.nav.explore)}" loading="${idx < 3 ? 'eager' : 'lazy'}">
+        ${picsMediaHtml}
         <div class="post-like-burst">
           ${HEART_BURST_ICON}
         </div>
       </div>
       <div class="pics-gradient-overlay"></div>
+      ${picsDotsHtml}
       <div class="pics-bottom-info">
         <a href="/u/${encodeURIComponent(p.username)}" class="pics-author-row">
           <div class="pics-author-avatar">${avatarHtml}</div>
@@ -513,15 +538,20 @@ ${renderShareSheetScript(currentUser.id, t)}
     var hasFeedDragged = false;
     var wheelCooldown = false;
 
+    var feedStartX = 0;
+    var feedStartInCarousel = false;
+
     picsFeed.addEventListener('mousedown', function(e) {
       if (e.button !== 0) return;
-      if (e.target && e.target.closest && e.target.closest('.pics-side-bar, .pics-bottom-info, .pics-top-bar, .comments-sheet-panel')) return;
+      if (e.target && e.target.closest && e.target.closest('.pics-side-bar, .pics-bottom-info, .pics-top-bar, .comments-sheet-panel, .pg-carousel-prev, .pg-carousel-next, .pg-carousel-dots')) return;
 
       isFeedDown = true;
       isFeedDragging = false;
       hasFeedDragged = false;
+      feedStartX = e.clientX;
       feedStartY = e.clientY;
       feedLastY = e.clientY;
+      feedStartInCarousel = Boolean(e.target && e.target.closest && e.target.closest('.pg-carousel-track'));
       feedStartTime = performance.now();
       feedStartScrollTop = picsFeed.scrollTop;
     });
@@ -529,8 +559,13 @@ ${renderShareSheetScript(currentUser.id, t)}
     window.addEventListener('mousemove', function(e) {
       if (!isFeedDown) return;
 
+      var dx = e.clientX - feedStartX;
       var dy = e.clientY - feedStartY;
       if (!isFeedDragging) {
+        if (feedStartInCarousel && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 6) {
+          isFeedDown = false;
+          return;
+        }
         if (Math.abs(dy) > 6) {
           isFeedDragging = true;
           hasFeedDragged = true;
@@ -767,6 +802,31 @@ ${renderShareSheetScript(currentUser.id, t)}
       var likeBtn = slide.querySelector('.pics-like-btn');
       var imageWrap = slide.querySelector('.pics-image-wrap');
 
+      slide.querySelectorAll('.pics-image').forEach(function(picsImg) {
+        if (picsImg.dataset.arBound) return;
+        picsImg.dataset.arBound = '1';
+        var syncPicsAr = function() {
+          if (picsImg.naturalWidth > 0 && picsImg.naturalHeight > 0) {
+            var ar = Math.max(9 / 16, Math.min(1.91, picsImg.naturalWidth / picsImg.naturalHeight));
+            picsImg.style.setProperty('--pics-ar', ar.toFixed(4));
+          }
+        };
+        if (picsImg.complete && picsImg.naturalWidth > 0) syncPicsAr();
+        else picsImg.addEventListener('load', syncPicsAr, { once: true });
+      });
+
+      if (imageWrap && imageWrap.querySelector('.pg-carousel-track') && !imageWrap.dataset.picsCarouselBound && window.pgBindCarousel) {
+        imageWrap.dataset.picsCarouselBound = '1';
+        window.pgBindCarousel(imageWrap, {
+          dotsEl: slide.querySelector('.pics-carousel-dots'),
+          onIndexChange: function(_idx, slideEl) {
+            if (slideEl && slideEl.dataset.fullSrc) {
+              slide.dataset.postImg = slideEl.dataset.fullSrc;
+            }
+          }
+        });
+      }
+
       if (likeBtn) {
         likeBtn.onclick = function(e) {
           e.stopPropagation();
@@ -934,20 +994,46 @@ ${renderShareSheetScript(currentUser.id, t)}
       var thumbUrl = isWebpPost ? (mediaBase + '?v=thumb') : mediaBase;
       var fullUrl = isWebpPost ? (mediaBase + '?v=full') : mediaBase;
 
+      var isCarousel = Array.isArray(p.media) && p.media.length > 1;
       gridHtml += '<button class="explore-grid-item post-item-btn" type="button" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-index="' + idx + '" data-likes-count="' + likes + '" data-comments-count="' + comments + '" data-is-liked="' + liked + '">' +
         '<img src="' + thumbUrl + '" alt="Explore" loading="' + (idx < 6 ? 'eager' : 'lazy') + '">' +
+        (isCarousel ? '<span class="grid-carousel-badge" aria-hidden="true">' + ${safeJsonForScript(CAROUSEL_BADGE_ICON)} + '</span>' : '') +
         '<div class="explore-item-likes-badge">' +
           '<span class="explore-badge-part">' + ${safeJsonForScript(MINI_HEART_ICON)} + ' <span class="badge-count">' + likes + '</span></span>' +
           '<span class="explore-badge-part">' + ${safeJsonForScript(MINI_COMMENT_ICON)} + ' <span class="badge-comments-count">' + comments + '</span></span>' +
         '</div>' +
       '</button>';
 
-      slidesHtml += '<div class="pics-slide" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-post-img="' + fullUrl + '" data-post-username="' + escapeHtmlClient(p.username) + '" data-author-avatar="' + escapeHtmlClient(avKey) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-image-key="' + escapeHtmlClient(p.image_key || '') + '" data-caption="' + escapeHtmlClient((p.caption || '').slice(0, 200)) + '" data-index="' + idx + '">' +
+      var pw = Number(p.image_width) || 0;
+      var ph = Number(p.image_height) || 0;
+      var picsAr = (pw > 0 && ph > 0) ? Math.max(9 / 16, Math.min(1.91, pw / ph)) : 1;
+      var picsMediaInner = '';
+      var picsDotsStr = '';
+      if (isCarousel) {
+        var cSlides = '';
+        var cDots = '';
+        for (var ci = 0; ci < p.media.length; ci++) {
+          var cmk = p.media[ci].image_key || '';
+          var cFull = '/media/' + encodeURIComponent(cmk) + (cmk.slice(-5) === '.webp' ? '?v=full' : '');
+          cSlides += '<div class="pg-carousel-slide pics-carousel-slide" data-full-src="' + cFull + '"><img class="pics-image" src="' + cFull + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" loading="' + (idx < 3 && ci === 0 ? 'eager' : 'lazy') + '"></div>';
+          cDots += '<button type="button" class="pg-carousel-dot' + (ci === 0 ? ' active' : '') + '" aria-label="' + (ci + 1) + '"></button>';
+        }
+        picsMediaInner = '<div class="pg-carousel-track">' + cSlides + '</div>' +
+          '<div class="pg-carousel-counter pics-carousel-counter">1/' + p.media.length + '</div>' +
+          '<button type="button" class="pg-carousel-prev" style="display:none;">' + ${safeJsonForScript(CAROUSEL_PREV_ICON)} + '</button>' +
+          '<button type="button" class="pg-carousel-next">' + ${safeJsonForScript(CAROUSEL_NEXT_ICON)} + '</button>';
+        picsDotsStr = '<div class="pg-carousel-dots pics-carousel-dots">' + cDots + '</div>';
+      } else {
+        picsMediaInner = '<img class="pics-image" src="' + fullUrl + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" loading="' + (idx < 3 ? 'eager' : 'lazy') + '">';
+      }
+
+      slidesHtml += '<div class="pics-slide" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-post-img="' + fullUrl + '" data-post-username="' + escapeHtmlClient(p.username) + '" data-author-avatar="' + escapeHtmlClient(avKey) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-image-key="' + escapeHtmlClient(p.image_key || '') + '" data-img-w="' + pw + '" data-img-h="' + ph + '" data-caption="' + escapeHtmlClient((p.caption || '').slice(0, 200)) + '" data-index="' + idx + '">' +
         '<div class="pics-image-wrap">' +
-          '<img class="pics-image" src="' + fullUrl + '" alt="Explore" loading="' + (idx < 3 ? 'eager' : 'lazy') + '">' +
+          picsMediaInner +
           '<div class="post-like-burst">' + ${safeJsonForScript(HEART_BURST_ICON)} + '</div>' +
         '</div>' +
         '<div class="pics-gradient-overlay"></div>' +
+        picsDotsStr +
         '<div class="pics-bottom-info">' +
           '<a href="/u/' + encodeURIComponent(p.username) + '" class="pics-author-row">' +
             '<div class="pics-author-avatar">' + avHtml + '</div>' +

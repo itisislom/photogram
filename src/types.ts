@@ -25,10 +25,20 @@ export interface User {
   created_at: string;
 }
 
+export interface PostMediaItem {
+  image_key: string;
+  image_width?: number;
+  image_height?: number;
+  position: number;
+}
+
 export interface Post {
   id: number;
   user_id: number;
   image_key: string;
+  image_width?: number;
+  image_height?: number;
+  media?: PostMediaItem[];
   caption: string;
   skin_score?: number;
   is_sensitive?: number;

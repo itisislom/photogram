@@ -1,5 +1,6 @@
 import { Env, FeedPost, ExplorePost, ExploreUser } from './types';
 import { consumeBurstWithLockoutAtomic } from './security';
+import { attachPostMedia } from './posts';
 
 const STOP_WORDS = new Set([
   'этот', 'эта', 'это', 'эти', 'тот', 'тоже', 'когда', 'куда', 'если', 'хотя',
@@ -213,7 +214,7 @@ async function hydratePostsByIds(
   const placeholders = cleanIds.map((_, idx) => `?${idx + 2}`).join(', ');
   const res = await env.DB.prepare(
     `WITH target_posts AS (
-       SELECT p.id, p.user_id, p.image_key, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
+       SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
        FROM posts p
        WHERE p.id IN (${placeholders})
          AND (p.reports_count IS NULL OR p.reports_count < 5)
@@ -230,7 +231,7 @@ async function hydratePostsByIds(
        JOIN target_posts tp ON tp.id = c.post_id
        GROUP BY c.post_id
      )
-     SELECT tp.id, tp.user_id, tp.image_key, tp.caption, tp.created_at, tp.shares_count,
+     SELECT tp.id, tp.user_id, tp.image_key, tp.image_width, tp.image_height, tp.caption, tp.created_at, tp.shares_count,
             u.username, u.display_name, u.avatar_key, u.is_verified,
             COALESCE(pl.likes_count, 0) AS likes_count,
             COALESCE(pc.comments_count, 0) AS comments_count,
@@ -252,6 +253,8 @@ async function hydratePostsByIds(
       id,
       user_id: Number(p.user_id),
       image_key: p.image_key,
+      image_width: Number(p.image_width) || 0,
+      image_height: Number(p.image_height) || 0,
       caption: p.caption,
       created_at: p.created_at,
       username: p.username,
@@ -272,7 +275,7 @@ async function hydratePostsByIds(
     const item = byId.get(id);
     if (item) ordered.push(item);
   }
-  return ordered;
+  return await attachPostMedia(env, ordered);
 }
 
 async function runBatchChunked(env: Env, statements: any[]): Promise<void> {
@@ -948,7 +951,7 @@ export async function getPersonalizedExplore(
       const postRows = beforeId > 0
         ? await env.DB.prepare(
             `WITH candidate_posts AS (
-               SELECT p.id, p.user_id, p.image_key, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
+               SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
                FROM posts p
                WHERE (p.reports_count IS NULL OR p.reports_count < 5)
                  AND p.id < ?2
@@ -967,7 +970,7 @@ export async function getPersonalizedExplore(
                JOIN candidate_posts cp ON cp.id = c.post_id
                GROUP BY c.post_id
              )
-             SELECT cp.id, cp.user_id, cp.image_key, cp.caption, cp.created_at, cp.shares_count,
+             SELECT cp.id, cp.user_id, cp.image_key, cp.image_width, cp.image_height, cp.caption, cp.created_at, cp.shares_count,
                     u.username, u.display_name, u.avatar_key AS author_avatar_key, u.is_verified,
                     COALESCE(pl.likes_count, 0) AS likes_count,
                     COALESCE(pc.comments_count, 0) AS comments_count,
@@ -983,7 +986,7 @@ export async function getPersonalizedExplore(
           ).bind(viewerId, beforeId, fetchLimit).all<any>()
         : await env.DB.prepare(
             `WITH candidate_posts AS (
-               SELECT p.id, p.user_id, p.image_key, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
+               SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
                FROM posts p
                WHERE (p.reports_count IS NULL OR p.reports_count < 5)
                ORDER BY p.id DESC
@@ -1001,7 +1004,7 @@ export async function getPersonalizedExplore(
                JOIN candidate_posts cp ON cp.id = c.post_id
                GROUP BY c.post_id
              )
-             SELECT cp.id, cp.user_id, cp.image_key, cp.caption, cp.created_at, cp.shares_count,
+             SELECT cp.id, cp.user_id, cp.image_key, cp.image_width, cp.image_height, cp.caption, cp.created_at, cp.shares_count,
                     u.username, u.display_name, u.avatar_key AS author_avatar_key, u.is_verified,
                     COALESCE(pl.likes_count, 0) AS likes_count,
                     COALESCE(pc.comments_count, 0) AS comments_count,
@@ -1019,10 +1022,12 @@ export async function getPersonalizedExplore(
       const rawRows = postRows.results || [];
       hasMore = rawRows.length > safeLimit;
       const sliced = hasMore ? rawRows.slice(0, safeLimit) : rawRows;
-      posts = sliced.map(p => ({
+      posts = await attachPostMedia(env, sliced.map(p => ({
         id: Number(p.id),
         user_id: Number(p.user_id),
         image_key: p.image_key,
+        image_width: Number(p.image_width) || 0,
+        image_height: Number(p.image_height) || 0,
         caption: p.caption,
         created_at: p.created_at,
         username: p.username,
@@ -1033,7 +1038,7 @@ export async function getPersonalizedExplore(
         shares_count: Number(p.shares_count) || 0,
         is_liked: Boolean(p.is_liked),
         is_verified: Number(p.is_verified) === 1 ? 1 : 0
-      }));
+      })));
       nextCursor = hasMore && posts.length > 0 ? `r:${posts[posts.length - 1].id}` : null;
     } else if (cleanFilter === 'popular') {
       const cacheKey = 'explore:popular';
@@ -1180,7 +1185,7 @@ export async function getRelatedPosts(env: Env, postId: number, viewerId: number
 
     const rows = await env.DB.prepare(
       `WITH candidate_posts AS (
-         SELECT p.id, p.user_id, p.image_key, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
+         SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at, COALESCE(p.shares_count, 0) AS shares_count
          FROM posts p
          WHERE p.id != ?1
            AND (p.reports_count IS NULL OR p.reports_count < 5)
@@ -1225,7 +1230,7 @@ export async function getRelatedPosts(env: Env, postId: number, viewerId: number
          JOIN candidate_posts cp ON cp.id = c.post_id
          GROUP BY c.post_id
        )
-       SELECT cp.id, cp.user_id, cp.image_key, cp.caption, cp.created_at, cp.shares_count,
+       SELECT cp.id, cp.user_id, cp.image_key, cp.image_width, cp.image_height, cp.caption, cp.created_at, cp.shares_count,
               u.username, u.display_name, u.avatar_key AS author_avatar_key, u.is_verified,
               COALESCE(pl.likes_count, 0) AS likes_count,
               COALESCE(pc.comments_count, 0) AS comments_count,
@@ -1251,6 +1256,8 @@ export async function getRelatedPosts(env: Env, postId: number, viewerId: number
       id: p.id,
       user_id: p.user_id,
       image_key: p.image_key,
+      image_width: Number(p.image_width) || 0,
+      image_height: Number(p.image_height) || 0,
       caption: p.caption,
       created_at: p.created_at,
       username: p.username,
@@ -1264,7 +1271,7 @@ export async function getRelatedPosts(env: Env, postId: number, viewerId: number
       is_verified: Number(p.is_verified) === 1 ? 1 : 0
     }));
 
-    return interleaveNoConsecutiveAuthors(mapped).slice(0, safeLimit);
+    return await attachPostMedia(env, interleaveNoConsecutiveAuthors(mapped).slice(0, safeLimit));
   } catch {
     return [];
   }

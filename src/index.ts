@@ -77,6 +77,7 @@ import {
   handleMarkListened,
   handleDeleteMessage,
   handleDeleteConversation,
+  handleClearConversationHistory,
   handleToggleReaction,
   handleEditMessage,
   handleUnreadCount,
@@ -84,6 +85,7 @@ import {
 import { sublistPage } from './pages/sublist';
 import { editProfilePage } from './pages/editprofile';
 import { publishPostPage } from './pages/publishpost';
+import { publishMenuPage } from './pages/publishmenu';
 import { subslistPage } from './pages/subslist';
 import { feedPage } from './pages/feed';
 import { explorePage } from './pages/explore';
@@ -437,6 +439,12 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const user = await getUserFromRequest(env, request);
       if (!user) return redirect('/login', request, setLangCookie);
       return html(() => publishPostPage(user, t, userTheme), setLangCookie, isHttps);
+    }
+
+    if ((pathname === '/publishmenu' || pathname === '/publishmenu.ts') && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (!user) return redirect('/login', request, setLangCookie);
+      return html(() => publishMenuPage(user, t, userTheme), setLangCookie, isHttps);
     }
 
     if (pathname.startsWith('/u/') && method === 'GET') {
@@ -878,6 +886,10 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/messages/conversation/delete' && method === 'POST') {
       return handleDeleteConversation(request, env, ctx);
+    }
+
+    if (pathname === '/api/messages/conversation/clear' && method === 'POST') {
+      return handleClearConversationHistory(request, env, ctx);
     }
 
     if (pathname === '/api/messages/react' && method === 'POST') {

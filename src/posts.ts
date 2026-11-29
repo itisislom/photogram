@@ -1,4 +1,4 @@
-import { Env, Post, FeedPost, Comment } from './types';
+import { Env, Post, PostMediaItem, FeedPost, Comment } from './types';
 import { getUserFromRequest } from './auth';
 import { savePostTags, adjustAffinity, adjustTagAffinity, adjustPostEngagementBatch, invalidateRecommendationCaches } from './recommendations';
 import { createNotification, notifyMentionedUsers, removeNotification } from './notifications';
@@ -17,8 +17,58 @@ import {
 const MAX_POST_IMAGE_SIZE = 5 * 1024 * 1024;
 const MAX_THUMB_IMAGE_SIZE = 300 * 1024;
 const MAX_FULL_IMAGE_SIZE = 2.5 * 1024 * 1024;
+const MAX_CAROUSEL_ITEMS = 10;
+const MAX_CAROUSEL_TOTAL_SIZE = 25 * 1024 * 1024;
+const MAX_CAROUSEL_ASPECT_DIFF = 0.04;
+const MIN_POST_ASPECT = 0.54;
+const MAX_POST_ASPECT = 1.95;
 const MAX_CAPTION_LEN = 1000;
 const PUBLIC_MEDIA_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+
+export async function attachPostMedia<T extends Post>(env: Env, posts: T[]): Promise<T[]> {
+  if (!posts || posts.length === 0) return posts;
+  const ids = Array.from(new Set(posts.map((p) => Number(p.id)).filter((id) => Number.isInteger(id) && id > 0)));
+  if (ids.length === 0) return posts;
+  try {
+    const placeholders = ids.map((_, idx) => `?${idx + 1}`).join(', ');
+    const rows = await env.DB.prepare(
+      `SELECT post_id, image_key,
+              COALESCE(image_width, 0) AS image_width,
+              COALESCE(image_height, 0) AS image_height,
+              position
+       FROM post_media
+       WHERE post_id IN (${placeholders})
+       ORDER BY post_id ASC, position ASC`,
+    )
+      .bind(...ids)
+      .all<{ post_id: number; image_key: string; image_width: number; image_height: number; position: number }>();
+
+    const byPost = new Map<number, PostMediaItem[]>();
+    for (const r of rows.results || []) {
+      const pid = Number(r.post_id);
+      if (!byPost.has(pid)) byPost.set(pid, []);
+      byPost.get(pid)!.push({
+        image_key: r.image_key,
+        image_width: Number(r.image_width) || 0,
+        image_height: Number(r.image_height) || 0,
+        position: Number(r.position) || 0,
+      });
+    }
+    for (const p of posts) {
+      const list = byPost.get(Number(p.id));
+      if (list && list.length > 1) {
+        p.media = list;
+      }
+    }
+  } catch {}
+  return posts;
+}
+
+function isValidPostAspect(width: number, height: number): boolean {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false;
+  const ratio = width / height;
+  return ratio >= MIN_POST_ASPECT && ratio <= MAX_POST_ASPECT;
+}
 
 function derivePostVariantKeys(imageKey: string): { thumbKey: string | null; fullKey: string | null } {
   if (
@@ -72,8 +122,8 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
     return jsonError('Слишком часто. Публиковать можно не чаще одного раза в 10 секунд', 429);
   }
 
-  if (!checkContentLength(request, MAX_POST_IMAGE_SIZE + 65536)) {
-    return jsonError('Максимальный размер фото — 5 МБ', 413);
+  if (!checkContentLength(request, MAX_CAROUSEL_TOTAL_SIZE + 131072)) {
+    return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
   }
 
   let form: FormData;
@@ -82,53 +132,143 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
   } catch {
     return jsonError('Неверный формат запроса', 400);
   }
-  const file = form.get('image');
-  if (!file || typeof file === 'string') {
-    return jsonError('Файл изображения не передан', 400);
+
+  const rawMediaCount = form.get('media_count');
+  const parsedCount = rawMediaCount !== null ? parseInt(String(rawMediaCount), 10) : 0;
+  if (rawMediaCount !== null && (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > MAX_CAROUSEL_ITEMS)) {
+    return jsonError(`Допустимо от 1 до ${MAX_CAROUSEL_ITEMS} фото в одной публикации`, 400);
   }
 
-  if (file.size <= 0 || file.size > MAX_POST_IMAGE_SIZE) {
-    return jsonError('Максимальный размер фото — 5 МБ', 400);
+  const extraOverflow = form.get(`image_${MAX_CAROUSEL_ITEMS}`);
+  if (extraOverflow && typeof extraOverflow !== 'string') {
+    return jsonError(`Максимум ${MAX_CAROUSEL_ITEMS} фото в одной публикации`, 400);
   }
 
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  if (bytes.byteLength <= 0 || bytes.byteLength > MAX_POST_IMAGE_SIZE) {
-    return jsonError('Максимальный размер фото — 5 МБ', 400);
+  interface ParsedSlideInput {
+    bytes: Uint8Array;
+    mime: string;
+    ext: string;
+    width: number;
+    height: number;
+    thumbBytes: Uint8Array | null;
+    fullBytes: Uint8Array | null;
   }
-  const detected = validateImageBytes(bytes);
 
-  if (!detected) {
-    return jsonError('Разрешены только форматы JPEG, PNG, WEBP', 400);
-  }
-
-  let thumbBytes: Uint8Array | null = null;
-  let fullBytes: Uint8Array | null = null;
-  const thumbField = form.get('image_thumb');
-  const fullField = form.get('image_full');
-
-  if (thumbField && typeof thumbField !== 'string') {
-    if (thumbField.size <= 0 || thumbField.size > MAX_THUMB_IMAGE_SIZE) {
-      return jsonError('Неверный размер миниатюры изображения', 400);
+  const rawFiles: Array<{ main: File; thumb: File | null; full: File | null }> = [];
+  const indexedFirst = form.get('image_0');
+  if (indexedFirst && typeof indexedFirst !== 'string') {
+    const countToRead = parsedCount > 0 ? parsedCount : MAX_CAROUSEL_ITEMS;
+    for (let i = 0; i < countToRead; i++) {
+      const f = form.get(`image_${i}`);
+      if (!f || typeof f === 'string') {
+        if (parsedCount > 0) {
+          return jsonError('Не все изображения карусели переданы', 400);
+        }
+        break;
+      }
+      const tf = i === 0 ? form.get('image_thumb_0') || form.get('image_thumb') : null;
+      const ff = form.get(`image_full_${i}`);
+      rawFiles.push({
+        main: f,
+        thumb: tf && typeof tf !== 'string' ? tf : null,
+        full: ff && typeof ff !== 'string' ? ff : null,
+      });
     }
-    const tb = new Uint8Array(await thumbField.arrayBuffer());
-    const detThumb = validateImageBytes(tb, 512);
-    if (!detThumb || detThumb.ext !== 'webp') {
-      return jsonError('Неверный формат миниатюры изображения', 400);
+  } else {
+    const singleFile = form.get('image');
+    if (!singleFile || typeof singleFile === 'string') {
+      return jsonError('Файл изображения не передан', 400);
     }
-    thumbBytes = tb;
+    const tf = form.get('image_thumb');
+    const ff = form.get('image_full');
+    rawFiles.push({
+      main: singleFile,
+      thumb: tf && typeof tf !== 'string' ? tf : null,
+      full: ff && typeof ff !== 'string' ? ff : null,
+    });
   }
 
-  if (fullField && typeof fullField !== 'string') {
-    if (fullField.size <= 0 || fullField.size > MAX_FULL_IMAGE_SIZE) {
-      return jsonError('Неверный размер полной версии изображения', 400);
+  if (rawFiles.length === 0 || rawFiles.length > MAX_CAROUSEL_ITEMS) {
+    return jsonError(`Допустимо от 1 до ${MAX_CAROUSEL_ITEMS} фото в одной публикации`, 400);
+  }
+
+  const validatedSlides: ParsedSlideInput[] = [];
+  let totalBytes = 0;
+  let firstRatio = 0;
+
+  for (let i = 0; i < rawFiles.length; i++) {
+    const item = rawFiles[i];
+    if (item.main.size <= 0 || item.main.size > MAX_POST_IMAGE_SIZE) {
+      return jsonError('Максимальный размер фото — 5 МБ', 400);
     }
-    const fb = new Uint8Array(await fullField.arrayBuffer());
-    const detFull = validateImageBytes(fb, 2048);
-    if (!detFull || detFull.ext !== 'webp') {
-      return jsonError('Неверный формат полной версии изображения', 400);
+    const bytes = new Uint8Array(await item.main.arrayBuffer());
+    if (bytes.byteLength <= 0 || bytes.byteLength > MAX_POST_IMAGE_SIZE) {
+      return jsonError('Максимальный размер фото — 5 МБ', 400);
     }
-    fullBytes = fb;
+    totalBytes += bytes.byteLength;
+    if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
+      return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
+    }
+
+    const detected = validateImageBytes(bytes);
+    if (!detected) {
+      return jsonError('Разрешены только форматы JPEG, PNG, WEBP', 400);
+    }
+    if (!isValidPostAspect(detected.width, detected.height)) {
+      return jsonError('Недопустимые пропорции изображения (поддерживаются от 9:16 до 1.91:1)', 400);
+    }
+
+    const ratio = detected.width / detected.height;
+    if (i === 0) {
+      firstRatio = ratio;
+    } else if (Math.abs(ratio - firstRatio) > MAX_CAROUSEL_ASPECT_DIFF) {
+      return jsonError('Все фото в карусели должны соответствовать формату первого фото', 400);
+    }
+
+    let thumbBytes: Uint8Array | null = null;
+    let fullBytes: Uint8Array | null = null;
+
+    if (i === 0 && item.thumb) {
+      if (item.thumb.size <= 0 || item.thumb.size > MAX_THUMB_IMAGE_SIZE) {
+        return jsonError('Неверный размер миниатюры изображения', 400);
+      }
+      const tb = new Uint8Array(await item.thumb.arrayBuffer());
+      totalBytes += tb.byteLength;
+      if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
+        return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
+      }
+      const detThumb = validateImageBytes(tb, 512);
+      if (!detThumb || detThumb.ext !== 'webp' || !isValidPostAspect(detThumb.width, detThumb.height)) {
+        return jsonError('Неверный формат миниатюры изображения', 400);
+      }
+      thumbBytes = tb;
+    }
+
+    if (item.full) {
+      if (item.full.size <= 0 || item.full.size > MAX_FULL_IMAGE_SIZE) {
+        return jsonError('Неверный размер полной версии изображения', 400);
+      }
+      const fb = new Uint8Array(await item.full.arrayBuffer());
+      totalBytes += fb.byteLength;
+      if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
+        return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
+      }
+      const detFull = validateImageBytes(fb, 2048);
+      if (!detFull || detFull.ext !== 'webp' || !isValidPostAspect(detFull.width, detFull.height)) {
+        return jsonError('Неверный формат полной версии изображения', 400);
+      }
+      fullBytes = fb;
+    }
+
+    validatedSlides.push({
+      bytes,
+      mime: detected.mime,
+      ext: detected.ext,
+      width: detected.width,
+      height: detected.height,
+      thumbBytes,
+      fullBytes,
+    });
   }
 
   const cdAllowed = await acquireCooldownAtomic(env, `post:cd:${currentUser.id}`, 10);
@@ -143,44 +283,79 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
   const isSensitive = STOP_WORDS_18_PLUS.test(caption) ? 1 : 0;
   const skinScore = 0;
 
-  const keyExt = detected.ext;
-  const baseKey = `posts/${currentUser.id}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
-  const imageKey = `${baseKey}.${keyExt}`;
-  const thumbKey = keyExt === 'webp' && thumbBytes ? `${baseKey}_thumb.webp` : null;
-  const fullKey = keyExt === 'webp' && fullBytes ? `${baseKey}_full.webp` : null;
+  const uploadedKeys: string[] = [];
+  const putTasks: Promise<unknown>[] = [];
+  const savedMedia: PostMediaItem[] = [];
+  let firstThumbKey: string | null = null;
+  let firstFullKey: string | null = null;
+  const stamp = Date.now();
+  const groupUid = crypto.randomUUID().slice(0, 8);
 
-  const uploadedKeys: string[] = [imageKey];
-  const putTasks: Promise<unknown>[] = [
-    env.STORAGE.put(imageKey, bytes, {
-      httpMetadata: { contentType: detected.mime, cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
-    }),
-  ];
-  if (thumbKey && thumbBytes) {
-    uploadedKeys.push(thumbKey);
+  for (let i = 0; i < validatedSlides.length; i++) {
+    const s = validatedSlides[i];
+    const suffix = i === 0 ? '' : `_m${i}`;
+    const baseKey = `posts/${currentUser.id}_${stamp}_${groupUid}${suffix}`;
+    const imageKey = `${baseKey}.${s.ext}`;
+    const thumbKey = i === 0 && s.ext === 'webp' && s.thumbBytes ? `${baseKey}_thumb.webp` : null;
+    const fullKey = s.ext === 'webp' && s.fullBytes ? `${baseKey}_full.webp` : null;
+    if (i === 0) {
+      firstThumbKey = thumbKey;
+      firstFullKey = fullKey;
+    }
+
+    uploadedKeys.push(imageKey);
     putTasks.push(
-      env.STORAGE.put(thumbKey, thumbBytes, {
-        httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
+      env.STORAGE.put(imageKey, s.bytes, {
+        httpMetadata: { contentType: s.mime, cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
       }),
     );
-  }
-  if (fullKey && fullBytes) {
-    uploadedKeys.push(fullKey);
-    putTasks.push(
-      env.STORAGE.put(fullKey, fullBytes, {
-        httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
-      }),
-    );
+    if (thumbKey && s.thumbBytes) {
+      uploadedKeys.push(thumbKey);
+      putTasks.push(
+        env.STORAGE.put(thumbKey, s.thumbBytes, {
+          httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
+        }),
+      );
+    }
+    if (fullKey && s.fullBytes) {
+      uploadedKeys.push(fullKey);
+      putTasks.push(
+        env.STORAGE.put(fullKey, s.fullBytes, {
+          httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
+        }),
+      );
+    }
+    savedMedia.push({
+      image_key: imageKey,
+      image_width: s.width,
+      image_height: s.height,
+      position: i,
+    });
   }
   await Promise.all(putTasks);
 
+  const cover = savedMedia[0];
   try {
     const result = await env.DB.prepare(
-      'INSERT INTO posts (user_id, image_key, caption, skin_score, is_sensitive, reports_count) VALUES (?, ?, ?, ?, ?, 0)',
+      'INSERT INTO posts (user_id, image_key, image_width, image_height, caption, skin_score, is_sensitive, reports_count) VALUES (?, ?, ?, ?, ?, ?, ?, 0)',
     )
-      .bind(currentUser.id, imageKey, caption, skinScore, isSensitive)
+      .bind(currentUser.id, cover.image_key, cover.image_width || 0, cover.image_height || 0, caption, skinScore, isSensitive)
       .run();
 
     const newPostId = result.meta?.last_row_id;
+    if (newPostId && typeof newPostId === 'number' && savedMedia.length > 1) {
+      const valueClauses = savedMedia.map(() => '(?, ?, ?, ?, ?)').join(', ');
+      const bindVals: Array<number | string> = [];
+      for (const m of savedMedia) {
+        bindVals.push(newPostId, m.image_key, m.image_width || 0, m.image_height || 0, m.position);
+      }
+      await env.DB.prepare(
+        `INSERT INTO post_media (post_id, image_key, image_width, image_height, position) VALUES ${valueClauses}`,
+      )
+        .bind(...bindVals)
+        .run();
+    }
+
     if (newPostId && typeof newPostId === 'number' && caption) {
       await Promise.all([
         savePostTags(env, newPostId, caption),
@@ -197,10 +372,13 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
       {
         success: true,
         post_id: newPostId,
-        image_key: imageKey,
+        image_key: cover.image_key,
+        image_width: cover.image_width,
+        image_height: cover.image_height,
+        media: savedMedia.length > 1 ? savedMedia : undefined,
         variants: {
-          thumb: Boolean(thumbKey),
-          full: Boolean(fullKey),
+          thumb: Boolean(firstThumbKey),
+          full: Boolean(firstFullKey),
         },
       },
       201,
@@ -251,16 +429,32 @@ export async function handleDeletePost(request: Request, env: Env): Promise<Resp
     return jsonError('Нет прав на удаление этой публикации', 403);
   }
 
+  let mediaKeys: string[] = [];
+  try {
+    const mediaRows = await env.DB.prepare('SELECT image_key FROM post_media WHERE post_id = ?')
+      .bind(postId)
+      .all<{ image_key: string }>();
+    mediaKeys = (mediaRows.results || []).map((r) => r.image_key).filter(Boolean);
+  } catch {}
+
   await env.DB.prepare('DELETE FROM likes WHERE post_id = ?').bind(postId).run();
   await env.DB.prepare('DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE post_id = ?)').bind(postId).run();
   await env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(postId).run();
   await env.DB.prepare('DELETE FROM post_tags WHERE post_id = ?').bind(postId).run();
   await env.DB.prepare('DELETE FROM post_reports WHERE post_id = ?').bind(postId).run();
   await env.DB.prepare('DELETE FROM user_interactions WHERE post_id = ?').bind(postId).run();
+  await env.DB.prepare('DELETE FROM post_media WHERE post_id = ?').bind(postId).run();
   await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(postId).run();
 
-  const { thumbKey, fullKey } = derivePostVariantKeys(post.image_key);
-  const keysToDelete = [post.image_key, thumbKey, fullKey].filter((k): k is string => Boolean(k));
+  const keySet = new Set<string>();
+  const allBaseKeys = [post.image_key, ...mediaKeys].filter(Boolean);
+  for (const baseKey of allBaseKeys) {
+    keySet.add(baseKey);
+    const { thumbKey, fullKey } = derivePostVariantKeys(baseKey);
+    if (thumbKey) keySet.add(thumbKey);
+    if (fullKey) keySet.add(fullKey);
+  }
+  const keysToDelete = Array.from(keySet);
   try {
     await Promise.all(keysToDelete.map((k) => env.STORAGE.delete(k).catch(() => {})));
   } catch { }
@@ -355,7 +549,10 @@ export async function handleToggleLike(request: Request, env: Env): Promise<Resp
 export async function getFeedPosts(env: Env, viewerId: number): Promise<FeedPost[]> {
   try {
     const rows = await env.DB.prepare(
-      `SELECT p.id, p.user_id, p.image_key, p.caption, p.created_at,
+      `SELECT p.id, p.user_id, p.image_key,
+              COALESCE(p.image_width, 0) AS image_width,
+              COALESCE(p.image_height, 0) AS image_height,
+              p.caption, p.created_at,
               COALESCE(p.shares_count, 0) AS shares_count,
               u.username, u.display_name, u.avatar_key, u.is_verified,
               (SELECT COUNT(*) FROM likes WHERE post_id = p.id) AS likes_count,
@@ -377,14 +574,17 @@ export async function getFeedPosts(env: Env, viewerId: number): Promise<FeedPost
       .all<FeedPost & { likes_count: number; comments_count: number; shares_count: number; is_liked: number | boolean; is_followed_author: number | boolean }>();
 
     if (rows.results) {
-      return rows.results.map(p => ({
+      const mapped = rows.results.map(p => ({
         ...p,
+        image_width: Number(p.image_width) || 0,
+        image_height: Number(p.image_height) || 0,
         likes_count: Number(p.likes_count) || 0,
         comments_count: Number(p.comments_count) || 0,
         shares_count: Number(p.shares_count) || 0,
         is_liked: Boolean(p.is_liked),
         is_followed_author: Boolean(p.is_followed_author)
       }));
+      return await attachPostMedia(env, mapped);
     }
   } catch (err) { }
   return [];

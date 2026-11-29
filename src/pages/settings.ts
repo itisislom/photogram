@@ -18,6 +18,9 @@ const ACTIVITY_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const LINK_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
 const DEVICES_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="14" height="10" rx="2"/><line x1="6" y1="18" x2="12" y2="18"/><line x1="9" y1="14" x2="9" y2="18"/><rect x="15" y="9" width="7" height="12" rx="1.5"/></svg>`;
 const BACKUP_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>`;
+const CAMERA_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
+const MIC_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`;
+const MEDIA_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
 
 export function settingsPage(currentUser: User, t: Translations = ru, theme?: string): string {
   const usernameSafe = escapeHtml(currentUser.username);
@@ -131,6 +134,40 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
           <span class="settings-switch-slider"></span>
         </label>
       </div>
+    </section>
+
+    <section class="settings-group" id="settingsPermissionsSection">
+      <div class="settings-group-header">${escapeHtml(t.permissions.sectionTitle)}</div>
+      <button type="button" class="settings-row settings-row-interactive settings-perm-row" id="permCameraBtn" data-perm="camera">
+        <div class="settings-row-left">
+          <div class="settings-row-icon">${CAMERA_ICON}</div>
+          <div class="settings-row-text">
+            <span class="settings-row-title">${escapeHtml(t.permissions.cameraTitle)}</span>
+            <span class="settings-row-sub">${escapeHtml(t.permissions.cameraDesc)}</span>
+          </div>
+        </div>
+        <span class="settings-perm-badge is-prompt" id="permCameraStatus">${escapeHtml(t.permissions.statusPrompt)}</span>
+      </button>
+      <button type="button" class="settings-row settings-row-interactive settings-perm-row" id="permMicBtn" data-perm="microphone">
+        <div class="settings-row-left">
+          <div class="settings-row-icon">${MIC_ICON}</div>
+          <div class="settings-row-text">
+            <span class="settings-row-title">${escapeHtml(t.permissions.micTitle)}</span>
+            <span class="settings-row-sub">${escapeHtml(t.permissions.micDesc)}</span>
+          </div>
+        </div>
+        <span class="settings-perm-badge is-prompt" id="permMicStatus">${escapeHtml(t.permissions.statusPrompt)}</span>
+      </button>
+      <button type="button" class="settings-row settings-row-interactive settings-perm-row" id="permMediaBtn" data-perm="media">
+        <div class="settings-row-left">
+          <div class="settings-row-icon">${MEDIA_ICON}</div>
+          <div class="settings-row-text">
+            <span class="settings-row-title">${escapeHtml(t.permissions.mediaTitle)}</span>
+            <span class="settings-row-sub">${escapeHtml(t.permissions.mediaDesc)}</span>
+          </div>
+        </div>
+        <span class="settings-perm-badge is-prompt" id="permMediaStatus">${escapeHtml(t.permissions.statusOnDemand)}</span>
+      </button>
     </section>
 
     <section class="settings-group">
@@ -287,6 +324,20 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
       <p id="notifBlockedSteps" style="font-size: 14px; color: var(--text-primary); white-space: pre-line; line-height: 1.6; margin-top: 8px;"></p>
       <div style="display: flex; gap: 8px; margin-top: 12px;">
         <button type="button" class="btn btn-primary btn-sm" id="okNotifBlockedBtn" style="flex:1;">${escapeHtml(t.common.understood)}</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="permHelpModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title" id="permHelpTitle">${escapeHtml(t.permissions.blockedTitle)}</h3>
+        <button class="modal-close" id="closePermHelpBtn" type="button" aria-label="${escapeHtml(t.common.close)}">${CLOSE_ICON}</button>
+      </div>
+      <p id="permHelpDesc" style="font-size: 14px; color: var(--text-secondary);"></p>
+      <p id="permHelpSteps" style="font-size: 14px; color: var(--text-primary); white-space: pre-line; line-height: 1.6; margin-top: 8px;"></p>
+      <div style="display: flex; gap: 8px; margin-top: 12px;">
+        <button type="button" class="btn btn-primary btn-sm" id="okPermHelpBtn" style="flex:1;">${escapeHtml(t.common.understood)}</button>
       </div>
     </div>
   </div>
@@ -629,6 +680,245 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
         if (window.showAppToast) window.showAppToast(result.error);
       }
     });
+  }
+
+  var permSection = document.getElementById('settingsPermissionsSection');
+  var permCameraBtn = document.getElementById('permCameraBtn');
+  var permMicBtn = document.getElementById('permMicBtn');
+  var permMediaBtn = document.getElementById('permMediaBtn');
+  var permCameraStatus = document.getElementById('permCameraStatus');
+  var permMicStatus = document.getElementById('permMicStatus');
+  var permMediaStatus = document.getElementById('permMediaStatus');
+  var permHelpModal = document.getElementById('permHelpModal');
+  var permHelpTitle = document.getElementById('permHelpTitle');
+  var permHelpDesc = document.getElementById('permHelpDesc');
+  var permHelpSteps = document.getElementById('permHelpSteps');
+  var closePermHelpBtn = document.getElementById('closePermHelpBtn');
+  var okPermHelpBtn = document.getElementById('okPermHelpBtn');
+  var permI18n = ${safeJsonForScript({
+    statusGranted: t.permissions.statusGranted,
+    statusDenied: t.permissions.statusDenied,
+    statusPrompt: t.permissions.statusPrompt,
+    statusOnDemand: t.permissions.statusOnDemand,
+    statusUnsupported: t.permissions.statusUnsupported,
+    grantedToast: t.permissions.grantedToast,
+    deniedToast: t.permissions.deniedToast,
+    unsupportedToast: t.permissions.unsupportedToast,
+    mediaPersistedToast: t.permissions.mediaPersistedToast,
+    mediaInfoTitle: t.permissions.mediaInfoTitle,
+    mediaInfoDesc: t.permissions.mediaInfoDesc,
+    manageGrantedTitle: t.permissions.manageGrantedTitle,
+    manageGrantedDesc: t.permissions.manageGrantedDesc,
+    blockedTitle: t.permissions.blockedTitle,
+    blockedDesc: t.permissions.blockedDesc,
+    steps: {
+      chrome: t.permissions.stepsChrome,
+      desktopPwa: t.permissions.stepsDesktopPwa,
+      android: t.permissions.stepsAndroid,
+      firefox: t.permissions.stepsFirefox,
+      safari: t.permissions.stepsSafari,
+      ios: t.permissions.stepsIos
+    }
+  })};
+
+  var permStateCache = {
+    camera: 'prompt',
+    microphone: 'prompt',
+    media: 'ondemand'
+  };
+
+  function openPermHelp(title, desc, stepsText) {
+    if (!permHelpModal) return;
+    if (permHelpTitle) permHelpTitle.textContent = title || permI18n.blockedTitle;
+    if (permHelpDesc) permHelpDesc.textContent = desc || '';
+    if (permHelpSteps) {
+      permHelpSteps.textContent = stepsText || '';
+      permHelpSteps.style.display = stepsText ? '' : 'none';
+    }
+    permHelpModal.classList.add('visible');
+    syncBodyOverflow();
+  }
+
+  function closePermHelp() {
+    if (!permHelpModal) return;
+    permHelpModal.classList.remove('visible');
+    syncBodyOverflow();
+  }
+
+  if (closePermHelpBtn) closePermHelpBtn.addEventListener('click', closePermHelp);
+  if (okPermHelpBtn) okPermHelpBtn.addEventListener('click', closePermHelp);
+  if (permHelpModal) {
+    permHelpModal.addEventListener('click', function(e) {
+      if (e.target === permHelpModal) closePermHelp();
+    });
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && permHelpModal.classList.contains('visible')) {
+        closePermHelp();
+      }
+    });
+  }
+
+  function setPermBadge(el, state) {
+    if (!el) return;
+    el.classList.remove('is-granted', 'is-denied', 'is-prompt', 'is-unsupported');
+    if (state === 'granted') {
+      el.textContent = permI18n.statusGranted;
+      el.classList.add('is-granted');
+    } else if (state === 'denied') {
+      el.textContent = permI18n.statusDenied;
+      el.classList.add('is-denied');
+    } else if (state === 'unsupported') {
+      el.textContent = permI18n.statusUnsupported;
+      el.classList.add('is-unsupported');
+    } else if (state === 'ondemand') {
+      el.textContent = permI18n.statusOnDemand;
+      el.classList.add('is-prompt');
+    } else {
+      el.textContent = permI18n.statusPrompt;
+      el.classList.add('is-prompt');
+    }
+  }
+
+  async function queryMediaPermission(name) {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      return 'unsupported';
+    }
+    try {
+      if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+        var st = await navigator.permissions.query({ name: name });
+        if (st && (st.state === 'granted' || st.state === 'denied' || st.state === 'prompt')) {
+          return st.state;
+        }
+      }
+    } catch (e) {}
+    return permStateCache[name] === 'granted' || permStateCache[name] === 'denied' ? permStateCache[name] : 'prompt';
+  }
+
+  async function queryMediaStorageState() {
+    try {
+      if (navigator.storage && typeof navigator.storage.persisted === 'function') {
+        var isPersisted = await navigator.storage.persisted();
+        return isPersisted ? 'granted' : 'ondemand';
+      }
+    } catch (e) {}
+    return 'ondemand';
+  }
+
+  async function refreshPermissionsUI() {
+    if (!permSection || !document.body.contains(permSection)) return;
+    var camSt = await queryMediaPermission('camera');
+    var micSt = await queryMediaPermission('microphone');
+    var mediaSt = await queryMediaStorageState();
+
+    permStateCache.camera = camSt;
+    permStateCache.microphone = micSt;
+    permStateCache.media = mediaSt;
+
+    setPermBadge(permCameraStatus, camSt);
+    setPermBadge(permMicStatus, micSt);
+    setPermBadge(permMediaStatus, mediaSt);
+  }
+
+  async function requestDevicePermission(kind, btnEl) {
+    var current = await queryMediaPermission(kind);
+    if (current === 'unsupported') {
+      permStateCache[kind] = 'unsupported';
+      setPermBadge(kind === 'camera' ? permCameraStatus : permMicStatus, 'unsupported');
+      if (window.showAppToast) window.showAppToast(permI18n.unsupportedToast);
+      return;
+    }
+    var platformSteps = permI18n.steps[detectNotifPlatform()] || permI18n.steps.chrome;
+    if (current === 'granted') {
+      openPermHelp(permI18n.manageGrantedTitle, permI18n.manageGrantedDesc, platformSteps);
+      return;
+    }
+    if (current === 'denied') {
+      openPermHelp(permI18n.blockedTitle, permI18n.blockedDesc, platformSteps);
+      return;
+    }
+
+    if (btnEl) btnEl.disabled = true;
+    try {
+      var constraints = kind === 'camera' ? { video: true, audio: false } : { audio: true, video: false };
+      var stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (stream && stream.getTracks) {
+        stream.getTracks().forEach(function(tr) {
+          try { tr.stop(); } catch (se) {}
+        });
+      }
+      permStateCache[kind] = 'granted';
+      setPermBadge(kind === 'camera' ? permCameraStatus : permMicStatus, 'granted');
+      if (window.showAppToast) window.showAppToast(permI18n.grantedToast);
+    } catch (err) {
+      var isDenied = err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || err.name === 'SecurityError');
+      var isNotFound = err && (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError');
+      if (isNotFound) {
+        permStateCache[kind] = 'unsupported';
+        setPermBadge(kind === 'camera' ? permCameraStatus : permMicStatus, 'unsupported');
+        if (window.showAppToast) window.showAppToast(permI18n.unsupportedToast);
+      } else if (isDenied) {
+        permStateCache[kind] = 'denied';
+        setPermBadge(kind === 'camera' ? permCameraStatus : permMicStatus, 'denied');
+        openPermHelp(permI18n.blockedTitle, permI18n.blockedDesc, platformSteps);
+      } else {
+        if (window.showAppToast) window.showAppToast(permI18n.deniedToast);
+      }
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  if (permSection) {
+    if (permCameraBtn) {
+      permCameraBtn.addEventListener('click', function() {
+        requestDevicePermission('camera', permCameraBtn);
+      });
+    }
+    if (permMicBtn) {
+      permMicBtn.addEventListener('click', function() {
+        requestDevicePermission('microphone', permMicBtn);
+      });
+    }
+    if (permMediaBtn) {
+      permMediaBtn.addEventListener('click', async function() {
+        var cur = await queryMediaStorageState();
+        if (cur === 'granted') {
+          openPermHelp(permI18n.mediaInfoTitle, permI18n.mediaInfoDesc, '');
+          return;
+        }
+        if (navigator.storage && typeof navigator.storage.persist === 'function') {
+          permMediaBtn.disabled = true;
+          var ok = false;
+          try { ok = await navigator.storage.persist(); } catch (e) {}
+          permMediaBtn.disabled = false;
+          if (ok) {
+            permStateCache.media = 'granted';
+            setPermBadge(permMediaStatus, 'granted');
+            if (window.showAppToast) window.showAppToast(permI18n.mediaPersistedToast);
+            return;
+          }
+        }
+        openPermHelp(permI18n.mediaInfoTitle, permI18n.mediaInfoDesc, '');
+      });
+    }
+
+    ['camera', 'microphone'].forEach(function(pName) {
+      try {
+        if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+          navigator.permissions.query({ name: pName }).then(function(st) {
+            if (st && st.addEventListener) {
+              st.addEventListener('change', refreshPermissionsUI);
+            }
+          }).catch(function() {});
+        }
+      } catch (e) {}
+    });
+
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'visible') refreshPermissionsUI();
+    });
+    window.addEventListener('focus', refreshPermissionsUI);
+    refreshPermissionsUI();
   }
 
   var changePwModal = document.getElementById('changePasswordModal');

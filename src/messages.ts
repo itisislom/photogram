@@ -1543,6 +1543,142 @@ export async function handleDeleteConversation(request: Request, env: Env, ctx?:
   );
 }
 
+export async function handleClearConversationHistory(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  const t = getTranslations(detectLanguage(request));
+  const user = await getUserFromRequest(env, request);
+  if (!user) return jsonError(t.common.authRequired, 401);
+
+  const allowed = await consumeRateLimitAtomic(env, `dm:clearconv:user:${user.id}`, 20, 60);
+  if (!allowed) return jsonError(t.messages.errRateLimit, 429);
+
+  const parsed = await readJsonWithLimit<{ conversation_id?: unknown; for_both?: unknown }>(request, 4096);
+  if (!parsed.ok) return jsonError(t.common.networkError, parsed.status);
+
+  const convId = parsePositiveId(parsed.data?.conversation_id);
+  if (!convId) {
+    return jsonError(t.common.networkError, 400);
+  }
+  const forBoth = parsed.data?.for_both === true;
+
+  const conv = await getConversationForUser(env, convId, user.id);
+  if (!conv) return jsonError(t.common.authRequired, 403);
+
+  const visibleMsgRows = await env.DB.prepare(
+    'SELECT id FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id DESC LIMIT 500',
+  )
+    .bind(convId, forBoth ? 0 : conv.cleared_before_id)
+    .all<{ id: number }>();
+  const clearedIds = (visibleMsgRows.results || []).map((r) => Number(r.id)).filter((id) => id > 0);
+
+  if (forBoth) {
+    const mediaRows = await env.DB.prepare(
+      "SELECT image_key FROM messages WHERE conversation_id = ? AND image_key != ''",
+    )
+      .bind(convId)
+      .all<{ image_key: string }>();
+    const mediaKeys = (mediaRows.results || []).map((r) => r.image_key).filter(Boolean);
+
+    await env.DB.prepare('DELETE FROM message_history_copies WHERE conversation_id = ?').bind(convId).run();
+    await env.DB.prepare('DELETE FROM messages WHERE conversation_id = ?').bind(convId).run();
+    await env.DB.prepare(
+      'UPDATE conversations SET last_message_id = NULL, user1_hidden = 0, user2_hidden = 0 WHERE id = ?',
+    )
+      .bind(convId)
+      .run();
+    await deleteDmStorageKeys(env, mediaKeys);
+  } else {
+    const maxRow = await env.DB.prepare(
+      'SELECT MAX(id) AS max_id FROM messages WHERE conversation_id = ?',
+    )
+      .bind(convId)
+      .first<{ max_id: number | null }>();
+    const maxId = Number(maxRow?.max_id || 0);
+    const isUser1 = conv.user1_id === Number(user.id);
+    const nextCleared = Math.max(isUser1 ? conv.user1_cleared_before_id : conv.user2_cleared_before_id, maxId);
+
+    if (isUser1) {
+      await env.DB.prepare(
+        'UPDATE conversations SET user1_cleared_before_id = ?, user1_hidden = 0 WHERE id = ?',
+      )
+        .bind(nextCleared, convId)
+        .run();
+    } else {
+      await env.DB.prepare(
+        'UPDATE conversations SET user2_cleared_before_id = ?, user2_hidden = 0 WHERE id = ?',
+      )
+        .bind(nextCleared, convId)
+        .run();
+    }
+
+    await env.DB.prepare('DELETE FROM message_history_copies WHERE conversation_id = ? AND user_id = ?')
+      .bind(convId, user.id)
+      .run();
+
+    const u1Cleared = isUser1 ? nextCleared : conv.user1_cleared_before_id;
+    const u2Cleared = isUser1 ? conv.user2_cleared_before_id : nextCleared;
+    const minCleared = Math.min(u1Cleared, u2Cleared);
+    if (minCleared > 0) {
+      const oldMediaRows = await env.DB.prepare(
+        "SELECT image_key FROM messages WHERE conversation_id = ? AND id <= ? AND image_key != ''",
+      )
+        .bind(convId, minCleared)
+        .all<{ image_key: string }>();
+      const oldMediaKeys = (oldMediaRows.results || []).map((r) => r.image_key).filter(Boolean);
+      await env.DB.prepare('DELETE FROM messages WHERE conversation_id = ? AND id <= ?')
+        .bind(convId, minCleared)
+        .run();
+      await deleteDmStorageKeys(env, oldMediaKeys);
+    }
+  }
+
+  const partnerId = conv.user1_id === Number(user.id) ? conv.user2_id : conv.user1_id;
+  const [unreadTotal, senderSessionHash] = await Promise.all([
+    getTotalUnreadCount(env, user.id),
+    getSessionHashFromRequest(request),
+  ]);
+  const senderSessionKey = senderSessionHash ? senderSessionHash.slice(0, 32) : undefined;
+  await runBackground(ctx, async () => {
+    const rtPromises: Promise<unknown>[] = [
+      emitUserEvent(
+        env,
+        user.id,
+        {
+          type: 'conversation.cleared',
+          conversation_id: convId,
+          for_both: forBoth,
+          cleared_message_ids: clearedIds,
+        },
+        { excludeSession: senderSessionKey },
+      ),
+      emitUserEvent(env, user.id, { type: 'unread.updated', messages: unreadTotal }),
+    ];
+    if (forBoth && partnerId > 0) {
+      const partnerUnread = await getTotalUnreadCount(env, partnerId);
+      rtPromises.push(
+        emitUserEvent(env, partnerId, {
+          type: 'conversation.cleared',
+          conversation_id: convId,
+          for_both: true,
+          cleared_message_ids: clearedIds,
+        }),
+        emitUserEvent(env, partnerId, { type: 'unread.updated', messages: partnerUnread }),
+      );
+    }
+    await Promise.all(rtPromises);
+  });
+
+  return jsonResponse(
+    {
+      success: true,
+      conversation_id: convId,
+      for_both: forBoth,
+      cleared_message_ids: clearedIds,
+      unread_total: unreadTotal,
+    },
+    200,
+  );
+}
+
 async function refreshConversationLastMessage(env: Env, conversationId: number): Promise<void> {
   const prev = await env.DB.prepare(
     'SELECT id, created_at FROM messages WHERE conversation_id = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',

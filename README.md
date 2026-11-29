@@ -74,7 +74,7 @@
   - Transfers available encrypted message cache (never active Signal sessions, PreKeys, or Identity KeyPair) between approved devices using ephemeral ECDH P-256 + `HKDF-SHA-256` + `AES-256-GCM` authenticated with both devices' ECDSA P-256 keys, `transferId`, QR payload (`PGX1:...`), and 6-digit verification code.
   - Verifies device membership against signed `e2ee_device_lists`, enforces single-use completion, and removes expired R2 transfer blobs (`cleanupExpiredTransfers`).
 - **Opt-In Link Previews**: Disabled by default for new users (`users.link_previews_enabled = 0`) with explicit Settings disclosure that enabled previews send URLs to the Photogram server. When disabled, neither outgoing URL lookups nor incoming preview image fetches are made (enforced with HTTP `403` on the server).
-- **Rich Chat UX**: Voice messages with tap-to-record, waveform rendering, and listened indicators; emoji reactions; replies; photo editing/replacement; read receipts (single/double checkmarks); real-time activity indicators (`typing`, `recording voice`, `choosing a photo`) and live `Online` / `Offline` partner presence; YouTube embed modal with clickable timecodes; shared posts that return directly to the originating chat and exact scroll position (including auto-loading older pages) on close or Back.
+- **Rich Chat UX**: Voice messages with tap-to-record, waveform rendering, and listened indicators; emoji reactions; replies; photo editing/replacement; Telegram-style conversation history clearing (`POST /api/messages/conversation/clear`, self or both while keeping the chat in the list); read receipts (single/double checkmarks); real-time activity indicators (`typing`, `recording voice`, `choosing a photo`) and live `Online` / `Offline` partner presence; YouTube embed modal with clickable timecodes; shared posts that return directly to the originating chat and exact scroll position (including auto-loading older pages) on close or Back.
 
 ### 2. Real-Time Messaging via Durable Objects WebSocket Hibernation
 - Dedicated worker (`workers/realtime`) hosting per-user `UserHub` Durable Objects using the Cloudflare WebSocket Hibernation API.
@@ -88,8 +88,10 @@
 - Mobile-first Instagram-grade UI in Light and Dark themes.
 - Double-tap heart reaction on posts, mobile two-finger pinch-to-zoom with snap-back animation, and fullscreen vertical Pics Mode.
 - Threaded comments with replies, author likes, pinning, unified context-menu actions (long-press on mobile / right-click on desktop), and responsive like lists (`src/pages/likelist.ts` — centered desktop modal and mobile bottom sheet with tap/swipe-down grabber across Feed, Profile, Explore Pics Mode, and Comments).
-- Client-side image compression/cropping to WebP with full + thumbnail variants stored in R2.
-- Multi-account switcher (`/accountlist`), Activity center (`/activity`), and Instagram-style Web Push notifications (VAPID, `src/push.ts`, adaptive monochrome camera badge `/push-badge.svg`, actor avatars, post thumbnails, deep links to exact chats/posts/profiles, and zero duplicate app logos).
+- Client-side image compression/cropping to WebP with full + thumbnail variants stored in R2, adaptive aspect ratios (`Original`, `1:1`, `4:5`, `3:4`, `9:16`, `16:9` up to `1.91:1`), and multi-photo Instagram/TikTok carousels (up to 10 photos per post in `post_media`, locked to slide 1's aspect ratio with per-slide zoom/pan and touch + mouse swipe across Feed, Profile modal, and Pics Mode).
+- Mobile-only fullscreen in-browser camera (`src/pages/publishmenu.ts`, `/publishmenu`) with live format switching (`9:16` default, persisted in `localStorage`), WYSIWYG capture crop, instant IndexedDB handoff into `/publishpost`, and in-session Camera/Gallery append modal for multi-photo shoots.
+- Circular avatar crop modal (`#avatarCropModal`) across profile and edit-profile screens with pinch-to-zoom on mobile and wheel/middle-button/slider zoom on desktop.
+- Multi-account switcher (`/accountlist`), Activity center (`/activity`), PWA App Permissions panel in `/settings` (Camera, Microphone, Media & persistent storage), and Instagram-style Web Push notifications (VAPID, `src/push.ts`, adaptive monochrome camera badge `/push-badge.svg`, actor avatars, post thumbnails, deep links to exact chats/posts/profiles, and zero duplicate app logos).
 
 ### 5. Progressive Web App (PWA) & 4-Language i18n
 - Installable PWA (`public/manifest.webmanifest`, `public/sw.js`) with offline fallback (`/offline`) and versioned cache invalidation.
@@ -135,18 +137,20 @@ Photogram/
 │   │   ├── migrations/
 │   │   │   ├── 2026-11-27_seamless_e2ee.sql
 │   │   │   ├── 2026-11-27_encrypted_backup_transfer.sql
-│   │   │   └── 2026-11-29_cloud_history_sync.sql
+│   │   │   ├── 2026-11-29_cloud_history_sync.sql
+│   │   │   ├── 2026-11-29_post_aspect_ratio.sql
+│   │   │   └── 2026-11-29_post_carousel.sql
 │   ├── languages/
 │   │   ├── types.ts                    # Strongly-typed i18n dictionary contract
 │   │   ├── ru.ts / en.ts / uz.ts / kz.ts
 │   │   └── index.ts                    # Locale detection & date/number formatting
 │   ├── pages/
-│   │   ├── layout.ts                   # App shell, SPA router, realtime WS client, device approval prompt, telemetry
+│   │   ├── layout.ts                   # App shell, SPA router, realtime WS client, device approval prompt, avatar cropper, carousel & telemetry
 │   │   ├── feed.ts / explore.ts / profile.ts
 │   │   ├── messages.ts                 # E2EE messenger UI, voice recorder, Safety Number/QR
-│   │   ├── settings.ts                 # Theme, language, notifications, Link Previews, Devices & Backup
+│   │   ├── settings.ts                 # Theme, language, notifications, App Permissions, Link Previews, Devices & Backup
 │   │   ├── activity.ts / accountlist.ts / notifications.ts
-│   │   ├── commentsModal.ts / likelist.ts / share.ts / publishpost.ts / editprofile.ts
+│   │   ├── commentsModal.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
 │   │   ├── sublist.ts / subslist.ts / nav.ts / login.ts / register.ts / useraccept.ts / error.ts
 │   ├── activity.ts / auth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts
 │   ├── index.ts                        # Main Cloudflare Pages Worker router
