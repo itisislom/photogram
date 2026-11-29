@@ -177,8 +177,10 @@ export function publishMenuPage(
   var activeStream = null;
   var activeTrack = null;
   var facingMode = 'environment';
+  var preferredTorchDeviceId = '';
   var torchOn = false;
   var hwTorchActive = false;
+  var flashBusy = false;
   var capturing = false;
   var camZoom = 1;
   var camMinZoom = 1;
@@ -313,7 +315,7 @@ export function publishMenuPage(
     if (document.hidden) stopStream();
   }
 
-  function stopStream() {
+  function stopActiveTracks() {
     if (activeStream) {
       try {
         activeStream.getTracks().forEach(function(tr) {
@@ -327,6 +329,10 @@ export function publishMenuPage(
       try { videoEl.srcObject = null; } catch (e) {}
     }
     window.__pgActiveCameraStream = null;
+  }
+
+  function stopStream() {
+    stopActiveTracks();
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('orientationchange', handleResize);
     window.removeEventListener('pagehide', stopStream);
@@ -343,6 +349,131 @@ export function publishMenuPage(
     flashBtn.setAttribute('aria-pressed', torchOn ? 'true' : 'false');
     if (torchOn) flashBtn.classList.add('is-active');
     else flashBtn.classList.remove('is-active');
+  }
+
+  function syncTrackCapabilities(track) {
+    camZoom = 1;
+    camMinZoom = 1;
+    camMaxZoom = 1;
+    if (!track || typeof track.getCapabilities !== 'function') return null;
+    try {
+      var caps = track.getCapabilities();
+      if (caps && caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max > 1) {
+        camMinZoom = typeof caps.zoom.min === 'number' ? caps.zoom.min : 1;
+        camMaxZoom = Math.min(6, caps.zoom.max);
+        camZoom = camMinZoom;
+      }
+      return caps || null;
+    } catch (ce) {
+      return null;
+    }
+  }
+
+  async function tryApplyTrackTorch(track, enable) {
+    if (!track || typeof track.applyConstraints !== 'function') return false;
+    var caps = null;
+    try {
+      if (typeof track.getCapabilities === 'function') caps = track.getCapabilities();
+    } catch (ce) {}
+    if (caps && caps.torch === false) return false;
+
+    var attempts = [
+      { advanced: [{ torch: enable }] },
+      { torch: enable }
+    ];
+    for (var i = 0; i < attempts.length; i++) {
+      try {
+        await track.applyConstraints(attempts[i]);
+        var st = null;
+        try {
+          if (typeof track.getSettings === 'function') st = track.getSettings();
+        } catch (se) {}
+        if (st && st.torch === enable) return true;
+        if ((!st || st.torch === undefined) && caps && caps.torch === true) return true;
+      } catch (ae) {}
+    }
+    return false;
+  }
+
+  async function bindStreamToVideo(stream, nextFacing) {
+    activeStream = stream;
+    window.__pgActiveCameraStream = stream;
+    var tracks = stream.getVideoTracks ? stream.getVideoTracks() : [];
+    activeTrack = tracks[0] || null;
+    if (videoEl) {
+      videoEl.srcObject = stream;
+      if (nextFacing === 'user') videoEl.classList.add('is-mirrored');
+      else videoEl.classList.remove('is-mirrored');
+      try { await videoEl.play(); } catch (pe) {}
+    }
+    layoutCameraFrame();
+    return syncTrackCapabilities(activeTrack);
+  }
+
+  async function probeTorchBackCamera() {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') return false;
+    var currentId = '';
+    try {
+      if (activeTrack && typeof activeTrack.getSettings === 'function') {
+        currentId = activeTrack.getSettings().deviceId || '';
+      }
+    } catch (se) {}
+
+    var devices = [];
+    try {
+      devices = await navigator.mediaDevices.enumerateDevices();
+    } catch (de) {
+      return false;
+    }
+
+    var candidates = [];
+    for (var i = 0; i < devices.length; i++) {
+      var d = devices[i];
+      if (!d || d.kind !== 'videoinput' || !d.deviceId || d.deviceId === currentId) continue;
+      var lbl = String(d.label || '').toLowerCase();
+      if (/front|user|selfie|facetime|перед/.test(lbl)) continue;
+      var score = /back|rear|environment|тыл|задн|\b0\b/.test(lbl) ? 0 : 1;
+      candidates.push({ id: d.deviceId, score: score });
+    }
+    if (candidates.length === 0) return false;
+    candidates.sort(function(a, b) { return a.score - b.score; });
+
+    stopActiveTracks();
+    for (var j = 0; j < candidates.length; j++) {
+      var devId = candidates[j].id;
+      var probeStream = null;
+      try {
+        probeStream = await navigator.mediaDevices.getUserMedia({
+          video: { deviceId: { exact: devId }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false
+        });
+      } catch (e1) {
+        try {
+          probeStream = await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: devId } },
+            audio: false
+          });
+        } catch (e2) {
+          probeStream = null;
+        }
+      }
+      if (!probeStream) continue;
+
+      var probeTracks = probeStream.getVideoTracks ? probeStream.getVideoTracks() : [];
+      var probeTrack = probeTracks[0] || null;
+      var ok = await tryApplyTrackTorch(probeTrack, true);
+      if (ok) {
+        preferredTorchDeviceId = devId;
+        await bindStreamToVideo(probeStream, 'environment');
+        return true;
+      }
+      try {
+        probeStream.getTracks().forEach(function(tr) { try { tr.stop(); } catch (te) {} });
+      } catch (pe) {}
+    }
+
+    await startCamera('environment');
+    return false;
   }
 
   function showFallback(msg) {
@@ -373,19 +504,7 @@ export function publishMenuPage(
   }
 
   async function startCamera(nextFacing) {
-    if (activeStream) {
-      try {
-        activeStream.getTracks().forEach(function(tr) {
-          try { tr.stop(); } catch (e) {}
-        });
-      } catch (e) {}
-      activeStream = null;
-      activeTrack = null;
-    }
-    if (videoEl) {
-      try { videoEl.srcObject = null; } catch (e) {}
-    }
-    window.__pgActiveCameraStream = null;
+    stopActiveTracks();
 
     hideFallback();
     torchOn = false;
@@ -405,48 +524,48 @@ export function publishMenuPage(
     }
 
     var stream = null;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: nextFacing },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 }
-        },
-        audio: false
-      });
-    } catch (err1) {
+    if (nextFacing === 'environment' && preferredTorchDeviceId) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      } catch (err2) {
-        var denied = err2 && (err2.name === 'NotAllowedError' || err2.name === 'PermissionDeniedError');
-        showFallback(denied ? i18n.cameraPermissionDenied : i18n.cameraUnavailable);
-        return;
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            deviceId: { exact: preferredTorchDeviceId },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          },
+          audio: false
+        });
+      } catch (ep) {
+        preferredTorchDeviceId = '';
+        stream = null;
+      }
+    }
+    if (!stream) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: nextFacing },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          },
+          audio: false
+        });
+      } catch (err1) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } catch (err2) {
+          var denied = err2 && (err2.name === 'NotAllowedError' || err2.name === 'PermissionDeniedError');
+          showFallback(denied ? i18n.cameraPermissionDenied : i18n.cameraUnavailable);
+          return;
+        }
       }
     }
 
-    activeStream = stream;
-    window.__pgActiveCameraStream = stream;
-    var tracks = stream.getVideoTracks ? stream.getVideoTracks() : [];
-    activeTrack = tracks[0] || null;
-
-    if (videoEl) {
-      videoEl.srcObject = stream;
-      if (nextFacing === 'user') videoEl.classList.add('is-mirrored');
-      else videoEl.classList.remove('is-mirrored');
-      try { await videoEl.play(); } catch (pe) {}
-    }
-
-    layoutCameraFrame();
-
-    if (activeTrack && typeof activeTrack.getCapabilities === 'function') {
+    var caps = await bindStreamToVideo(stream, nextFacing);
+    if (nextFacing === 'environment' && caps && caps.torch === true && activeTrack && typeof activeTrack.getSettings === 'function') {
       try {
-        var caps = activeTrack.getCapabilities();
-        if (caps && caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max > 1) {
-          camMinZoom = typeof caps.zoom.min === 'number' ? caps.zoom.min : 1;
-          camMaxZoom = Math.min(6, caps.zoom.max);
-          camZoom = camMinZoom;
-        }
-      } catch (ce) {}
+        var st = activeTrack.getSettings();
+        if (st && st.deviceId) preferredTorchDeviceId = st.deviceId;
+      } catch (se) {}
     }
 
     if (flashBtn) flashBtn.disabled = false;
@@ -617,18 +736,34 @@ export function publishMenuPage(
 
   if (flashBtn) {
     flashBtn.addEventListener('click', async function() {
-      if (!activeTrack) return;
-      var nextTorch = !torchOn;
-      var appliedHw = false;
-      if (typeof activeTrack.applyConstraints === 'function') {
-        try {
-          await activeTrack.applyConstraints({ advanced: [{ torch: nextTorch }] });
-          appliedHw = nextTorch;
-        } catch (e) {}
+      if (!activeTrack || flashBusy) return;
+      flashBusy = true;
+      flashBtn.disabled = true;
+      try {
+        var nextTorch = !torchOn;
+        if (nextTorch) {
+          var applied = await tryApplyTrackTorch(activeTrack, true);
+          if (!applied && facingMode === 'environment') {
+            applied = await probeTorchBackCamera();
+          }
+          torchOn = true;
+          hwTorchActive = applied;
+        } else {
+          var turnedOff = true;
+          if (hwTorchActive) {
+            turnedOff = await tryApplyTrackTorch(activeTrack, false);
+          }
+          torchOn = false;
+          hwTorchActive = false;
+          if (!turnedOff) {
+            await startCamera(facingMode);
+          }
+        }
+        updateFlashBtnUI();
+      } finally {
+        flashBusy = false;
+        if (activeTrack) flashBtn.disabled = false;
       }
-      torchOn = nextTorch;
-      hwTorchActive = nextTorch ? appliedHw : false;
-      updateFlashBtnUI();
     });
   }
 

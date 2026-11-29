@@ -9645,8 +9645,9 @@ body.dm-lock-scroll {
 }
 
 .publishmenu-icon-btn.is-active {
-  background: rgba(255, 214, 10, 0.24);
-  color: #FFD60A;
+  background: rgba(255, 255, 255, 0.28);
+  color: #FFFFFF;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.72);
 }
 
 .publishmenu-icon-btn:disabled {
