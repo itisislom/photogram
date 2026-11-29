@@ -9496,6 +9496,10 @@ body.dm-lock-scroll {
   opacity: 0.72;
 }
 
+.publishmenu-flash-fx.active.screen-fill {
+  opacity: 0.96;
+}
+
 .publishmenu-zoom-badge {
   position: absolute;
   top: calc(70px + env(safe-area-inset-top, 0px));
@@ -9638,6 +9642,16 @@ body.dm-lock-scroll {
 
 .publishmenu-icon-btn:active {
   opacity: 0.72;
+}
+
+.publishmenu-icon-btn.is-active {
+  background: rgba(255, 214, 10, 0.24);
+  color: #FFD60A;
+}
+
+.publishmenu-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .publishmenu-controls-overlay {

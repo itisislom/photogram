@@ -81,7 +81,7 @@ export function publishMenuPage(
         </div>
       </div>
       <div class="publishmenu-top-slot publishmenu-top-slot-right">
-        <button type="button" class="publishmenu-icon-btn" id="pmFlashBtn" aria-label="${esc(t.post.cameraFlash)}" style="display:none;">${FLASH_OFF_ICON}</button>
+        <button type="button" class="publishmenu-icon-btn" id="pmFlashBtn" aria-label="${esc(t.post.cameraFlash)}" aria-pressed="false">${FLASH_OFF_ICON}</button>
       </div>
     </header>
 
@@ -178,6 +178,7 @@ export function publishMenuPage(
   var activeTrack = null;
   var facingMode = 'environment';
   var torchOn = false;
+  var hwTorchActive = false;
   var capturing = false;
   var camZoom = 1;
   var camMinZoom = 1;
@@ -336,12 +337,25 @@ export function publishMenuPage(
 
   window.__pgStopCameraStream = stopStream;
 
+  function updateFlashBtnUI() {
+    if (!flashBtn) return;
+    flashBtn.innerHTML = torchOn ? i18n.flashOnIcon : i18n.flashOffIcon;
+    flashBtn.setAttribute('aria-pressed', torchOn ? 'true' : 'false');
+    if (torchOn) flashBtn.classList.add('is-active');
+    else flashBtn.classList.remove('is-active');
+  }
+
   function showFallback(msg) {
     closeAspectMenu();
     if (fallbackText) fallbackText.textContent = msg || i18n.cameraUnavailable;
     if (fallbackEl) fallbackEl.style.display = 'flex';
     if (shutterBtn) shutterBtn.disabled = true;
-    if (flashBtn) flashBtn.style.display = 'none';
+    if (flashBtn) {
+      torchOn = false;
+      hwTorchActive = false;
+      flashBtn.disabled = true;
+      updateFlashBtnUI();
+    }
   }
 
   function hideFallback() {
@@ -375,12 +389,13 @@ export function publishMenuPage(
 
     hideFallback();
     torchOn = false;
+    hwTorchActive = false;
     camZoom = 1;
     camMinZoom = 1;
     camMaxZoom = 1;
     if (flashBtn) {
-      flashBtn.style.display = 'none';
-      flashBtn.innerHTML = i18n.flashOffIcon;
+      flashBtn.disabled = true;
+      updateFlashBtnUI();
     }
     if (shutterBtn) shutterBtn.disabled = true;
 
@@ -426,9 +441,6 @@ export function publishMenuPage(
     if (activeTrack && typeof activeTrack.getCapabilities === 'function') {
       try {
         var caps = activeTrack.getCapabilities();
-        if (caps && caps.torch && flashBtn) {
-          flashBtn.style.display = 'flex';
-        }
         if (caps && caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max > 1) {
           camMinZoom = typeof caps.zoom.min === 'number' ? caps.zoom.min : 1;
           camMaxZoom = Math.min(6, caps.zoom.max);
@@ -437,6 +449,7 @@ export function publishMenuPage(
       } catch (ce) {}
     }
 
+    if (flashBtn) flashBtn.disabled = false;
     if (shutterBtn) shutterBtn.disabled = false;
   }
 
@@ -485,7 +498,12 @@ export function publishMenuPage(
     closeAspectMenu();
     capturing = true;
     if (shutterBtn) shutterBtn.disabled = true;
-    if (flashFx) {
+    var screenFlashWait = false;
+    if (torchOn && !hwTorchActive && flashFx) {
+      flashFx.classList.add('active', 'screen-fill');
+      screenFlashWait = true;
+      await new Promise(function(resolve) { setTimeout(resolve, 160); });
+    } else if (flashFx) {
       flashFx.classList.add('active');
       setTimeout(function() { if (flashFx) flashFx.classList.remove('active'); }, 180);
     }
@@ -540,11 +558,15 @@ export function publishMenuPage(
       });
 
       await savePendingCapture(blob, aspectMode);
+      if (screenFlashWait && flashFx) {
+        flashFx.classList.remove('active', 'screen-fill');
+      }
       stopStream();
       var nextUrl = isAppendMode ? '/publishpost?captured=1&append=1' : '/publishpost?captured=1';
       if (window.spaNavigate) window.spaNavigate(nextUrl);
       else window.location.href = nextUrl;
     } catch (err) {
+      if (flashFx) flashFx.classList.remove('active', 'screen-fill');
       capturing = false;
       if (shutterBtn) shutterBtn.disabled = false;
     }
@@ -595,13 +617,18 @@ export function publishMenuPage(
 
   if (flashBtn) {
     flashBtn.addEventListener('click', async function() {
-      if (!activeTrack || typeof activeTrack.applyConstraints !== 'function') return;
+      if (!activeTrack) return;
       var nextTorch = !torchOn;
-      try {
-        await activeTrack.applyConstraints({ advanced: [{ torch: nextTorch }] });
-        torchOn = nextTorch;
-        flashBtn.innerHTML = torchOn ? i18n.flashOnIcon : i18n.flashOffIcon;
-      } catch (e) {}
+      var appliedHw = false;
+      if (typeof activeTrack.applyConstraints === 'function') {
+        try {
+          await activeTrack.applyConstraints({ advanced: [{ torch: nextTorch }] });
+          appliedHw = nextTorch;
+        } catch (e) {}
+      }
+      torchOn = nextTorch;
+      hwTorchActive = nextTorch ? appliedHw : false;
+      updateFlashBtnUI();
     });
   }
 
