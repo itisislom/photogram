@@ -36,7 +36,8 @@
      ├── Posts, Comments (replies/pins/likes), Likes, Follows            ├── Live messages, edits & presence (online/offline)
      ├── Recommendations & Telemetry batching                            ├── Activity indicators (typing, voice, photo) & read receipts
      ├── E2EE Key Directory, Signed Device Lists & Challenges            ├── Reactions & voice listened
-     ├── Encrypted Backup & Device Transfer API (src/backup.ts)          └── Device approval / reset events
+     ├── Zero-Knowledge Cloud History Sync (src/historySync.ts)          └── Device approval / reset events
+     ├── Encrypted Backup & Device Transfer API (src/backup.ts)
      ├── Opt-in Link Previews (SSRF-hardened proxy)
      └── Web Push (VAPID)
              │                                   │
@@ -62,6 +63,9 @@
 - **Lost-Device Recovery**: Requires password re-authentication (`verifyPassword`), atomically revokes all other devices, PreKeys, auth sessions, and WebSocket connections, notifies active sessions, and exposes the key change to contacts (`KEY_CHANGED`, with strict monotonic anti-rollback protection).
 - **Optional Safety Number & QR Verification**: Uses `FingerprintGenerator(5200)` over the canonical sorted set of approved account identity keys (producing identical 60-digit Signal Safety Numbers and SVG QR codes via `qrcode-generator` across all approved devices of both accounts) with optional `BarcodeDetector` camera scanning.
 - **Cross-Tab Mutual Exclusion**: Uses strict Web Locks API (`navigator.locks` with timeout `LOCK_TIMEOUT` and fail-closed `LOCK_UNAVAILABLE` in browsers without Web Locks) with a unified per-partner lock for both encryption and decryption; `BroadcastChannel` is used strictly for cross-tab cache and UI synchronization.
+- **Zero-Knowledge Cloud Chat History Sync (`src/historySync.ts`, `src/client/e2ee.ts`)**:
+  - Automatic per-account 256-bit `Account History Key` wrapped client-side with `PBKDF2-SHA256` (310,000 iterations) + `AES-256-GCM` (`e2ee_history_keys`) on login/register and automatically re-wrapped on password change — never stored in plaintext on the server.
+  - Per-message `AES-256-GCM` encrypted copies (`message_history_copies`, AAD bound to `userId|msgId|editVersion`) automatically sync sent, edited, received, and previously cached messages so logging in on any new device immediately displays the complete chat history (text, edits, photos, voice notes, and sidebar previews) without losing E2EE.
 - **Zero-Knowledge Encrypted Chat Backup (`src/backup.ts`, `src/client/e2ee.ts`)**:
   - Opt-in automatic client-side backup of decrypted local message history (including tombstones and `editVersion` edit state) encrypted with a randomly generated 256-bit Recovery Key (Crockford Base32 with 16-bit SHA-256 checksum), `HKDF-SHA-256`, `CompressionStream('gzip')`, and chained `AES-256-GCM` AAD (`pg-backup-chunk-v1|userId|epoch|seq|prevSha256`).
   - Recovery Key is saved once on enable and cached locally per account for seamless auto-backup without repeated prompts; plaintext and Recovery Key are never sent to the server.
@@ -130,7 +134,8 @@ Photogram/
 │   │   ├── schema.sql                  # SQLite/D1 parity schema
 │   │   ├── migrations/
 │   │   │   ├── 2026-11-27_seamless_e2ee.sql
-│   │   │   └── 2026-11-27_encrypted_backup_transfer.sql
+│   │   │   ├── 2026-11-27_encrypted_backup_transfer.sql
+│   │   │   └── 2026-11-29_cloud_history_sync.sql
 │   ├── languages/
 │   │   ├── types.ts                    # Strongly-typed i18n dictionary contract
 │   │   ├── ru.ts / en.ts / uz.ts / kz.ts
@@ -143,7 +148,7 @@ Photogram/
 │   │   ├── activity.ts / accountlist.ts / notifications.ts
 │   │   ├── commentsModal.ts / likelist.ts / share.ts / publishpost.ts / editprofile.ts
 │   │   ├── sublist.ts / subslist.ts / nav.ts / login.ts / register.ts / useraccept.ts / error.ts
-│   ├── activity.ts / auth.ts / backup.ts / blockedUsernames.ts / e2ee.ts
+│   ├── activity.ts / auth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts
 │   ├── index.ts                        # Main Cloudflare Pages Worker router
 │   ├── linkPreview.ts                  # Opt-in SSRF-hardened link metadata & image proxy
 │   ├── messages.ts / notifications.ts / posts.ts / profile.ts
@@ -152,7 +157,8 @@ Photogram/
 ├── tests/
 │   ├── e2ee.test.mjs                   # End-to-end E2EE, compatibility, transaction & CSP test suite
 │   ├── backup.test.mjs                 # Encrypted backup, conflict merge, Device Transfer & SQL parity suite
-│   └── push.test.mjs                   # Web Push RFC 8291 encryption, adaptive badge SVG & Service Worker suite
+│   ├── push.test.mjs                   # Web Push RFC 8291 encryption, adaptive badge SVG & Service Worker suite
+│   └── historySync.test.mjs            # Zero-knowledge cloud history sync, multi-device & hacker security suite
 ├── workers/
 │   └── realtime/
 │       ├── src/index.ts                # Durable Object UserHub (WebSocket Hibernation)

@@ -128,6 +128,13 @@ export interface SavedAccountItem {
   is_current: boolean;
 }
 
+export interface MessageHistoryCopy {
+  key_version: number;
+  edit_version: number;
+  iv_b64: string;
+  ciphertext_b64: string;
+}
+
 export interface ConversationItem {
   id: number;
   other_user_id: number;
@@ -142,6 +149,7 @@ export interface ConversationItem {
   last_message_sender_id: number | null;
   last_message_sender_device_id?: number;
   last_message_ciphertext_envelope?: string;
+  last_message_history_copy?: MessageHistoryCopy | null;
   last_message_edit_version?: number;
   last_message_read?: boolean;
   last_message_at: string;
@@ -170,6 +178,7 @@ export interface DirectMessage {
   is_encrypted?: number | boolean;
   sender_device_id?: number;
   ciphertext_envelope?: string;
+  history_copy?: MessageHistoryCopy | null;
   read_at: string | null;
   listened_at?: string | null;
   edited_at?: string | null;

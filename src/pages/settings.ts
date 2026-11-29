@@ -806,6 +806,15 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
         });
         var data = await res.json();
         if (res.ok && data && data.success) {
+          if (window.loadPhotogramE2ee) {
+            try {
+              var pwUid = Number((data && data.user_id) || ${Number(currentUser.id)});
+              var e2ModPw = await window.loadPhotogramE2ee();
+              if (pwUid > 0 && e2ModPw && e2ModPw.getClient) {
+                await e2ModPw.getClient(pwUid).rekeyHistoryKeyWithPassword(cur, next);
+              }
+            } catch (rkErr) {}
+          }
           closeChangePwModal();
           if (window.showAppToast) window.showAppToast(pwI18n.success);
         } else {

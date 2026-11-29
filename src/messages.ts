@@ -15,6 +15,11 @@ import {
   revokeRealtimeConversation,
 } from './realtime';
 import {
+  getHistoryCopiesForMessages,
+  upsertHistoryCopyRow,
+  validateInlineHistoryCopy,
+} from './historySync';
+import {
   acquireCooldownAtomic,
   checkContentLength,
   consumeRateLimitAtomic,
@@ -217,8 +222,15 @@ export async function getUserConversations(env: Env, userId: number): Promise<Co
       unread_count: number;
     }>();
 
-  return (res.results || []).map((r) => {
+  const rawRows = res.results || [];
+  const lastMsgIds = rawRows
+    .filter((r) => Boolean(r.last_message_encrypted) && r.last_message_id)
+    .map((r) => Number(r.last_message_id));
+  const historyMap = await getHistoryCopiesForMessages(env, lastMsgIds, userId);
+
+  return rawRows.map((r) => {
     const encrypted = Boolean(r.last_message_encrypted);
+    const lastId = r.last_message_id ? Number(r.last_message_id) : null;
     return {
       id: Number(r.id),
       other_user_id: Number(r.other_user_id),
@@ -226,7 +238,7 @@ export async function getUserConversations(env: Env, userId: number): Promise<Co
       other_display_name: r.other_display_name || r.other_username,
       other_avatar_key: r.other_avatar_key || '',
       other_is_verified: r.other_is_verified,
-      last_message_id: r.last_message_id ? Number(r.last_message_id) : null,
+      last_message_id: lastId,
       last_message_body: encrypted ? '' : (r.last_message_body || ''),
       last_message_image: Boolean(r.last_message_image_key),
       last_message_encrypted: encrypted,
@@ -235,6 +247,7 @@ export async function getUserConversations(env: Env, userId: number): Promise<Co
       last_message_ciphertext_envelope: encrypted
         ? filterEnvelopeForUser(r.last_message_ciphertext_envelope || '', userId)
         : '',
+      last_message_history_copy: encrypted && lastId ? (historyMap.get(lastId) || null) : null,
       last_message_edit_version: Number(r.last_message_edit_version || 0),
       last_message_read: Boolean(r.last_message_read_at),
       last_message_at: r.last_message_at,
@@ -464,13 +477,14 @@ export async function getConversationMessages(
   const hasMore = rows.length > safeLimit;
   const sliced = hasMore ? rows.slice(0, safeLimit) : rows;
   sliced.reverse();
-  const reactionsByMsg = await getReactionsForMessages(
-    env,
-    sliced.map((m) => m.id),
-    viewerUserId,
-  );
+  const msgIds = sliced.map((m) => m.id);
+  const [reactionsByMsg, historyByMsg] = await Promise.all([
+    getReactionsForMessages(env, msgIds, viewerUserId),
+    getHistoryCopiesForMessages(env, msgIds, viewerUserId),
+  ]);
   const withReactions = sliced.map((m) => ({
     ...m,
+    history_copy: m.is_encrypted ? (historyByMsg.get(m.id) || null) : null,
     reactions: reactionsByMsg.get(m.id) || [],
   }));
   return { messages: withReactions, hasMore };
@@ -826,10 +840,18 @@ async function getEditedMessagesInWindow(
     .bind(conversationId, floorId)
     .all<DirectMessage>();
 
-  return (res.results || []).map((m) => {
+  const rawEdited = res.results || [];
+  const editedHistMap = await getHistoryCopiesForMessages(
+    env,
+    rawEdited.filter((m) => Boolean(m.is_encrypted)).map((m) => Number(m.id)),
+    viewerUserId,
+  );
+
+  return rawEdited.map((m) => {
     const encrypted = Boolean(m.is_encrypted);
+    const mid = Number(m.id);
     return {
-      id: Number(m.id),
+      id: mid,
       conversation_id: Number(m.conversation_id),
       sender_id: Number(m.sender_id),
       body: encrypted ? '' : (m.body || ''),
@@ -837,6 +859,7 @@ async function getEditedMessagesInWindow(
       is_encrypted: encrypted ? 1 : 0,
       sender_device_id: Number(m.sender_device_id || 0),
       ciphertext_envelope: encrypted ? filterEnvelopeForUser(m.ciphertext_envelope, viewerUserId) : '',
+      history_copy: encrypted ? (editedHistMap.get(mid) || null) : null,
       read_at: m.read_at || null,
       edited_at: m.edited_at || null,
       edit_version: Number(m.edit_version || 0),
@@ -964,7 +987,8 @@ export async function handlePollMessages(request: Request, env: Env, url: URL): 
   }
 
   const partnerIdForPoll = conv.user1_id === Number(user.id) ? conv.user2_id : conv.user1_id;
-  const [lastReadOwnId, unreadTotal, reactionsMap, editedMessages, deletedMessageIds, listenedMessageIds, partnerOnline] = await Promise.all([
+  const pollMsgIds = newMessages.filter((m) => Boolean(m.is_encrypted)).map((m) => m.id);
+  const [lastReadOwnId, unreadTotal, reactionsMap, editedMessages, deletedMessageIds, listenedMessageIds, partnerOnline, pollHistMap] = await Promise.all([
     getLastReadOwnMessageId(env, convId, user.id, conv.cleared_before_id, viewerSlot),
     getTotalUnreadCount(env, user.id),
     getConversationReactionsMap(env, convId, user.id, conv.cleared_before_id, minMsgId, viewerSlot),
@@ -972,9 +996,11 @@ export async function handlePollMessages(request: Request, env: Env, url: URL): 
     getDeletedMessageIdsInWindow(env, convId, viewerSlot, conv.cleared_before_id, minMsgId),
     getListenedMessageIdsInWindow(env, convId, conv.cleared_before_id, minMsgId, viewerSlot),
     getUserOnlineStatus(env, partnerIdForPoll),
+    getHistoryCopiesForMessages(env, pollMsgIds, user.id),
   ]);
   const messagesWithReactions = newMessages.map((m) => ({
     ...m,
+    history_copy: m.is_encrypted ? (pollHistMap.get(m.id) || null) : null,
     reactions: reactionsMap[String(m.id)] || [],
   }));
 
@@ -1005,6 +1031,7 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
   let senderDeviceId = 0;
   let sharedPostId = 0;
   let rawEnvelopes: unknown = null;
+  let rawSenderHistoryCopy: unknown = null;
   let encMediaFile: File | null = null;
 
   if (contentType.includes('multipart/form-data')) {
@@ -1029,6 +1056,12 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
     } catch {
       return jsonError(t.messages.e2eeRequired, 400);
     }
+    const hcStr = typeof form.get('sender_history_copy') === 'string' ? (form.get('sender_history_copy') as string) : '';
+    if (hcStr && hcStr.length <= 65536) {
+      try {
+        rawSenderHistoryCopy = JSON.parse(hcStr);
+      } catch {}
+    }
     const rawFile = form.get('encrypted_media');
     if (rawFile && typeof rawFile === 'object' && 'arrayBuffer' in rawFile && (rawFile as File).size > 0) {
       encMediaFile = rawFile as File;
@@ -1040,6 +1073,7 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
       sender_device_id?: unknown;
       envelopes?: unknown;
       shared_post_id?: unknown;
+      sender_history_copy?: unknown;
     }>(request, 524288);
     if (!parsed.ok) {
       return jsonError(t.common.networkError, parsed.status);
@@ -1050,6 +1084,7 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
     senderDeviceId = parsePositiveId(body?.sender_device_id) || 0;
     sharedPostId = parsePositiveId(body?.shared_post_id) || 0;
     rawEnvelopes = body?.envelopes;
+    rawSenderHistoryCopy = body?.sender_history_copy;
   }
 
   const [allowed, senderDevRow, existingConv] = await Promise.all([
@@ -1161,12 +1196,21 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
     msgId = latest ? Number(latest.id) : 0;
   }
 
+  const validatedSenderCopy = validateInlineHistoryCopy(rawSenderHistoryCopy);
   if (msgId) {
     await env.DB.prepare(
       "UPDATE conversations SET last_message_id = ?, last_message_at = datetime('now'), user1_hidden = 0, user2_hidden = 0 WHERE id = ?",
     )
       .bind(msgId, resolvedConvId)
       .run();
+    if (validatedSenderCopy) {
+      try {
+        await upsertHistoryCopyRow(env, user.id, resolvedConvId, msgId, {
+          ...validatedSenderCopy,
+          edit_version: 0,
+        });
+      } catch {}
+    }
   }
 
   let updatedSharesCount: number | undefined;
@@ -1213,6 +1257,7 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
   const senderMsgPayload = {
     ...baseMsg,
     ciphertext_envelope: filterEnvelopeForUser(serializedEnvelope, user.id),
+    history_copy: validatedSenderCopy ? { ...validatedSenderCopy, edit_version: 0 } : null,
   };
 
   if (recipientUserId > 0) {
@@ -1438,6 +1483,10 @@ export async function handleDeleteConversation(request: Request, env: Env, ctx?:
         .run();
     }
 
+    await env.DB.prepare('DELETE FROM message_history_copies WHERE conversation_id = ? AND user_id = ?')
+      .bind(convId, user.id)
+      .run();
+
     const u1Cleared = isUser1 ? nextCleared : conv.user1_cleared_before_id;
     const u2Cleared = isUser1 ? conv.user2_cleared_before_id : nextCleared;
     const minCleared = Math.min(u1Cleared, u2Cleared);
@@ -1574,6 +1623,7 @@ export async function handleDeleteMessage(request: Request, env: Env, ctx?: Exec
     if (!updated) return jsonError(t.common.networkError, 404);
 
     await env.DB.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(msgId).run();
+    await env.DB.prepare('DELETE FROM message_history_copies WHERE message_id = ?').bind(msgId).run();
     if (msg.image_key) {
       await deleteDmStorageKeys(env, [msg.image_key]);
     }
@@ -1592,6 +1642,10 @@ export async function handleDeleteMessage(request: Request, env: Env, ctx?: Exec
 
     if (!updated) return jsonError(t.common.networkError, 404);
 
+    await env.DB.prepare('DELETE FROM message_history_copies WHERE message_id = ? AND user_id = ?')
+      .bind(msgId, user.id)
+      .run();
+
     const hiddenFor1 =
       Number(updated.deleted_for_user1) === 1 || Number(msg.id) <= Number(msg.user1_cleared_before_id || 0);
     const hiddenFor2 =
@@ -1608,6 +1662,7 @@ export async function handleDeleteMessage(request: Request, env: Env, ctx?: Exec
         .bind(msgId, msg.conversation_id)
         .run();
       await env.DB.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(msgId).run();
+      await env.DB.prepare('DELETE FROM message_history_copies WHERE message_id = ?').bind(msgId).run();
       if (msg.image_key) {
         await deleteDmStorageKeys(env, [msg.image_key]);
       }
@@ -1852,6 +1907,7 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
   let plainBodyInput: unknown = undefined;
   let senderDeviceIdInput: unknown = undefined;
   let rawEnvelopes: unknown = undefined;
+  let rawEditHistoryCopy: unknown = undefined;
   let encMediaFile: File | null = null;
 
   if (contentType.includes('multipart/form-data')) {
@@ -1874,6 +1930,12 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
         rawEnvelopes = null;
       }
     }
+    const hcEditStr = form.get('sender_history_copy');
+    if (typeof hcEditStr === 'string' && hcEditStr.length <= 65536) {
+      try {
+        rawEditHistoryCopy = JSON.parse(hcEditStr);
+      } catch {}
+    }
     const maybeFile = form.get('encrypted_media');
     if (maybeFile && typeof maybeFile === 'object' && typeof (maybeFile as File).arrayBuffer === 'function') {
       encMediaFile = maybeFile as File;
@@ -1884,12 +1946,14 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
       body?: unknown;
       sender_device_id?: unknown;
       envelopes?: unknown;
+      sender_history_copy?: unknown;
     }>(request, 524288);
     if (!parsed.ok) return jsonError(t.common.networkError, parsed.status);
     msgId = parsePositiveId(parsed.data?.message_id);
     plainBodyInput = parsed.data?.body;
     senderDeviceIdInput = parsed.data?.sender_device_id;
     rawEnvelopes = parsed.data?.envelopes;
+    rawEditHistoryCopy = parsed.data?.sender_history_copy;
   }
 
   if (!msgId) {
@@ -2100,6 +2164,13 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
 
   const editedAt = updated.edited_at || new Date().toISOString();
   const editVer = Number(updated.edit_version || nextVersion);
+  const validatedEditCopy = validateInlineHistoryCopy(rawEditHistoryCopy);
+  const savedEditCopy = validatedEditCopy ? { ...validatedEditCopy, edit_version: editVer } : null;
+  if (savedEditCopy) {
+    try {
+      await upsertHistoryCopyRow(env, user.id, Number(msg.conversation_id), msgId, savedEditCopy);
+    } catch {}
+  }
   const senderSessionHash = await getSessionHashFromRequest(request);
   const senderSessionKey = senderSessionHash ? senderSessionHash.slice(0, 32) : undefined;
   const encBase = {
@@ -2135,6 +2206,7 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
           message: {
             ...encBase,
             ciphertext_envelope: filterEnvelopeForUser(serializedEnvelope, user.id),
+            history_copy: savedEditCopy,
           },
         },
         { excludeSession: senderSessionKey },
@@ -2151,6 +2223,7 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
       is_encrypted: 1,
       edited_at: editedAt,
       edit_version: editVer,
+      history_copy: savedEditCopy,
     },
     200,
   );

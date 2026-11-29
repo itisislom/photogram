@@ -280,14 +280,23 @@ export interface CipherEnvelopeItem {
   b: string;
 }
 
+export interface MessageHistoryCopyPayload {
+  key_version: number;
+  edit_version: number;
+  iv_b64: string;
+  ciphertext_b64: string;
+}
+
 export interface IncomingEncryptedMessage {
   id: number;
+  conversation_id?: number;
   sender_id: number;
   sender_device_id?: number;
   is_encrypted?: number | boolean;
   body?: string;
   image_key?: string;
   ciphertext_envelope?: string;
+  history_copy?: MessageHistoryCopyPayload | null;
   edit_version?: number;
 }
 
@@ -693,6 +702,187 @@ async function deriveBackupAesKey(
     false,
     ['encrypt', 'decrypt'],
   );
+}
+
+const HISTORY_KEY_KDF_ITERATIONS = 310000;
+const HISTORY_COPY_FLUSH_MS = 180;
+const HISTORY_COPY_BATCH_LIMIT = 50;
+
+interface StoredAccountHistoryKey {
+  keyB64: string;
+  version: number;
+}
+
+function sanitizeDecryptedPayload(parsed: Partial<DecryptedPayload> | null | undefined, expectedVersion: number): DecryptedPayload {
+  const rawMedia = parsed?.media;
+  let safeMedia: DecryptedMediaMeta | null = null;
+  if (
+    rawMedia &&
+    typeof rawMedia === 'object' &&
+    typeof rawMedia.aesKey === 'string' &&
+    typeof rawMedia.iv === 'string' &&
+    typeof rawMedia.sha256 === 'string' &&
+    typeof rawMedia.mime === 'string' &&
+    rawMedia.aesKey.length <= 128 &&
+    rawMedia.iv.length <= 64 &&
+    rawMedia.sha256.length <= 128 &&
+    rawMedia.mime.length <= 64
+  ) {
+    const isVoiceMedia = rawMedia.kind === 'voice';
+    const normMime = isVoiceMedia ? normalizeAudioMime(rawMedia.mime) : rawMedia.mime.toLowerCase();
+    safeMedia = {
+      aesKey: rawMedia.aesKey,
+      iv: rawMedia.iv,
+      sha256: rawMedia.sha256,
+      mime: normMime,
+    };
+    if (isVoiceMedia) {
+      safeMedia.kind = 'voice';
+      const durNum = Number(rawMedia.durationMs || 0);
+      safeMedia.durationMs = Number.isFinite(durNum)
+        ? Math.max(0, Math.min(MAX_VOICE_DURATION_MS, Math.round(durNum)))
+        : 0;
+      const wf = sanitizeWaveform(rawMedia.waveform);
+      if (wf) safeMedia.waveform = wf;
+    }
+  }
+  const safeReply = sanitizeReplyMeta(parsed?.reply) || null;
+  const safeSharedPost = sanitizeSharedPostMeta(parsed?.sharedPost) || null;
+  const safeLinkPreview = sanitizeLinkPreviewMeta(parsed?.linkPreview) || null;
+  return {
+    v: Number(parsed?.v || 1),
+    text: typeof parsed?.text === 'string' ? parsed.text.slice(0, MAX_PLAIN_TEXT_LEN) : '',
+    media: safeMedia,
+    reply: safeReply,
+    sharedPost: safeSharedPost,
+    linkPreview: safeLinkPreview,
+    editVersion: Math.max(0, Number(expectedVersion || 0)),
+  };
+}
+
+async function deriveHistoryWrapKey(
+  password: string,
+  saltB64: string,
+  iterations: number,
+): Promise<CryptoKey> {
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    utf8ToArrayBuffer(password),
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      hash: 'SHA-256',
+      salt: base64ToArrayBuffer(saltB64),
+      iterations,
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+async function wrapAccountHistoryKey(
+  rawKeyBytes: Uint8Array,
+  password: string,
+  userId: number,
+  version: number,
+  iterations: number = HISTORY_KEY_KDF_ITERATIONS,
+): Promise<{
+  wrapped_key_b64: string;
+  iv_b64: string;
+  kdf_salt_b64: string;
+  kdf_iterations: number;
+}> {
+  const salt = new Uint8Array(32);
+  crypto.getRandomValues(salt);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const kdfSaltB64 = bytesToBase64(salt);
+  const wrapKey = await deriveHistoryWrapKey(password, kdfSaltB64, iterations);
+  const aad = utf8ToArrayBuffer(`pg-hkey-v1|${userId}|${version}`);
+  const plainCopy = rawKeyBytes.buffer.slice(rawKeyBytes.byteOffset, rawKeyBytes.byteOffset + rawKeyBytes.byteLength) as ArrayBuffer;
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: aad },
+    wrapKey,
+    plainCopy,
+  );
+  return {
+    wrapped_key_b64: bytesToBase64(ct),
+    iv_b64: bytesToBase64(iv),
+    kdf_salt_b64: kdfSaltB64,
+    kdf_iterations: iterations,
+  };
+}
+
+async function unwrapAccountHistoryKey(
+  wrappedKeyB64: string,
+  ivB64: string,
+  kdfSaltB64: string,
+  kdfIterations: number,
+  password: string,
+  userId: number,
+  version: number,
+): Promise<Uint8Array> {
+  const wrapKey = await deriveHistoryWrapKey(password, kdfSaltB64, kdfIterations);
+  const iv = new Uint8Array(base64ToArrayBuffer(ivB64));
+  const ct = base64ToArrayBuffer(wrappedKeyB64);
+  const aad = utf8ToArrayBuffer(`pg-hkey-v1|${userId}|${version}`);
+  const plain = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv, additionalData: aad },
+    wrapKey,
+    ct,
+  );
+  const bytes = new Uint8Array(plain);
+  if (bytes.byteLength !== 32) {
+    throw new Error('INVALID_HISTORY_KEY_LEN');
+  }
+  return bytes;
+}
+
+async function encryptHistoryCopyPayload(
+  rawKeyBytes: Uint8Array,
+  userId: number,
+  msgId: number,
+  editVersion: number,
+  keyVersion: number,
+  payload: DecryptedPayload,
+): Promise<MessageHistoryCopyPayload> {
+  const keyCopy = rawKeyBytes.buffer.slice(rawKeyBytes.byteOffset, rawKeyBytes.byteOffset + rawKeyBytes.byteLength) as ArrayBuffer;
+  const aesKey = await crypto.subtle.importKey('raw', keyCopy, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const clean = sanitizeDecryptedPayload(payload, editVersion);
+  const aad = utf8ToArrayBuffer(`pg-hmsg-v1|${userId}|${msgId}|${clean.editVersion || 0}`);
+  const plain = utf8ToArrayBuffer(JSON.stringify(clean));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, plain);
+  return {
+    key_version: keyVersion,
+    edit_version: clean.editVersion || 0,
+    iv_b64: bytesToBase64(iv),
+    ciphertext_b64: bytesToBase64(ct),
+  };
+}
+
+async function decryptHistoryCopyPayload(
+  rawKeyBytes: Uint8Array,
+  userId: number,
+  msgId: number,
+  copy: MessageHistoryCopyPayload,
+): Promise<DecryptedPayload> {
+  const keyCopy = rawKeyBytes.buffer.slice(rawKeyBytes.byteOffset, rawKeyBytes.byteOffset + rawKeyBytes.byteLength) as ArrayBuffer;
+  const aesKey = await crypto.subtle.importKey('raw', keyCopy, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const iv = new Uint8Array(base64ToArrayBuffer(copy.iv_b64));
+  const ct = base64ToArrayBuffer(copy.ciphertext_b64);
+  const copyVer = Math.max(0, Number(copy.edit_version || 0));
+  const aad = utf8ToArrayBuffer(`pg-hmsg-v1|${userId}|${msgId}|${copyVer}`);
+  const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, ct);
+  const parsed = JSON.parse(new TextDecoder().decode(plainBuf)) as Partial<DecryptedPayload>;
+  return sanitizeDecryptedPayload(parsed, copyVer);
 }
 
 async function verifyEcdsaP256Local(spkiB64: string, message: string, sigB64: string): Promise<boolean> {
@@ -1110,6 +1300,32 @@ class SignalStore implements StorageType {
     return this.backend.get<StoredVerifiedRecord>('verified', `partner_${partnerUserId}`);
   }
 
+  async getAccountHistoryKey(): Promise<StoredAccountHistoryKey | undefined> {
+    const raw = await this.backend.get<StoredAccountHistoryKey>('meta', 'accountHistoryKey');
+    if (!raw || typeof raw.keyB64 !== 'string' || !raw.keyB64) return undefined;
+    return { keyB64: raw.keyB64, version: Math.max(1, Number(raw.version || 1)) };
+  }
+
+  async setAccountHistoryKey(rec: StoredAccountHistoryKey | null): Promise<void> {
+    if (!rec) {
+      await this.backend.del('meta', 'accountHistoryKey');
+      return;
+    }
+    await this.backend.put('meta', 'accountHistoryKey', {
+      keyB64: rec.keyB64,
+      version: Math.max(1, Number(rec.version || 1)),
+    });
+  }
+
+  async getHistorySyncedMap(): Promise<Record<string, number>> {
+    const raw = await this.backend.get<Record<string, number>>('meta', 'historySyncedMap');
+    return raw && typeof raw === 'object' ? { ...raw } : {};
+  }
+
+  async setHistorySyncedMap(map: Record<string, number>): Promise<void> {
+    await this.backend.put('meta', 'historySyncedMap', map);
+  }
+
   async setVerifiedRecord(partnerUserId: number, rec: StoredVerifiedRecord | null): Promise<void> {
     if (!rec) {
       await this.backend.del('verified', `partner_${partnerUserId}`);
@@ -1378,6 +1594,11 @@ export class E2eeClient {
   private autoBackupEnabledCache: boolean | null = null;
   private autoBackupRunning = false;
   private activeReceiveTransfers = new Map<string, { ephPriv: CryptoKey; ephPub: string; deviceId: number }>();
+  private historyKeyCache: StoredAccountHistoryKey | null | undefined = undefined;
+  private pendingHistoryCopies = new Map<number, { payload: DecryptedPayload; editVersion: number }>();
+  private historyCopyFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private historyBackfillDone = false;
+  private historyBackfillRunning = false;
 
   constructor(userId: number, backend?: KeyValueBackend, fetchImpl?: BrowserFetch) {
     this.userId = userId;
@@ -2590,6 +2811,334 @@ export class E2eeClient {
       await this.store.setCachedMessage(msgId, entry);
       this.postSync({ type: 'msg_cached', msgId, payload: entry });
       this.noteBackupDirty(1);
+      this.queueHistoryCopyUpload(msgId, entry, entry.editVersion || 0);
+    }
+  }
+
+  private async loadLocalHistoryKey(): Promise<StoredAccountHistoryKey | null> {
+    if (this.historyKeyCache !== undefined) return this.historyKeyCache;
+    const stored = await this.store.getAccountHistoryKey();
+    this.historyKeyCache = stored || null;
+    return this.historyKeyCache;
+  }
+
+  async hasHistoryKey(): Promise<boolean> {
+    const rec = await this.loadLocalHistoryKey();
+    return Boolean(rec && rec.keyB64);
+  }
+
+  async ensureHistoryKeyWithPassword(
+    password: string,
+  ): Promise<{ ok: boolean; created: boolean; version: number; reason?: string }> {
+    const pw = String(password || '');
+    if (!pw) return { ok: false, created: false, version: 0, reason: 'EMPTY_PASSWORD' };
+    try {
+      const getRes = await this.fetchImpl('/api/e2ee/history-key', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!getRes.ok) {
+        return { ok: false, created: false, version: 0, reason: 'NETWORK' };
+      }
+      const getData = (await getRes.json()) as {
+        exists?: boolean;
+        key_version?: number;
+        wrapped_key_b64?: string;
+        iv_b64?: string;
+        kdf_salt_b64?: string;
+        kdf_iterations?: number;
+      };
+      if (getData && getData.exists && getData.wrapped_key_b64 && getData.iv_b64 && getData.kdf_salt_b64) {
+        const ver = Math.max(1, Number(getData.key_version || 1));
+        const iters = Math.max(100000, Number(getData.kdf_iterations || HISTORY_KEY_KDF_ITERATIONS));
+        const rawBytes = await unwrapAccountHistoryKey(
+          getData.wrapped_key_b64,
+          getData.iv_b64,
+          getData.kdf_salt_b64,
+          iters,
+          pw,
+          this.userId,
+          ver,
+        );
+        const rec: StoredAccountHistoryKey = { keyB64: bytesToBase64(rawBytes), version: ver };
+        await this.store.setAccountHistoryKey(rec);
+        this.historyKeyCache = rec;
+        this.postSync({ type: 'history_key_ready', version: ver });
+        return { ok: true, created: false, version: ver };
+      }
+
+      const existingLocal = await this.loadLocalHistoryKey();
+      const rawKey = existingLocal
+        ? new Uint8Array(base64ToArrayBuffer(existingLocal.keyB64))
+        : (() => {
+            const b = new Uint8Array(32);
+            crypto.getRandomValues(b);
+            return b;
+          })();
+      const wrapped = await wrapAccountHistoryKey(rawKey, pw, this.userId, 1, HISTORY_KEY_KDF_ITERATIONS);
+      const saveRes = await this.fetchImpl('/api/e2ee/history-key', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...wrapped,
+          expected_version: 0,
+          mode: 'create',
+        }),
+      });
+      if (saveRes.ok) {
+        const rec: StoredAccountHistoryKey = { keyB64: bytesToBase64(rawKey), version: 1 };
+        await this.store.setAccountHistoryKey(rec);
+        this.historyKeyCache = rec;
+        this.postSync({ type: 'history_key_ready', version: 1 });
+        return { ok: true, created: true, version: 1 };
+      }
+      if (saveRes.status === 409) {
+        const conflict = (await saveRes.json()) as {
+          key_version?: number;
+          wrapped_key_b64?: string;
+          iv_b64?: string;
+          kdf_salt_b64?: string;
+          kdf_iterations?: number;
+        };
+        if (conflict && conflict.wrapped_key_b64 && conflict.iv_b64 && conflict.kdf_salt_b64) {
+          const ver = Math.max(1, Number(conflict.key_version || 1));
+          const iters = Math.max(100000, Number(conflict.kdf_iterations || HISTORY_KEY_KDF_ITERATIONS));
+          const rawBytes = await unwrapAccountHistoryKey(
+            conflict.wrapped_key_b64,
+            conflict.iv_b64,
+            conflict.kdf_salt_b64,
+            iters,
+            pw,
+            this.userId,
+            ver,
+          );
+          const rec: StoredAccountHistoryKey = { keyB64: bytesToBase64(rawBytes), version: ver };
+          await this.store.setAccountHistoryKey(rec);
+          this.historyKeyCache = rec;
+          this.postSync({ type: 'history_key_ready', version: ver });
+          return { ok: true, created: false, version: ver };
+        }
+      }
+      return { ok: false, created: false, version: 0, reason: 'SAVE_FAILED' };
+    } catch {
+      return { ok: false, created: false, version: 0, reason: 'DECRYPT_FAILED' };
+    }
+  }
+
+  async rekeyHistoryKeyWithPassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ ok: boolean; version: number; reason?: string }> {
+    const curPw = String(currentPassword || '');
+    const nextPw = String(newPassword || '');
+    if (!nextPw) return { ok: false, version: 0, reason: 'EMPTY_PASSWORD' };
+    try {
+      let localRec = await this.loadLocalHistoryKey();
+      if (!localRec && curPw) {
+        const ensured = await this.ensureHistoryKeyWithPassword(curPw);
+        if (ensured.ok) localRec = await this.loadLocalHistoryKey();
+      }
+      if (!localRec) {
+        const created = await this.ensureHistoryKeyWithPassword(nextPw);
+        return { ok: created.ok, version: created.version, reason: created.reason };
+      }
+      const rawKey = new Uint8Array(base64ToArrayBuffer(localRec.keyB64));
+      const ver = Math.max(1, Number(localRec.version || 1));
+      const wrapped = await wrapAccountHistoryKey(rawKey, nextPw, this.userId, ver, HISTORY_KEY_KDF_ITERATIONS);
+      const saveRes = await this.fetchImpl('/api/e2ee/history-key', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...wrapped,
+          expected_version: ver,
+          mode: 'rewrap',
+        }),
+      });
+      if (!saveRes.ok) {
+        return { ok: false, version: ver, reason: 'SAVE_FAILED' };
+      }
+      return { ok: true, version: ver };
+    } catch {
+      return { ok: false, version: 0, reason: 'REKEY_FAILED' };
+    }
+  }
+
+  async encryptHistoryCopyForMessage(
+    msgId: number,
+    payload: DecryptedPayload,
+    editVersion: number = 0,
+  ): Promise<MessageHistoryCopyPayload | null> {
+    if (!msgId || msgId <= 0) return null;
+    const rec = await this.loadLocalHistoryKey();
+    if (!rec || !rec.keyB64) return null;
+    try {
+      const rawKey = new Uint8Array(base64ToArrayBuffer(rec.keyB64));
+      return await encryptHistoryCopyPayload(
+        rawKey,
+        this.userId,
+        msgId,
+        Math.max(0, Number(editVersion || 0)),
+        rec.version,
+        payload,
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  queueHistoryCopyUpload(msgId: number, payload: DecryptedPayload, editVersion: number = 0): void {
+    const id = Number(msgId || 0);
+    if (!id || id <= 0) return;
+    const ver = Math.max(0, Number(editVersion || payload.editVersion || 0));
+    const existing = this.pendingHistoryCopies.get(id);
+    if (existing && existing.editVersion > ver) return;
+    this.pendingHistoryCopies.set(id, { payload, editVersion: ver });
+    if (this.pendingHistoryCopies.size >= HISTORY_COPY_BATCH_LIMIT) {
+      if (this.historyCopyFlushTimer) {
+        clearTimeout(this.historyCopyFlushTimer);
+        this.historyCopyFlushTimer = null;
+      }
+      void this.flushHistoryCopyUploads();
+      return;
+    }
+    if (!this.historyCopyFlushTimer) {
+      this.historyCopyFlushTimer = setTimeout(() => {
+        this.historyCopyFlushTimer = null;
+        void this.flushHistoryCopyUploads();
+      }, HISTORY_COPY_FLUSH_MS);
+    }
+  }
+
+  async flushHistoryCopyUploads(): Promise<{ saved: number; skipped: number }> {
+    if (this.historyCopyFlushTimer) {
+      clearTimeout(this.historyCopyFlushTimer);
+      this.historyCopyFlushTimer = null;
+    }
+    if (this.pendingHistoryCopies.size === 0) return { saved: 0, skipped: 0 };
+    const rec = await this.loadLocalHistoryKey();
+    if (!rec || !rec.keyB64) {
+      this.pendingHistoryCopies.clear();
+      return { saved: 0, skipped: 0 };
+    }
+    const rawKey = new Uint8Array(base64ToArrayBuffer(rec.keyB64));
+    const entries = Array.from(this.pendingHistoryCopies.entries());
+    this.pendingHistoryCopies.clear();
+
+    let totalSaved = 0;
+    let totalSkipped = 0;
+    const syncedMap = await this.store.getHistorySyncedMap();
+    let syncedDirty = false;
+
+    for (let offset = 0; offset < entries.length; offset += HISTORY_COPY_BATCH_LIMIT) {
+      const slice = entries.slice(offset, offset + HISTORY_COPY_BATCH_LIMIT);
+      const batchPayload: Array<MessageHistoryCopyPayload & { message_id: number }> = [];
+      for (const [msgId, item] of slice) {
+        try {
+          const enc = await encryptHistoryCopyPayload(
+            rawKey,
+            this.userId,
+            msgId,
+            item.editVersion,
+            rec.version,
+            item.payload,
+          );
+          batchPayload.push({ message_id: msgId, ...enc });
+        } catch {}
+      }
+      if (batchPayload.length === 0) continue;
+      try {
+        const res = await this.fetchImpl('/api/messages/history-copy', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ copies: batchPayload }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { saved?: number; skipped?: number };
+          totalSaved += Number(data?.saved || 0);
+          totalSkipped += Number(data?.skipped || 0);
+          for (const item of batchPayload) {
+            const cur = syncedMap[String(item.message_id)];
+            if (cur === undefined || cur < item.edit_version) {
+              syncedMap[String(item.message_id)] = item.edit_version;
+              syncedDirty = true;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    if (syncedDirty) {
+      await this.store.setHistorySyncedMap(syncedMap);
+    }
+    return { saved: totalSaved, skipped: totalSkipped };
+  }
+
+  async syncLocalHistoryToCloud(): Promise<{ uploaded: number }> {
+    if (this.historyBackfillRunning || this.historyBackfillDone) {
+      return { uploaded: 0 };
+    }
+    const rec = await this.loadLocalHistoryKey();
+    if (!rec || !rec.keyB64) {
+      return { uploaded: 0 };
+    }
+    this.historyBackfillRunning = true;
+    try {
+      const [allCached, tombstones, syncedMap] = await Promise.all([
+        this.store.getAllCachedMessages(),
+        this.store.getTombstones(),
+        this.store.getHistorySyncedMap(),
+      ]);
+      const tombSet = new Set(tombstones);
+      const toUpload = allCached.filter((item) => {
+        if (tombSet.has(item.id)) return false;
+        const ver = Math.max(0, Number(item.payload.editVersion || 0));
+        const prev = syncedMap[String(item.id)];
+        return prev === undefined || prev < ver;
+      });
+      if (toUpload.length === 0) {
+        this.historyBackfillDone = true;
+        return { uploaded: 0 };
+      }
+      for (const item of toUpload) {
+        const ver = Math.max(0, Number(item.payload.editVersion || 0));
+        this.pendingHistoryCopies.set(item.id, { payload: item.payload, editVersion: ver });
+      }
+      const res = await this.flushHistoryCopyUploads();
+      this.historyBackfillDone = true;
+      return { uploaded: res.saved };
+    } finally {
+      this.historyBackfillRunning = false;
+    }
+  }
+
+  private async tryDecryptFromHistoryCopy(
+    msg: IncomingEncryptedMessage,
+  ): Promise<{ ok: boolean; payload?: DecryptedPayload }> {
+    const copy = msg.history_copy;
+    const msgId = Number(msg.id || 0);
+    if (!copy || !msgId || msgId <= 0 || !copy.iv_b64 || !copy.ciphertext_b64) {
+      return { ok: false };
+    }
+    const expectedVersion = Math.max(0, Number(msg.edit_version || 0));
+    if (Number(copy.edit_version || 0) < expectedVersion) {
+      return { ok: false };
+    }
+    const rec = await this.loadLocalHistoryKey();
+    if (!rec || !rec.keyB64) {
+      return { ok: false };
+    }
+    try {
+      const rawKey = new Uint8Array(base64ToArrayBuffer(rec.keyB64));
+      const payload = await decryptHistoryCopyPayload(rawKey, this.userId, msgId, copy);
+      this.memMsgCache.set(msgId, payload);
+      await this.store.setCachedMessage(msgId, payload);
+      this.postSync({ type: 'msg_cached', msgId, payload });
+      return { ok: true, payload };
+    } catch {
+      return { ok: false };
     }
   }
 
@@ -2797,6 +3346,8 @@ export class E2eeClient {
     const senderId = Number(msg.sender_id || 0);
     const senderDeviceId = Number(msg.sender_device_id || 0);
     if (!senderDeviceId || !msg.ciphertext_envelope) {
+      const fromHist = await this.tryDecryptFromHistoryCopy(msg);
+      if (fromHist.ok && fromHist.payload) return fromHist;
       return { ok: false, reason: 'NO_ENVELOPE' };
     }
 
@@ -2805,6 +3356,8 @@ export class E2eeClient {
       const parsed = JSON.parse(msg.ciphertext_envelope);
       if (Array.isArray(parsed)) items = parsed as CipherEnvelopeItem[];
     } catch {
+      const fromHist = await this.tryDecryptFromHistoryCopy(msg);
+      if (fromHist.ok && fromHist.payload) return fromHist;
       return { ok: false, reason: 'BAD_ENVELOPE' };
     }
 
@@ -2812,6 +3365,8 @@ export class E2eeClient {
       (i) => Number(i.u) === Number(this.userId) && Number(i.d) === Number(myDeviceId),
     );
     if (!target || !target.b) {
+      const fromHist = await this.tryDecryptFromHistoryCopy(msg);
+      if (fromHist.ok && fromHist.payload) return fromHist;
       return {
         ok: false,
         reason: senderId === Number(this.userId) ? 'SENT_FROM_OTHER_DEVICE' : 'NOT_FOR_THIS_DEVICE',
@@ -2895,6 +3450,9 @@ export class E2eeClient {
         await this.store.setCachedMessage(msg.id, payload);
         this.postSync({ type: 'msg_cached', msgId: msg.id, payload });
         this.noteBackupDirty(1);
+        if (!msg.history_copy || Number(msg.history_copy.edit_version || 0) < expectedVersion) {
+          this.queueHistoryCopyUpload(msg.id, payload, expectedVersion);
+        }
       }
       return { ok: true, payload };
     } catch (err: unknown) {
@@ -2939,6 +3497,8 @@ export class E2eeClient {
           identityKey: recovery.identityKey || '',
         };
       }
+      const fromHistErr = await this.tryDecryptFromHistoryCopy(msg);
+      if (fromHistErr.ok && fromHistErr.payload) return fromHistErr;
       return { ok: false, reason: recovery.reason };
     }
   }
@@ -4481,6 +5041,11 @@ export class E2eeClient {
   }
 
   async close(): Promise<void> {
+    if (this.historyCopyFlushTimer) {
+      clearTimeout(this.historyCopyFlushTimer);
+      this.historyCopyFlushTimer = null;
+    }
+    this.pendingHistoryCopies.clear();
     this.activeReceiveTransfers.clear();
     this.revokeAllMediaUrls();
     try {

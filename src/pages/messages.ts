@@ -190,16 +190,18 @@ export function messagesPage(
     sender_device_id: number;
     is_encrypted: number;
     ciphertext_envelope: string;
+    history_copy?: unknown;
     edit_version: number;
   }> = {};
   for (const c of conversations) {
-    if (c.last_message_encrypted && c.last_message_id && c.last_message_ciphertext_envelope) {
+    if (c.last_message_encrypted && c.last_message_id && (c.last_message_ciphertext_envelope || c.last_message_history_copy)) {
       initialConvLastMessages[String(c.id)] = {
         id: Number(c.last_message_id),
         sender_id: Number(c.last_message_sender_id || 0),
         sender_device_id: Number(c.last_message_sender_device_id || 0),
         is_encrypted: 1,
-        ciphertext_envelope: c.last_message_ciphertext_envelope,
+        ciphertext_envelope: c.last_message_ciphertext_envelope || '',
+        history_copy: c.last_message_history_copy || null,
         edit_version: Number(c.last_message_edit_version || 0),
       };
     }
@@ -214,6 +216,7 @@ export function messagesPage(
       is_encrypted: 1,
       image_key: m.image_key || '',
       ciphertext_envelope: m.ciphertext_envelope || '',
+      history_copy: m.history_copy || null,
       edited_at: m.edited_at || null,
       listened_at: m.listened_at || null,
       edit_version: Number(m.edit_version || 0),
@@ -1866,6 +1869,9 @@ export function messagesPage(
       }
     } catch (e) {}
     syncSafetyPillStatus();
+    if (typeof c.syncLocalHistoryToCloud === 'function') {
+      c.syncLocalHistoryToCloud().catch(function() {});
+    }
     return c;
   }
 
@@ -2708,7 +2714,7 @@ export function messagesPage(
             payload = cached;
           } else {
             var meta = convEncryptedMeta[convId];
-            if (meta && Number(meta.id) === lastId && meta.ciphertext_envelope && !sidebarDecryptFailed[verKey]) {
+            if (meta && Number(meta.id) === lastId && (meta.ciphertext_envelope || meta.history_copy) && !sidebarDecryptFailed[verKey]) {
               try {
                 var decRes = await c.decryptMessage(meta);
                 if (decRes && decRes.ok && decRes.payload) {
@@ -6034,7 +6040,8 @@ export function messagesPage(
           sender_id: Number(c.last_message_sender_id || 0),
           sender_device_id: Number(c.last_message_sender_device_id || 0),
           is_encrypted: 1,
-          ciphertext_envelope: c.last_message_ciphertext_envelope,
+          ciphertext_envelope: c.last_message_ciphertext_envelope || '',
+          history_copy: c.last_message_history_copy || null,
           edit_version: editVer
         };
       } else {
@@ -6393,7 +6400,8 @@ export function messagesPage(
               sender_id: Number(em.sender_id || 0),
               sender_device_id: Number(em.sender_device_id || 0),
               is_encrypted: 1,
-              ciphertext_envelope: em.ciphertext_envelope,
+              ciphertext_envelope: em.ciphertext_envelope || '',
+              history_copy: em.history_copy || null,
               edit_version: srvVer
             };
           }
@@ -6477,7 +6485,8 @@ export function messagesPage(
               sender_id: Number(m.sender_id || 0),
               sender_device_id: Number(m.sender_device_id || 0),
               is_encrypted: 1,
-              ciphertext_envelope: m.ciphertext_envelope,
+              ciphertext_envelope: m.ciphertext_envelope || '',
+              history_copy: m.history_copy || null,
               edit_version: Number(m.edit_version || 0)
             };
           }
@@ -6516,6 +6525,9 @@ export function messagesPage(
 
   function onDmVisibilityChange() {
     if (document.visibilityState === 'hidden') {
+      if (e2eeClient && typeof e2eeClient.flushHistoryCopyUploads === 'function') {
+        e2eeClient.flushHistoryCopyUploads().catch(function() {});
+      }
       if (e2eeClient && typeof e2eeClient.flushAutoBackupIfDue === 'function') {
         e2eeClient.flushAutoBackupIfDue().catch(function() {});
       }
@@ -6943,6 +6955,9 @@ export function messagesPage(
       photoPickerFocusTimer = null;
     }
     window.removeEventListener('focus', onPhotoPickerWindowFocus);
+    if (e2eeClient && typeof e2eeClient.flushHistoryCopyUploads === 'function') {
+      e2eeClient.flushHistoryCopyUploads().catch(function() {});
+    }
     clearPartnerTyping();
     sendStopTypingNow();
     if (unsubRealtime) {

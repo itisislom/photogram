@@ -391,4 +391,32 @@ CREATE TABLE IF NOT EXISTS e2ee_device_transfers (
 CREATE INDEX IF NOT EXISTS idx_e2ee_transfers_user_status ON e2ee_device_transfers(user_id, status, expires_at DESC);
 CREATE INDEX IF NOT EXISTS idx_e2ee_transfers_expires ON e2ee_device_transfers(expires_at);
 
+CREATE TABLE IF NOT EXISTS e2ee_history_keys (
+    user_id         INTEGER PRIMARY KEY,
+    wrapped_key_b64 TEXT    NOT NULL,
+    iv_b64          TEXT    NOT NULL,
+    kdf_salt_b64    TEXT    NOT NULL,
+    kdf_iterations  INTEGER NOT NULL DEFAULT 310000,
+    key_version     INTEGER NOT NULL DEFAULT 1,
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS message_history_copies (
+    message_id      INTEGER NOT NULL,
+    user_id         INTEGER NOT NULL,
+    conversation_id INTEGER NOT NULL,
+    key_version     INTEGER NOT NULL DEFAULT 1,
+    edit_version    INTEGER NOT NULL DEFAULT 0,
+    iv_b64          TEXT    NOT NULL,
+    ciphertext_b64  TEXT    NOT NULL,
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (message_id, user_id),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_msg_history_copies_user_conv ON message_history_copies(user_id, conversation_id, message_id DESC);
+
 

@@ -217,14 +217,24 @@ export function registerPage(t: Translations = ru, theme?: string, addMode = fal
     btn.disabled = true;
     btn.textContent = ${safeJsonForScript(t.common.creating)};
     try {
+      var pwVal = passwordInput ? passwordInput.value : '';
       var fd = new FormData();
       fd.append('username', username);
       fd.append('display_name', displayName);
-      fd.append('password', passwordInput ? passwordInput.value : '');
+      fd.append('password', pwVal);
       fd.append('terms', '1');
       var res = await fetch('/api/auth/register', { method: 'POST', body: fd });
       var data = await res.json();
       if (res.ok) {
+        if (data && data.user_id && pwVal && window.loadPhotogramE2ee) {
+          try {
+            var e2Mod = await window.loadPhotogramE2ee();
+            if (e2Mod && e2Mod.getClient) {
+              await e2Mod.getClient(Number(data.user_id)).ensureHistoryKeyWithPassword(pwVal);
+            }
+          } catch (hkErr) {}
+        }
+        pwVal = '';
         usernameInput.value = '';
         document.getElementById('display_name').value = '';
         if (passwordInput) passwordInput.value = '';

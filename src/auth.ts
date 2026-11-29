@@ -444,7 +444,7 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
   const token = await createSession(env, user.id);
   const updatedTokens = [...deviceSessions.entries.map((e) => e.rawToken), token].slice(0, MAX_SAVED_ACCOUNTS);
 
-  return jsonResponse({ success: true }, 201, undefined, [
+  return jsonResponse({ success: true, user_id: Number(user.id) }, 201, undefined, [
     sessionCookie(token, secure),
     buildAccountsCookie(updatedTokens, secure),
   ]);
@@ -553,7 +553,7 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
     .map((e) => e.rawToken);
   const updatedTokens = [...otherTokens, token].slice(0, MAX_SAVED_ACCOUNTS);
 
-  return jsonResponse({ success: true }, 200, undefined, [
+  return jsonResponse({ success: true, user_id: Number(user.id) }, 200, undefined, [
     sessionCookie(token, secure),
     buildAccountsCookie(updatedTokens, secure),
   ]);
@@ -698,7 +698,7 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
   const token = await createSession(env, currentUser.id);
   const updatedTokens = [...otherTokens, token].slice(0, MAX_SAVED_ACCOUNTS);
 
-  return jsonResponse({ success: true }, 200, undefined, [
+  return jsonResponse({ success: true, user_id: Number(currentUser.id) }, 200, undefined, [
     sessionCookie(token, secure),
     buildAccountsCookie(updatedTokens, secure),
   ]);

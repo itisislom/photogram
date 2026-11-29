@@ -59,6 +59,11 @@ import {
   handleTransferDownload,
   handleTransferComplete,
 } from './backup';
+import {
+  handleGetHistoryKey,
+  handleSaveHistoryKey,
+  handleUpsertHistoryCopies,
+} from './historySync';
 import { setActiveCspNonce } from './pages/layout';
 import {
   getChatPageData,
@@ -981,6 +986,18 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/e2ee/backup/status' && method === 'GET') {
       return handleGetBackupStatus(request, env);
+    }
+
+    if (pathname === '/api/e2ee/history-key' && method === 'GET') {
+      return handleGetHistoryKey(request, env);
+    }
+
+    if (pathname === '/api/e2ee/history-key' && method === 'POST') {
+      return handleSaveHistoryKey(request, env);
+    }
+
+    if (pathname === '/api/messages/history-copy' && method === 'POST') {
+      return handleUpsertHistoryCopies(request, env);
     }
 
     if (pathname === '/api/e2ee/backup/toggle' && method === 'POST') {
