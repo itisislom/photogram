@@ -12,6 +12,7 @@ const LOCK_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" s
 const BELL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`;
 const TERMS_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>`;
 const LOGOUT_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`;
+const DELETE_ACCOUNT_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>`;
 const PALETTE_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>`;
 const GLOBE_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
 const ACTIVITY_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`;
@@ -239,6 +240,16 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
         </div>
         <div class="settings-account-arrow">${CHEVRON_RIGHT_ICON}</div>
       </button>
+
+      <button type="button" class="settings-row settings-row-interactive settings-row-danger" id="settingsDeleteAccountBtn">
+        <div class="settings-row-left">
+          <div class="settings-row-icon">${DELETE_ACCOUNT_ICON}</div>
+          <div class="settings-row-text">
+            <span class="settings-row-title">${escapeHtml(t.auth.deleteAccountTitle)}</span>
+          </div>
+        </div>
+        <div class="settings-account-arrow">${CHEVRON_RIGHT_ICON}</div>
+      </button>
     </section>
     </div>
   </main>
@@ -311,6 +322,31 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
         <button class="btn btn-secondary btn-sm" id="cancelLogoutBtn" style="flex:1;">${escapeHtml(t.common.cancel)}</button>
         <button class="btn btn-danger btn-sm" id="confirmLogoutBtn" style="flex:1;">${escapeHtml(t.nav.logout)}</button>
       </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="deleteAccountModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">${escapeHtml(t.auth.deleteAccountTitle)}</h3>
+        <button class="modal-close" id="closeDeleteAccountBtn" type="button" aria-label="${escapeHtml(t.common.close)}">${CLOSE_ICON}</button>
+      </div>
+      <p style="font-size: 14px; color: var(--text-secondary);">${escapeHtml(t.auth.deleteAccountPasswordDesc)}</p>
+      <div class="auth-error" id="deleteAccountError"></div>
+      <form class="auth-form" id="deleteAccountForm" autocomplete="off">
+        <div class="input-field">
+          <input type="text" id="deleteAccountPasswordInput" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+          <label for="deleteAccountPasswordInput">${escapeHtml(t.auth.currentPassword)}</label>
+          <button type="button" class="password-toggle-btn" id="deleteAccountTogglePwBtn" aria-label="${escapeHtml(t.auth.showPassword)}" title="${escapeHtml(t.auth.showPassword)}">
+            ${EYE_OPEN_ICON}
+            ${EYE_CLOSED_ICON}
+          </button>
+        </div>
+        <div style="display: flex; gap: 8px; margin-top: 4px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="cancelDeleteAccountBtn" style="flex:1;">${escapeHtml(t.common.cancel)}</button>
+          <button type="submit" class="btn btn-danger btn-sm" id="submitDeleteAccountBtn" style="flex:1;">${escapeHtml(t.auth.deleteAccountBtn)}</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -1187,6 +1223,183 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
         }
       } catch(e) {}
       window.location.href = nextUrl;
+    });
+  }
+
+  var deleteAccBtn = document.getElementById('settingsDeleteAccountBtn');
+  var deleteAccModal = document.getElementById('deleteAccountModal');
+  var closeDeleteAccBtn = document.getElementById('closeDeleteAccountBtn');
+  var cancelDeleteAccBtn = document.getElementById('cancelDeleteAccountBtn');
+  var deleteAccForm = document.getElementById('deleteAccountForm');
+  var deleteAccPwInput = document.getElementById('deleteAccountPasswordInput');
+  var deleteAccTogglePwBtn = document.getElementById('deleteAccountTogglePwBtn');
+  var deleteAccError = document.getElementById('deleteAccountError');
+  var submitDeleteAccBtn = document.getElementById('submitDeleteAccountBtn');
+  var deleteAccI18n = ${safeJsonForScript({
+    confirmTitle: t.auth.deleteAccountConfirmTitle,
+    confirmDesc: t.auth.deleteAccountConfirmDesc,
+    continueBtn: t.auth.deleteAccountContinue,
+    deleteBtn: t.auth.deleteAccountBtn,
+    deleting: t.auth.deleteAccountDeleting,
+    errRequired: t.auth.errCurrentPasswordRequired,
+    networkError: t.common.networkError,
+    showPassword: t.auth.showPassword,
+    hidePassword: t.auth.hidePassword,
+  })};
+
+  if (deleteAccPwInput && !supportsTextSecurity) {
+    deleteAccPwInput.classList.remove('pw-masked');
+    deleteAccPwInput.type = 'password';
+  }
+
+  function syncDeleteAccLabel() {
+    if (!deleteAccPwInput) return;
+    var parent = deleteAccPwInput.closest('.input-field');
+    if (!parent) return;
+    if (deleteAccPwInput.value) parent.classList.add('has-value');
+    else parent.classList.remove('has-value');
+  }
+
+  function resetDeleteAccModal() {
+    if (deleteAccForm) deleteAccForm.reset();
+    if (deleteAccError) {
+      deleteAccError.textContent = '';
+      deleteAccError.classList.remove('visible');
+    }
+    if (deleteAccPwInput) {
+      if (supportsTextSecurity) {
+        deleteAccPwInput.classList.remove('pw-revealed');
+        deleteAccPwInput.type = 'text';
+      } else {
+        deleteAccPwInput.type = 'password';
+      }
+      syncDeleteAccLabel();
+    }
+    if (deleteAccTogglePwBtn) {
+      deleteAccTogglePwBtn.classList.remove('revealed');
+      deleteAccTogglePwBtn.setAttribute('aria-label', deleteAccI18n.showPassword);
+      deleteAccTogglePwBtn.setAttribute('title', deleteAccI18n.showPassword);
+    }
+    if (submitDeleteAccBtn) {
+      submitDeleteAccBtn.disabled = false;
+      submitDeleteAccBtn.textContent = deleteAccI18n.deleteBtn;
+    }
+  }
+
+  function openDeleteAccPasswordModal() {
+    if (!deleteAccModal) return;
+    resetDeleteAccModal();
+    deleteAccModal.classList.add('visible');
+    syncBodyOverflow();
+    if (deleteAccPwInput) {
+      setTimeout(function() { deleteAccPwInput.focus(); }, 60);
+    }
+  }
+
+  function closeDeleteAccPasswordModal() {
+    if (!deleteAccModal) return;
+    deleteAccModal.classList.remove('visible');
+    resetDeleteAccModal();
+    syncBodyOverflow();
+  }
+
+  if (deleteAccPwInput) {
+    deleteAccPwInput.addEventListener('input', syncDeleteAccLabel);
+    deleteAccPwInput.addEventListener('change', syncDeleteAccLabel);
+  }
+
+  if (deleteAccTogglePwBtn && deleteAccPwInput) {
+    deleteAccTogglePwBtn.addEventListener('click', function() {
+      var revealed;
+      if (supportsTextSecurity) {
+        revealed = deleteAccPwInput.classList.toggle('pw-revealed');
+      } else {
+        revealed = deleteAccPwInput.type === 'password';
+        deleteAccPwInput.type = revealed ? 'text' : 'password';
+      }
+      deleteAccTogglePwBtn.classList.toggle('revealed', revealed);
+      var lbl = revealed ? deleteAccI18n.hidePassword : deleteAccI18n.showPassword;
+      deleteAccTogglePwBtn.setAttribute('aria-label', lbl);
+      deleteAccTogglePwBtn.setAttribute('title', lbl);
+      deleteAccPwInput.focus();
+    });
+  }
+
+  if (deleteAccBtn) {
+    deleteAccBtn.addEventListener('click', function() {
+      if (window.showAppConfirm) {
+        window.showAppConfirm({
+          type: 'unfollow',
+          title: deleteAccI18n.confirmTitle,
+          message: deleteAccI18n.confirmDesc,
+          okText: deleteAccI18n.continueBtn,
+          danger: true,
+          onOk: function() {
+            openDeleteAccPasswordModal();
+          }
+        });
+      } else if (window.confirm(deleteAccI18n.confirmDesc)) {
+        openDeleteAccPasswordModal();
+      }
+    });
+  }
+
+  if (closeDeleteAccBtn) closeDeleteAccBtn.addEventListener('click', closeDeleteAccPasswordModal);
+  if (cancelDeleteAccBtn) cancelDeleteAccBtn.addEventListener('click', closeDeleteAccPasswordModal);
+  if (deleteAccModal) {
+    deleteAccModal.addEventListener('click', function(e) {
+      if (e.target === deleteAccModal) closeDeleteAccPasswordModal();
+    });
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && deleteAccModal.classList.contains('visible')) {
+        closeDeleteAccPasswordModal();
+      }
+    });
+  }
+
+  if (deleteAccForm && deleteAccPwInput && submitDeleteAccBtn && deleteAccError) {
+    deleteAccForm.addEventListener('submit', async function(e) {
+      e.preventDefault();
+      var pw = deleteAccPwInput.value || '';
+      deleteAccError.textContent = '';
+      deleteAccError.classList.remove('visible');
+      if (!pw) {
+        deleteAccError.textContent = deleteAccI18n.errRequired;
+        deleteAccError.classList.add('visible');
+        return;
+      }
+      submitDeleteAccBtn.disabled = true;
+      submitDeleteAccBtn.textContent = deleteAccI18n.deleting;
+      try {
+        var res = await fetch('/api/auth/delete-account', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: pw })
+        });
+        var data = {};
+        try { data = await res.json(); } catch (pe) {}
+        if (res.ok && data && data.success) {
+          var delUserId = ${Number(currentUser.id)};
+          try {
+            if (window.unsubscribePushNotifications) await window.unsubscribePushNotifications();
+          } catch (e1) {}
+          try {
+            if (window.wipeLocalAccountData) await window.wipeLocalAccountData(delUserId);
+          } catch (e2) {}
+          var nextTarget = (data.redirect && typeof data.redirect === 'string' && data.redirect.startsWith('/') && !data.redirect.startsWith('//'))
+            ? data.redirect
+            : '/login';
+          window.location.href = nextTarget;
+          return;
+        }
+        deleteAccError.textContent = (data && data.error) || deleteAccI18n.networkError;
+        deleteAccError.classList.add('visible');
+      } catch (err) {
+        deleteAccError.textContent = deleteAccI18n.networkError;
+        deleteAccError.classList.add('visible');
+      }
+      submitDeleteAccBtn.disabled = false;
+      submitDeleteAccBtn.textContent = deleteAccI18n.deleteBtn;
     });
   }
 

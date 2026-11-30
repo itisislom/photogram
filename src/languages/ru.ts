@@ -102,6 +102,14 @@ export const ru: Translations = {
     removeAccountConfirm: (username: string) => `Удалить аккаунт @${username} из списка на этом устройстве?`,
     removeAccountBtn: 'Выйти',
     backToAccounts: 'Назад к аккаунтам',
+    deleteAccountTitle: 'Удалить аккаунт',
+    deleteAccountConfirmTitle: 'Удалить аккаунт навсегда?',
+    deleteAccountConfirmDesc: 'Ваш профиль, все публикации, сообщения, лайки и подписчики будут удалены без возможности восстановления.',
+    deleteAccountContinue: 'Продолжить',
+    deleteAccountPasswordDesc: 'Для окончательного удаления аккаунта введите текущий пароль.',
+    deleteAccountBtn: 'Удалить навсегда',
+    deleteAccountDeleting: 'Удаление...',
+    errDeleteAccountRateLimit: 'Слишком много попыток. Попробуйте через 15 минут',
   },
 
   feed: {

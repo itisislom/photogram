@@ -97,6 +97,14 @@ export const kz: Translations = {
     removeAccountConfirm: (username: string) => `@${username} аккаунтын осы құрылғыдағы тізімнен өшіресіз бе?`,
     removeAccountBtn: 'Шығу',
     backToAccounts: 'Аккаунттарға оралу',
+    deleteAccountTitle: 'Аккаунтты жою',
+    deleteAccountConfirmTitle: 'Аккаунтты біржола жою керек пе?',
+    deleteAccountConfirmDesc: 'Профиліңіз, барлық жарияланымдар, хабарламалар, лайктар мен жазылушылар қалпына келтіру мүмкіндігінсіз жойылады.',
+    deleteAccountContinue: 'Жалғастыру',
+    deleteAccountPasswordDesc: 'Аккаунтты түпкілікті жою үшін ағымдағы құпиясөзді енгізіңіз.',
+    deleteAccountBtn: 'Біржола жою',
+    deleteAccountDeleting: 'Жойылуда...',
+    errDeleteAccountRateLimit: 'Тым көп әрекет. 15 минуттан кейін қайталап көріңіз',
   },
 
   feed: {

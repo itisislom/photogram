@@ -346,7 +346,7 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
 
   const modResult = await moderatePostImages(env, currentUser.id, getClientIp(request), [
     { bytes, mime: detected.mime },
-  ], detectLanguage(request));
+  ], detectLanguage(request), true);
   if (!modResult.ok) {
     return jsonResponse({ success: false, code: modResult.code, error: modResult.error }, modResult.status);
   }

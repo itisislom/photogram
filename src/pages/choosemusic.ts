@@ -144,6 +144,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
 
   var previewAudio = null;
   var previewTrackId = '';
+  var previewSeq = 0;
 
   var trimMode = false;
   var trimTrack = null;
@@ -200,11 +201,13 @@ export function renderChooseMusicScript(t: Translations = ru): string {
   }
 
   function stopPreview() {
+    previewSeq++;
     stopTrimLoopRaf();
     previewTrackId = '';
     trimPlaying = false;
     if (previewAudio) {
       try {
+        previewAudio.removeAttribute('data-fb-pending');
         previewAudio.pause();
         previewAudio.removeAttribute('src');
         previewAudio.load();
@@ -213,6 +216,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     syncPreviewButtons();
     syncTrimPlayBtn();
   }
+  window.__pgStopChooseMusicPreview = stopPreview;
 
   function syncPreviewButtons() {
     if (!listEl) return;
@@ -231,17 +235,38 @@ export function renderChooseMusicScript(t: Translations = ru): string {
   }
 
   function playAudioWithFallback(a, trackId, previewUrl, onSuccess, onFail) {
+    var mySeq = ++previewSeq;
     var directUrl = previewUrl && window.pgItunes ? window.pgItunes.normalizePreview(previewUrl) : '';
     var cached = !directUrl && window.pgItunes ? window.pgItunes.getCached(trackId) : null;
     var firstUrl = directUrl || (cached && cached.previewUrl) || ('/api/itunes/stream/' + encodeURIComponent(trackId));
 
+    function isStale() {
+      return mySeq !== previewSeq || previewTrackId !== trackId || !modal.isConnected || !modal.classList.contains('visible');
+    }
+
+    function abortAudio() {
+      try {
+        a.removeAttribute('data-fb-pending');
+        a.pause();
+        a.removeAttribute('src');
+      } catch (e) {}
+    }
+
     function trySrc(src, allowBlobRetry) {
+      if (isStale()) {
+        abortAudio();
+        return;
+      }
       if (allowBlobRetry) a.setAttribute('data-fb-pending', '1');
       else a.removeAttribute('data-fb-pending');
       a.src = src;
       a.volume = 0.85;
       var retried = false;
       var doBlobFallback = function() {
+        if (isStale()) {
+          abortAudio();
+          return;
+        }
         if (retried || !allowBlobRetry || !window.pgItunes) {
           a.removeAttribute('data-fb-pending');
           if (onFail) onFail();
@@ -250,7 +275,10 @@ export function renderChooseMusicScript(t: Translations = ru): string {
         retried = true;
         window.pgItunes.getAudioBlobUrl(trackId, directUrl || (cached && cached.previewUrl) || '').then(function(bUrl) {
           a.removeAttribute('data-fb-pending');
-          if (previewTrackId !== trackId) return;
+          if (isStale()) {
+            abortAudio();
+            return;
+          }
           if (bUrl) {
             trySrc(bUrl, false);
           } else if (src.indexOf('/api/itunes/stream/') === -1) {
@@ -262,8 +290,8 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       };
       var onErr = function() {
         a.removeEventListener('error', onErr);
-        if (previewTrackId !== trackId) {
-          a.removeAttribute('data-fb-pending');
+        if (isStale()) {
+          abortAudio();
           return;
         }
         doBlobFallback();
@@ -277,11 +305,15 @@ export function renderChooseMusicScript(t: Translations = ru): string {
           p.then(function() {
             a.removeEventListener('error', onErr);
             a.removeAttribute('data-fb-pending');
+            if (isStale()) {
+              abortAudio();
+              return;
+            }
             if (onSuccess) onSuccess();
           }).catch(function(err) {
             a.removeEventListener('error', onErr);
-            if (previewTrackId !== trackId) {
-              a.removeAttribute('data-fb-pending');
+            if (isStale()) {
+              abortAudio();
               return;
             }
             if (err && err.name === 'NotSupportedError' && allowBlobRetry) {
@@ -293,6 +325,10 @@ export function renderChooseMusicScript(t: Translations = ru): string {
           });
         } else {
           a.removeAttribute('data-fb-pending');
+          if (isStale()) {
+            abortAudio();
+            return;
+          }
           if (onSuccess) onSuccess();
         }
       } catch (e) {
@@ -478,7 +514,9 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       id: String(track.id),
       title: String(track.title || ''),
       artist: String(track.artist || ''),
-      cover_hash: String(track.cover_hash || '')
+      cover_hash: String(track.cover_hash || ''),
+      artwork_url: String(track.artwork_url || ''),
+      preview_url: String(track.preview_url || '')
     };
     trimTotalDur = DEFAULT_DURATION;
     var initStart = typeof track.start === 'number' && Number.isFinite(track.start) && track.start >= 0 ? track.start : 0;
@@ -832,6 +870,9 @@ export function renderChooseMusicScript(t: Translations = ru): string {
 
   async function loadTracks(query) {
     var cleanQ = String(query || '').trim();
+    if (!trimMode) {
+      stopPreview();
+    }
     if (sectionLabel) {
       sectionLabel.textContent = cleanQ ? '' : cfg.popularHits;
     }
@@ -983,6 +1024,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       var velocity = currentDy / elapsed;
       if (currentDy > 90 || (currentDy > 35 && velocity > 0.45)) {
         closingBySwipe = true;
+        stopPreview();
         sheet.style.transition = 'transform 0.2s cubic-bezier(0.32, 0.72, 0, 1)';
         sheet.style.transform = 'translate3d(0, 100%, 0)';
         setTimeout(function() {
@@ -1068,6 +1110,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
   if (searchInput) {
     searchInput.addEventListener('input', function() {
       var val = searchInput.value || '';
+      stopPreview();
       if (clearBtn) clearBtn.style.display = val.length > 0 ? 'flex' : 'none';
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(function() {
@@ -1079,6 +1122,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
 
   if (clearBtn && searchInput) {
     clearBtn.addEventListener('click', function() {
+      stopPreview();
       searchInput.value = '';
       clearBtn.style.display = 'none';
       searchInput.focus();
@@ -1088,6 +1132,14 @@ export function renderChooseMusicScript(t: Translations = ru): string {
   }
 
   window.addEventListener('pagehide', stopPreview);
+  window.addEventListener('beforeunload', stopPreview);
+  window.addEventListener('popstate', function() {
+    if (modal.classList.contains('visible')) closeModal();
+    else stopPreview();
+  });
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden) stopPreview();
+  });
 })();
 `;
 }

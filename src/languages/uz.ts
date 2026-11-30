@@ -97,6 +97,14 @@ export const uz: Translations = {
     removeAccountConfirm: (username: string) => `@${username} hisobini ushbu qurilmadagi ro‘yxatdan olib tashlaysizmi?`,
     removeAccountBtn: 'Chiqish',
     backToAccounts: 'Hisoblarga qaytish',
+    deleteAccountTitle: 'Hisobni o‘chirish',
+    deleteAccountConfirmTitle: 'Hisobni butunlay o‘chirasizmi?',
+    deleteAccountConfirmDesc: 'Profilingiz, barcha postlar, xabarlar, layklar va obunachilar qayta tiklab bo‘lmaydigan tarzda o‘chiriladi.',
+    deleteAccountContinue: 'Davom etish',
+    deleteAccountPasswordDesc: 'Hisobni yakuniy o‘chirish uchun joriy parolingizni kiriting.',
+    deleteAccountBtn: 'Butunlay o‘chirish',
+    deleteAccountDeleting: 'O‘chirilmoqda...',
+    errDeleteAccountRateLimit: 'Juda ko‘p urinish. 15 daqiqadan keyin qayta urinib ko‘ring',
   },
 
   feed: {

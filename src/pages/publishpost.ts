@@ -283,7 +283,10 @@ ${renderChooseMusicScript(t)}
         : (/^[0-9]{1,18}$/.test(String(selectedMusic.id || '')) ? String(selectedMusic.id) : '');
       if (chipCoverId) {
         var cImg = document.createElement('img');
-        cImg.src = '/api/itunes/cover/' + encodeURIComponent(chipCoverId);
+        var cachedChip = window.pgItunes ? window.pgItunes.getCached(chipCoverId) : null;
+        cImg.src = (cachedChip && cachedChip.artworkUrl)
+          ? cachedChip.artworkUrl
+          : ('/api/itunes/cover/' + encodeURIComponent(chipCoverId));
         cImg.alt = '';
         postMusicChipCover.appendChild(cImg);
       } else {

@@ -3417,6 +3417,52 @@ body {
   min-height: 56px;
 }
 
+.profile-username-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 2px 6px 2px 0;
+  margin: -6px 0;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.profile-username-switch-btn:active {
+  opacity: 0.72;
+}
+
+.profile-username-chevron {
+  color: var(--text-primary);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.comments-sheet-panel.account-switcher-panel {
+  height: auto;
+  max-height: 75dvh;
+}
+
+.account-switcher-body {
+  padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  gap: 12px;
+}
+
+.account-switcher-group {
+  margin-bottom: 0;
+}
+
+@media (min-width: 601px) {
+  .comments-sheet-panel.account-switcher-panel {
+    height: auto;
+    max-height: 80dvh;
+  }
+}
+
 @media (min-width: 601px) {
   .comments-sheet-backdrop {
     align-items: center;
@@ -5983,7 +6029,7 @@ body.dm-lock-scroll {
 }
 
 .dm-thread-display.is-online {
-  color: #22C55E;
+  color: var(--accent-color, #2196F3);
   font-weight: 500;
 }
 

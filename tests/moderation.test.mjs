@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+if (typeof globalThis.crypto?.subtle?.timingSafeEqual !== 'function') {
+  globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(new Uint8Array(a.buffer || a), new Uint8Array(b.buffer || b));
+}
 
 const workerMod = await import('../dist/_worker.js');
 const worker = workerMod.default;
@@ -17,7 +22,9 @@ function makeValidPng(markerByte = 1) {
 
 function makeEnv(aiRunImpl, opts = {}) {
   const r2Writes = [];
+  const r2Deletes = [];
   const dbInserts = [];
+  const dbDeletes = [];
   const rateCounts = new Map();
 
   const db = {
@@ -28,6 +35,13 @@ function makeEnv(aiRunImpl, opts = {}) {
           return this;
         },
         async first() {
+          if (sql.includes('password_hash') && sql.includes('FROM users')) {
+            return {
+              id: 7,
+              password_hash: opts.passwordHash || '',
+              avatar_key: opts.avatarKey || null,
+            };
+          }
           if (sql.includes('FROM sessions') || sql.includes('FROM users')) {
             return {
               id: 7,
@@ -58,9 +72,16 @@ function makeEnv(aiRunImpl, opts = {}) {
           return null;
         },
         async all() {
+          if (sql.includes('SELECT image_key FROM posts') && opts.userPostKeys) {
+            return { results: opts.userPostKeys.map((k) => ({ image_key: k })) };
+          }
           return { results: [] };
         },
         async run() {
+          if (sql.includes('DELETE FROM users WHERE id')) {
+            dbDeletes.push(this._args);
+            return { success: true, meta: { changes: 1 } };
+          }
           if (sql.includes('INSERT INTO posts')) {
             dbInserts.push(this._args);
             return { success: true, meta: { last_row_id: 101, changes: 1 } };
@@ -91,13 +112,15 @@ function makeEnv(aiRunImpl, opts = {}) {
       async get() {
         return null;
       },
-      async delete() {},
+      async delete(k) {
+        r2Deletes.push(k);
+      },
     },
     AI: aiRunImpl ? { run: aiRunImpl } : undefined,
     ADMIN_PERMISSIONS: opts.adminPermissions || '',
   };
 
-  return { env, r2Writes, dbInserts };
+  return { env, r2Writes, r2Deletes, dbInserts, dbDeletes };
 }
 
 async function postCreate(env, files, caption = 'hello') {
@@ -387,6 +410,61 @@ async function uploadAvatar(env, bytes) {
   assert.equal(admin.dbInserts.length, 1);
   assert.equal(admin.dbInserts[0][admin.dbInserts[0].length - 1], 99);
   console.log('14. ADMIN_PERMISSIONS edit any post (non-admin 403, admin 200 preserving owner) PASSED');
+}
+
+{
+  const modelsTried = [];
+  const { env, r2Writes, dbInserts } = makeEnv(async (model) => {
+    modelsTried.push(model);
+    if (model === '@cf/mistralai/mistral-small-3.1-24b-instruct') return { response: 'NO' };
+    return { response: 'YES' };
+  });
+  const res = await uploadAvatar(env, makeValidPng(40));
+  assert.equal(res.status, 403);
+  assert.deepEqual(modelsTried, ['@cf/mistralai/mistral-small-3.1-24b-instruct', '@cf/meta/llama-4-scout-17b-16e-instruct']);
+  assert.equal(r2Writes.length, 0);
+  assert.equal(dbInserts.length, 0);
+  console.log('15. Avatar double-model strict check catches primary false-negative (403) PASSED');
+}
+
+{
+  const salt = crypto.randomBytes(16);
+  const derived = crypto.pbkdf2Sync('CorrectPass123!', salt, 100000, 32, 'sha256');
+  const storedHash = `100000:${salt.toString('hex')}:${derived.toString('hex')}`;
+
+  const makeDeleteReq = (password) =>
+    new Request('https://photogram.local/api/auth/delete-account', {
+      method: 'POST',
+      headers: {
+        Cookie: 'session=' + 'b'.repeat(64),
+        Origin: 'https://photogram.local',
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ password }),
+    });
+
+  const wrong = makeEnv(null, { passwordHash: storedHash, avatarKey: 'avatars/7_a.webp', userPostKeys: ['posts/7_p.webp'] });
+  const rWrong = await worker.fetch(makeDeleteReq('WrongPassword!'), wrong.env);
+  assert.equal(rWrong.status, 403);
+  assert.equal(wrong.dbDeletes.length, 0);
+  assert.equal(wrong.r2Deletes.length, 0);
+
+  const limited = makeEnv(null, { passwordHash: storedHash, forceRateLimitKey: 'delacc:user:' });
+  const rLimited = await worker.fetch(makeDeleteReq('CorrectPass123!'), limited.env);
+  assert.equal(rLimited.status, 429);
+  assert.equal(limited.dbDeletes.length, 0);
+
+  const ok = makeEnv(null, { passwordHash: storedHash, avatarKey: 'avatars/7_a.webp', userPostKeys: ['posts/7_p.webp'] });
+  const rOk = await worker.fetch(makeDeleteReq('CorrectPass123!'), ok.env);
+  assert.equal(rOk.status, 200);
+  const bodyOk = await rOk.json();
+  assert.equal(bodyOk.success, true);
+  assert.equal(bodyOk.redirect, '/login');
+  assert.equal(ok.dbDeletes.length, 1);
+  assert.ok(ok.r2Deletes.includes('avatars/7_a.webp'));
+  assert.ok(ok.r2Deletes.includes('posts/7_p.webp'));
+  console.log('16. Delete account requires valid password (wrong 403, rate limit 429, valid 200 + DB/R2 cleanup) PASSED');
 }
 
 console.log('ALL_MODERATION_TESTS_PASSED');

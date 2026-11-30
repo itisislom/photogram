@@ -1,6 +1,6 @@
 import { Env, User } from './types';
 import { getStyles } from './styles';
-import { handleLogin, handleRegister, handleLogout, handleChangePassword, handleSwitchAccount, handleRemoveAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
+import { handleLogin, handleRegister, handleLogout, handleChangePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
 import { getProfileData, handleUpdateProfile, handleUploadAvatar, getExploreData, handleSearchUsers, handleResolveMentions, handleToggleFollow, getFollowersList, getFollowingList } from './profile';
 import { handleCreatePost, handleUpdatePost, getEditablePostForUser, handleDeletePost, handleToggleLike, handleGetPostLikes, handleGetCommentLikes, getFeedPosts, handleGetComments, handleCreateComment, handleDeleteComment, handleToggleCommentLike, handleToggleCommentPin } from './posts';
 import { handleItunesChart, handleItunesSearch, handleItunesStream, handleItunesCover } from './functions/itunes';
@@ -539,7 +539,14 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       }
       profile.is_admin = hasAdminPermission(currentUser, env, 'posts.delete');
       profile.can_admin_edit = hasAdminPermission(currentUser, env, 'posts.edit');
-      return html(() => profilePage(profile, t, userTheme), setLangCookie, isHttps);
+      let savedAccounts: import('./types').SavedAccountItem[] = [];
+      let accountSyncCookie: string | undefined;
+      if (profile.is_owner && currentUser) {
+        const saved = await getSavedAccountsForPage(env, request, currentUser);
+        savedAccounts = saved.accounts;
+        accountSyncCookie = saved.syncCookie;
+      }
+      return html(() => profilePage(profile, t, userTheme, savedAccounts), setLangCookie, isHttps, 200, accountSyncCookie);
     }
 
     if (pathname.startsWith('/media/') && (method === 'GET' || method === 'HEAD')) {
@@ -670,6 +677,10 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/auth/remove-account' && method === 'POST') {
       return handleRemoveAccount(request, env);
+    }
+
+    if (pathname === '/api/auth/delete-account' && method === 'POST') {
+      return handleDeleteAccount(request, env);
     }
 
     if (pathname === '/api/profile/update' && method === 'POST') {

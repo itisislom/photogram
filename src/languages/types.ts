@@ -100,6 +100,14 @@ export interface Translations {
     removeAccountConfirm: (username: string) => string;
     removeAccountBtn: string;
     backToAccounts: string;
+    deleteAccountTitle: string;
+    deleteAccountConfirmTitle: string;
+    deleteAccountConfirmDesc: string;
+    deleteAccountContinue: string;
+    deleteAccountPasswordDesc: string;
+    deleteAccountBtn: string;
+    deleteAccountDeleting: string;
+    errDeleteAccountRateLimit: string;
   };
 
   feed: {

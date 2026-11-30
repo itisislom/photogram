@@ -2,6 +2,7 @@ import { Env, User, SavedAccountItem } from './types';
 import { detectLanguage, getTranslations } from './languages';
 import { isBlockedUsername } from './blockedUsernames';
 import { revokeUserRealtimeSessions } from './realtime';
+import { invalidateRecommendationCaches } from './recommendations';
 import {
   checkContentLength,
   consumeRateLimitAtomic,
@@ -806,5 +807,159 @@ export async function handleRemoveAccount(request: Request, env: Env): Promise<R
     200,
     undefined,
     [buildAccountsCookie(remaining.map((e) => e.rawToken), secure)],
+  );
+}
+
+export async function handleDeleteAccount(request: Request, env: Env): Promise<Response> {
+  const t = getTranslations(detectLanguage(request));
+  const currentUser = await getUserFromRequest(env, request);
+  if (!currentUser) {
+    return jsonError(t.common.authRequired, 401);
+  }
+
+  const userAllowed = await consumeRateLimitAtomic(env, `delacc:user:${currentUser.id}`, 5, 900);
+  if (!userAllowed) {
+    return jsonError(t.auth.errDeleteAccountRateLimit, 429);
+  }
+  const ipAllowed = await consumeRateLimitAtomic(env, `delacc:ip:${getClientIp(request) || 'unknown'}`, 10, 900);
+  if (!ipAllowed) {
+    return jsonError(t.auth.errDeleteAccountRateLimit, 429);
+  }
+
+  const parsed = await readJsonWithLimit<{ password?: unknown }>(request, 4096);
+  if (!parsed.ok) {
+    return jsonError(t.common.networkError, parsed.status);
+  }
+
+  const password = typeof parsed.data?.password === 'string' ? parsed.data.password : '';
+  if (!password) {
+    return jsonError(t.auth.errCurrentPasswordRequired, 400);
+  }
+  if (password.length > MAX_PASSWORD_LEN) {
+    return jsonError(t.auth.errCurrentPasswordWrong, 403);
+  }
+
+  const userRow = await env.DB.prepare('SELECT id, password_hash, avatar_key FROM users WHERE id = ?')
+    .bind(currentUser.id)
+    .first<{ id: number; password_hash: string; avatar_key?: string | null }>();
+
+  if (!userRow) {
+    return jsonError(t.common.authRequired, 401);
+  }
+
+  const valid = await verifyPassword(password, userRow.password_hash);
+  if (!valid) {
+    return jsonError(t.auth.errCurrentPasswordWrong, 403);
+  }
+
+  const r2Keys = new Set<string>();
+  const addPostKeyWithVariants = (k?: string | null) => {
+    if (!k || typeof k !== 'string') return;
+    r2Keys.add(k);
+    if (k.startsWith('posts/') && k.endsWith('.webp') && !k.endsWith('_thumb.webp') && !k.endsWith('_full.webp')) {
+      const base = k.slice(0, -5);
+      r2Keys.add(`${base}_thumb.webp`);
+      r2Keys.add(`${base}_full.webp`);
+    }
+  };
+
+  if (userRow.avatar_key) r2Keys.add(userRow.avatar_key);
+
+  try {
+    const postRows = await env.DB.prepare('SELECT image_key FROM posts WHERE user_id = ?')
+      .bind(currentUser.id)
+      .all<{ image_key: string }>();
+    for (const r of postRows.results || []) addPostKeyWithVariants(r.image_key);
+  } catch {}
+
+  try {
+    const mediaRows = await env.DB.prepare(
+      'SELECT pm.image_key FROM post_media pm INNER JOIN posts p ON p.id = pm.post_id WHERE p.user_id = ?',
+    )
+      .bind(currentUser.id)
+      .all<{ image_key: string }>();
+    for (const r of mediaRows.results || []) addPostKeyWithVariants(r.image_key);
+  } catch {}
+
+  try {
+    const backupRows = await env.DB.prepare('SELECT r2_key FROM e2ee_backup_chunks WHERE user_id = ?')
+      .bind(currentUser.id)
+      .all<{ r2_key: string }>();
+    for (const r of backupRows.results || []) {
+      if (r.r2_key) r2Keys.add(r.r2_key);
+    }
+  } catch {}
+
+  try {
+    const transferRows = await env.DB.prepare('SELECT r2_key FROM e2ee_device_transfers WHERE user_id = ?')
+      .bind(currentUser.id)
+      .all<{ r2_key: string }>();
+    for (const r of transferRows.results || []) {
+      if (r.r2_key) r2Keys.add(r.r2_key);
+    }
+  } catch {}
+
+  try {
+    const dmRows = await env.DB.prepare(
+      "SELECT m.image_key FROM messages m INNER JOIN conversations c ON c.id = m.conversation_id WHERE (c.user1_id = ? OR c.user2_id = ?) AND m.image_key IS NOT NULL AND m.image_key != ''",
+    )
+      .bind(currentUser.id, currentUser.id)
+      .all<{ image_key: string }>();
+    for (const r of dmRows.results || []) {
+      if (r.image_key) r2Keys.add(r.image_key);
+    }
+  } catch {}
+
+  const resolved = await resolveDeviceSessions(env, request);
+  const remaining = resolved.entries.filter((e) => e.user.id !== currentUser.id);
+
+  await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(currentUser.id).run();
+
+  try {
+    await revokeUserRealtimeSessions(env, currentUser.id, { all: true });
+  } catch {}
+
+  const keysArray = Array.from(r2Keys);
+  if (keysArray.length > 0 && env.STORAGE && typeof env.STORAGE.delete === 'function') {
+    for (let i = 0; i < keysArray.length; i += 25) {
+      const batch = keysArray.slice(i, i + 25);
+      await Promise.all(batch.map((k) => env.STORAGE.delete(k).catch(() => {})));
+    }
+    try {
+      const edgeCache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default || null;
+      if (edgeCache) {
+        const publicKeys = keysArray.filter((k) => k.startsWith('posts/') || k.startsWith('avatars/'));
+        await Promise.all(
+          publicKeys.flatMap((k) => [
+            edgeCache.delete(`https://media-cache.photogram.internal/${encodeURIComponent(k)}?dl=0`).catch(() => {}),
+            edgeCache.delete(`https://media-cache.photogram.internal/${encodeURIComponent(k)}?dl=1`).catch(() => {}),
+          ]),
+        );
+      }
+    } catch {}
+  }
+
+  try {
+    await invalidateRecommendationCaches({ postChanged: true });
+  } catch {}
+
+  const secure = isSecure(request);
+  if (remaining.length > 0) {
+    return jsonResponse(
+      { success: true, switched: true, redirect: '/profile' },
+      200,
+      undefined,
+      [
+        sessionCookie(remaining[0].rawToken, secure),
+        buildAccountsCookie(remaining.map((e) => e.rawToken), secure),
+      ],
+    );
+  }
+
+  return jsonResponse(
+    { success: true, redirect: '/login' },
+    200,
+    undefined,
+    [clearSessionCookie(secure), buildAccountsCookie([], secure)],
   );
 }

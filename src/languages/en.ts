@@ -97,6 +97,14 @@ export const en: Translations = {
     removeAccountConfirm: (username: string) => `Remove @${username} from saved accounts on this device?`,
     removeAccountBtn: 'Log out',
     backToAccounts: 'Back to accounts',
+    deleteAccountTitle: 'Delete account',
+    deleteAccountConfirmTitle: 'Delete account permanently?',
+    deleteAccountConfirmDesc: 'Your profile, all posts, messages, likes, and followers will be permanently deleted and cannot be recovered.',
+    deleteAccountContinue: 'Continue',
+    deleteAccountPasswordDesc: 'Enter your current password to permanently delete your account.',
+    deleteAccountBtn: 'Delete permanently',
+    deleteAccountDeleting: 'Deleting...',
+    errDeleteAccountRateLimit: 'Too many attempts. Please try again in 15 minutes',
   },
 
   feed: {

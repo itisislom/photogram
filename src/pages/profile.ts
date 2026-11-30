@@ -4,11 +4,12 @@ export function formatBioHtml(bio?: string | null): string {
   return safe.replace(/@([a-zA-Z0-9._]{1,30})/g, '<a href="/u/$1" class="mention-link bio-mention">@$1</a>');
 }
 
-import { ProfileData } from '../types';
+import { ProfileData, SavedAccountItem } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, POST_SOUND_ON_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { SEND_COMMENT_ICON, COMMENT_HEART_ICON, REPLY_CHEVRON_ICON, REPLY_ARROW_ICON, PIN_COMMENT_ICON, DELETE_COMMENT_ICON, AUTHOR_HEART_MINI_ICON } from './commentsModal';
 import { SHARE_ICON, renderShareSheetHtml, renderShareSheetScript } from './share';
+import { renderAccountSwitcherSheetHtml, renderAccountSwitcherSheetScript } from './accountlist';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { getClientDateFormat, getCompactCountUnits, formatCompactCount } from '../languages';
@@ -23,8 +24,9 @@ const SETTINGS_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const CAROUSEL_BADGE_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M18 2H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/><path d="M4 8H2v12a2 2 0 0 0 2 2h12v-2H4V8z"/></svg>`;
 const CAROUSEL_PREV_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`;
 const CAROUSEL_NEXT_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
+const ACCOUNT_CHEVRON_ICON = `<svg class="profile-username-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
 
-export function profilePage(data: ProfileData, t: Translations = ru, theme?: string): string {
+export function profilePage(data: ProfileData, t: Translations = ru, theme?: string, savedAccounts: SavedAccountItem[] = []): string {
   const { user, posts_count, followers_count, following_count, is_owner, is_following, follows_you, posts } = data;
   const usernameSafe = escapeHtml(user.username);
   const displayNameSafe = escapeHtml(user.display_name || user.username);
@@ -115,8 +117,9 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
 
       <div class="profile-header-main">
         <div class="profile-header-username">
-          ${usernameSafe}${user.is_verified ? renderVerifiedBadge(15) : ''}
-          ${!is_owner && follows_you ? `<span class="follows-you-tag">${escapeHtml(t.profile.followsYou)}</span>` : ''}
+          ${is_owner
+            ? `<button type="button" class="profile-username-switch-btn" id="openAccountSwitcherBtn" aria-haspopup="dialog" aria-controls="accountSwitcherSheet" aria-label="${escapeHtml(t.auth.accountsTitle)}"><span>${usernameSafe}</span>${user.is_verified ? renderVerifiedBadge(15) : ''}${ACCOUNT_CHEVRON_ICON}</button>`
+            : `${usernameSafe}${user.is_verified ? renderVerifiedBadge(15) : ''}${follows_you ? `<span class="follows-you-tag">${escapeHtml(t.profile.followsYou)}</span>` : ''}`}
         </div>
         <div class="profile-stats">
           <div class="stat-item">
@@ -266,6 +269,7 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
   </div>`
       : ''
   }
+  ${is_owner ? renderAccountSwitcherSheetHtml(savedAccounts, t) : ''}
   ${data.current_user_id ? renderShareSheetHtml(t) : ''}
 </div>`;
 
@@ -317,7 +321,14 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
 
   const script = `
 ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
+${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
 (function() {
+  var openAccountSwitcherBtn = document.getElementById('openAccountSwitcherBtn');
+  if (openAccountSwitcherBtn) {
+    openAccountSwitcherBtn.addEventListener('click', function() {
+      if (window.openAccountSwitcherSheet) window.openAccountSwitcherSheet();
+    });
+  }
   var i18n = ${clientI18n};
   var isOwner = ${is_owner ? 'true' : 'false'};
   var isAdmin = ${data.is_admin ? 'true' : 'false'};
