@@ -45,6 +45,9 @@ export function publishPostPage(
       }
     : null;
 
+  const targetUsername = isEditMode && editPost && editPost.author_username ? editPost.author_username : currentUser.username;
+  const targetProfileUrl = `/u/${encodeURIComponent(targetUsername)}`;
+
   const clientI18n = safeJsonForScript({
     isEditMode,
     editPost: editPayload,
@@ -56,13 +59,13 @@ export function publishPostPage(
     carouselMaxError: t.post.carouselMaxError,
     carouselAddPhoto: t.post.carouselAddPhoto,
     carouselRemovePhoto: t.post.carouselRemovePhoto,
-    targetProfileUrl: `/u/${encodeURIComponent(currentUser.username)}`,
+    targetProfileUrl,
   });
 
   const body = `
 <div class="app-layout publishpost-layout">
   <header class="publishpost-top-bar">
-    <a href="${isEditMode ? `/u/${encodeURIComponent(currentUser.username)}` : '/feed'}" class="publishpost-back-btn" id="publishBackBtn" aria-label="${esc(t.post.back)}">
+    <a href="${isEditMode ? targetProfileUrl : '/feed'}" class="publishpost-back-btn" id="publishBackBtn" aria-label="${esc(t.post.back)}">
       ${BACK_ARROW_ICON}
     </a>
     <h1 class="publishpost-title">${esc(pageTitle)}</h1>

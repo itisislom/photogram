@@ -97,6 +97,7 @@ export interface ProfileData {
   username_unlock_days?: number;
   current_user_id?: number;
   is_admin?: boolean;
+  can_admin_edit?: boolean;
   posts: Post[];
 }
 

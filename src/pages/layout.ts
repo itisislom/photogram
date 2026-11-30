@@ -2360,13 +2360,14 @@ window.pgBindPlainEditable = function(el, opts) {
 
     function getCoverFallback(imgEl) {
       if (!imgEl || imgEl.tagName !== 'IMG') return;
-      if (imgEl.getAttribute('data-itunes-fallback') === '1') return;
       var rawSrc = imgEl.getAttribute('src') || '';
       var m = rawSrc.match(/^\\/api\\/itunes\\/cover\\/([0-9]{1,18})(?:$|\\?)/);
       if (!m) return;
-      imgEl.setAttribute('data-itunes-fallback', '1');
-      resolve(m[1]).then(function(info) {
-        if (info && info.artworkUrl && imgEl.isConnected) {
+      var tid = m[1];
+      if (imgEl.getAttribute('data-itunes-fallback-id') === tid) return;
+      imgEl.setAttribute('data-itunes-fallback-id', tid);
+      resolve(tid).then(function(info) {
+        if (info && info.artworkUrl && imgEl.isConnected && imgEl.getAttribute('data-itunes-fallback-id') === tid) {
           imgEl.src = info.artworkUrl;
         }
       });
@@ -3858,7 +3859,7 @@ ${renderLikeListScript(t)}
     if (!postMenuModal || !opts || !opts.img) return;
     var pid = opts.postId ? String(opts.postId) : '';
     var canEdit = Boolean(opts.canEdit) && /^[0-9]+$/.test(pid);
-    var canDelete = Boolean(opts.canDelete || opts.canEdit) && /^[0-9]+$/.test(pid);
+    var canDelete = Boolean(opts.canDelete) && /^[0-9]+$/.test(pid);
     activePostMenuTarget = {
       img: String(opts.img),
       postId: pid,
@@ -4040,7 +4041,7 @@ ${renderLikeListScript(t)}
       img: imgUrl,
       postId: moreBtn.getAttribute('data-post-more-id') || '',
       username: moreBtn.getAttribute('data-post-more-user') || '',
-      canEdit: moreBtn.getAttribute('data-post-more-owner') === '1',
+      canEdit: moreBtn.getAttribute('data-post-more-edit') === '1' || moreBtn.getAttribute('data-post-more-owner') === '1',
       canDelete: moreBtn.getAttribute('data-post-more-delete') === '1' || moreBtn.getAttribute('data-post-more-owner') === '1'
     });
   });

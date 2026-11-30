@@ -321,6 +321,7 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
   var i18n = ${clientI18n};
   var isOwner = ${is_owner ? 'true' : 'false'};
   var isAdmin = ${data.is_admin ? 'true' : 'false'};
+  var canAdminEdit = ${data.can_admin_edit ? 'true' : 'false'};
   var currentUserId = ${Number(data.current_user_id || (is_owner ? user.id : 0))};
 
   function syncBodyOverflow() {
@@ -1303,12 +1304,14 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
     updateAuthorHeader(postAuthorUsername, postAuthorAvatar, postAuthorVerified);
 
     var canOwnerAct = Number(postAuthorId) === Number(currentUserId) && Number(currentUserId) > 0;
+    var canEditPost = Boolean(canAdminEdit || canOwnerAct);
     var canDeletePost = Boolean(isAdmin || canOwnerAct);
     if (viewPostMoreBtn) {
       viewPostMoreBtn.setAttribute('data-post-more-img', btn.dataset.img || '');
       viewPostMoreBtn.setAttribute('data-post-more-id', activePostId || '');
       viewPostMoreBtn.setAttribute('data-post-more-user', postAuthorUsername || '');
       viewPostMoreBtn.setAttribute('data-post-more-owner', canOwnerAct ? '1' : '0');
+      viewPostMoreBtn.setAttribute('data-post-more-edit', canEditPost ? '1' : '0');
       viewPostMoreBtn.setAttribute('data-post-more-delete', canDeletePost ? '1' : '0');
     }
     var viewShareBtn = document.getElementById('viewPostShareBtn');
@@ -1356,11 +1359,31 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
         ? mCover
         : (/^[0-9]{1,18}$/.test(mId) ? mId : '');
       if (viewMusicCover) {
+        viewMusicCover.removeAttribute('data-itunes-fallback-id');
         if (viewCoverId) {
-          viewMusicCover.src = '/api/itunes/cover/' + encodeURIComponent(viewCoverId);
-          viewMusicCover.style.display = 'block';
-          if (viewMusicIcon) viewMusicIcon.style.display = 'none';
+          viewMusicCover.setAttribute('data-cover-track-id', viewCoverId);
+          var cachedCover = window.pgItunes ? window.pgItunes.getCached(viewCoverId) : null;
+          if (cachedCover && cachedCover.artworkUrl) {
+            viewMusicCover.src = cachedCover.artworkUrl;
+            viewMusicCover.style.display = 'block';
+            if (viewMusicIcon) viewMusicIcon.style.display = 'none';
+          } else {
+            viewMusicCover.src = '/api/itunes/cover/' + encodeURIComponent(viewCoverId);
+            viewMusicCover.style.display = 'block';
+            if (viewMusicIcon) viewMusicIcon.style.display = 'none';
+            if (window.pgItunes) {
+              (function(expectedId) {
+                window.pgItunes.resolve(expectedId).then(function(info) {
+                  if (!viewMusicCover || viewMusicCover.getAttribute('data-cover-track-id') !== expectedId) return;
+                  if (info && info.artworkUrl && viewMusicCover.src !== info.artworkUrl) {
+                    viewMusicCover.src = info.artworkUrl;
+                  }
+                });
+              })(viewCoverId);
+            }
+          }
         } else {
+          viewMusicCover.removeAttribute('data-cover-track-id');
           viewMusicCover.removeAttribute('src');
           viewMusicCover.style.display = 'none';
           if (viewMusicIcon) viewMusicIcon.style.display = 'inline-flex';

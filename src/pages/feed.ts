@@ -69,7 +69,7 @@ function formatPostAspectStyle(w?: number, h?: number): string {
   return '';
 }
 
-function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean = false, canAdminDelete: boolean = false, currentUserId: number = 0): string {
+function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean = false, canAdminDelete: boolean = false, currentUserId: number = 0, canAdminEdit: boolean = false): string {
   const initial = (p.display_name || p.username || '?').charAt(0).toUpperCase();
   const avatarHtml = p.avatar_key
     ? `<img src="/media/${encodeURIComponent(p.avatar_key)}" alt="${escapeHtml(p.username)}">`
@@ -126,7 +126,7 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
         <button type="button" class="feed-card-follow-btn" data-author-id="${p.user_id}" data-username="${escapeHtml(p.username)}" data-following="false">
           ${escapeHtml(t.recommendations.follow)}
         </button>` : ''}
-        <button type="button" class="post-more-btn" data-post-more-img="${postMediaUrl(p.image_key, 'full')}" data-post-more-id="${p.id}" data-post-more-user="${escapeHtml(p.username)}" data-post-more-owner="${Number(p.user_id) === Number(currentUserId) && Number(currentUserId) > 0 ? '1' : '0'}" data-post-more-delete="${(canAdminDelete || (Number(p.user_id) === Number(currentUserId) && Number(currentUserId) > 0)) ? '1' : '0'}" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
+        <button type="button" class="post-more-btn" data-post-more-img="${postMediaUrl(p.image_key, 'full')}" data-post-more-id="${p.id}" data-post-more-user="${escapeHtml(p.username)}" data-post-more-owner="${Number(p.user_id) === Number(currentUserId) && Number(currentUserId) > 0 ? '1' : '0'}" data-post-more-edit="${(canAdminEdit || (Number(p.user_id) === Number(currentUserId) && Number(currentUserId) > 0)) ? '1' : '0'}" data-post-more-delete="${(canAdminDelete || (Number(p.user_id) === Number(currentUserId) && Number(currentUserId) > 0)) ? '1' : '0'}" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
       </div>
     </header>
 
@@ -170,7 +170,7 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
   </article>`;
 }
 
-export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], currentUser: User, t: Translations = ru, theme?: string, isAdmin: boolean = false): string {
+export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], currentUser: User, t: Translations = ru, theme?: string, isAdmin: boolean = false, canAdminEdit: boolean = false): string {
   let followedPosts: FeedPost[] = [];
   let suggestedPosts: FeedPost[] = [];
   let allCaughtUp = false;
@@ -234,10 +234,10 @@ export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], current
   const feedContentHtml = hasAnyPosts
     ? `
     <div class="feed-container" id="feedContainer">
-      ${followedPosts.map(p => renderFeedPostCard(p, t, false, isAdmin, currentUser.id)).join('')}
+      ${followedPosts.map(p => renderFeedPostCard(p, t, false, isAdmin, currentUser.id, canAdminEdit)).join('')}
       ${caughtUpBannerHtml}
       ${whoToFollowHtml}
-      ${suggestedPosts.map(p => renderFeedPostCard(p, t, true, isAdmin, currentUser.id)).join('')}
+      ${suggestedPosts.map(p => renderFeedPostCard(p, t, true, isAdmin, currentUser.id, canAdminEdit)).join('')}
       <div id="feedLoadSentinel" style="height: 1px;"></div>
     </div>`
     : `
@@ -480,7 +480,7 @@ ${renderShareSheetScript(currentUser.id, t)}
         '</a>' +
         '<div class="feed-card-header-right">' +
           (isSuggested ? '<button type="button" class="feed-card-follow-btn" data-author-id="' + Number(p.user_id) + '" data-username="' + escapeHtmlClient(username) + '" data-following="false">' + escapeHtmlClient(i18n.follow) + '</button>' : '') +
-          '<button type="button" class="post-more-btn" data-post-more-img="/media/' + encodeURIComponent(p.image_key || '') + (typeof p.image_key === 'string' && p.image_key.slice(-5) === '.webp' ? '?v=full' : '') + '" data-post-more-id="' + Number(p.id) + '" data-post-more-user="' + escapeHtmlClient(username) + '" data-post-more-owner="' + (Number(p.user_id) === ${Number(currentUser.id)} ? '1' : '0') + '" data-post-more-delete="' + ((${isAdmin ? 'true' : 'false'} || Number(p.user_id) === ${Number(currentUser.id)}) ? '1' : '0') + '" aria-label="' + escapeHtmlClient(i18n.moreOptions) + '" title="' + escapeHtmlClient(i18n.moreOptions) + '">' + MORE_DOTS_HTML + '</button>' +
+          '<button type="button" class="post-more-btn" data-post-more-img="/media/' + encodeURIComponent(p.image_key || '') + (typeof p.image_key === 'string' && p.image_key.slice(-5) === '.webp' ? '?v=full' : '') + '" data-post-more-id="' + Number(p.id) + '" data-post-more-user="' + escapeHtmlClient(username) + '" data-post-more-owner="' + (Number(p.user_id) === ${Number(currentUser.id)} ? '1' : '0') + '" data-post-more-edit="' + ((${canAdminEdit ? 'true' : 'false'} || Number(p.user_id) === ${Number(currentUser.id)}) ? '1' : '0') + '" data-post-more-delete="' + ((${isAdmin ? 'true' : 'false'} || Number(p.user_id) === ${Number(currentUser.id)}) ? '1' : '0') + '" aria-label="' + escapeHtmlClient(i18n.moreOptions) + '" title="' + escapeHtmlClient(i18n.moreOptions) + '">' + MORE_DOTS_HTML + '</button>' +
         '</div>' +
       '</header>' +
       '<div class="feed-card-image-wrap" data-post-id="' + Number(p.id) + '"' + arAttr + '>' +

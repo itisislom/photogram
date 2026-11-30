@@ -411,6 +411,7 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
 
 export interface EditablePostData {
   id: number;
+  author_username?: string;
   caption: string;
   media: PostMediaItem[];
   music?: {
@@ -427,16 +428,17 @@ export async function getEditablePostForUser(
   env: Env,
   postId: number,
   userId: number,
+  allowAdminEdit: boolean = false,
 ): Promise<EditablePostData | null> {
   if (!Number.isInteger(postId) || postId <= 0 || !Number.isInteger(userId) || userId <= 0) {
     return null;
   }
   const post = await env.DB.prepare(
-    'SELECT id, user_id, image_key, COALESCE(image_width, 0) AS image_width, COALESCE(image_height, 0) AS image_height, COALESCE(caption, \'\') AS caption, music_id, music_title, music_artist, music_cover, music_start, music_end FROM posts WHERE id = ?',
+    'SELECT p.id, p.user_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, COALESCE(p.caption, \'\') AS caption, p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end, u.username AS author_username FROM posts p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = ?',
   )
     .bind(postId)
-    .first<Post>();
-  if (!post || Number(post.user_id) !== Number(userId)) {
+    .first<Post & { author_username?: string }>();
+  if (!post || (Number(post.user_id) !== Number(userId) && !allowAdminEdit)) {
     return null;
   }
   await attachPostMedia(env, [post]);
@@ -463,6 +465,7 @@ export async function getEditablePostForUser(
     : null;
   return {
     id: Number(post.id),
+    author_username: post.author_username ? String(post.author_username) : undefined,
     caption: String(post.caption || ''),
     media,
     music,
@@ -504,7 +507,8 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
     return jsonError('Публикация не найдена', 404);
   }
 
-  if (Number(post.user_id) !== Number(currentUser.id)) {
+  const canAdminEdit = hasAdminPermission(currentUser, env, 'posts.edit');
+  if (Number(post.user_id) !== Number(currentUser.id) && !canAdminEdit) {
     return jsonError('Нет прав на редактирование этой публикации', 403);
   }
 
@@ -683,7 +687,7 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
       });
     } else {
       const suffix = i === 0 ? '' : `_m${i}`;
-      const baseKey = `posts/${currentUser.id}_${stamp}_${groupUid}${suffix}`;
+      const baseKey = `posts/${post.user_id}_${stamp}_${groupUid}${suffix}`;
       const imageKey = `${baseKey}.${s.ext}`;
 
       uploadedNewKeys.push(imageKey);
@@ -724,7 +728,7 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
         musicParsed.music_start,
         musicParsed.music_end,
         postId,
-        currentUser.id,
+        Number(post.user_id),
       )
       .run();
 

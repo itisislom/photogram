@@ -43,6 +43,9 @@ function makeEnv(aiRunImpl, opts = {}) {
               created_at: '2026-01-01 00:00:00',
             };
           }
+          if (sql.includes('FROM posts') && opts.mockOtherPost) {
+            return opts.mockOtherPost;
+          }
           if (sql.includes('auth_rate_limits')) {
             const key = String((this._args && this._args[0]) || '');
             if (opts.forceRateLimitKey && key.startsWith(opts.forceRateLimitKey)) {
@@ -63,6 +66,10 @@ function makeEnv(aiRunImpl, opts = {}) {
             return { success: true, meta: { last_row_id: 101, changes: 1 } };
           }
           if (sql.includes('UPDATE users SET avatar_key')) {
+            dbInserts.push(this._args);
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (sql.includes('UPDATE posts SET')) {
             dbInserts.push(this._args);
             return { success: true, meta: { changes: 1 } };
           }
@@ -87,6 +94,7 @@ function makeEnv(aiRunImpl, opts = {}) {
       async delete() {},
     },
     AI: aiRunImpl ? { run: aiRunImpl } : undefined,
+    ADMIN_PERMISSIONS: opts.adminPermissions || '',
   };
 
   return { env, r2Writes, dbInserts };
@@ -341,6 +349,44 @@ async function uploadAvatar(env, bytes) {
     assert.equal(body.error, expected);
   }
   console.log('13. 4-language localized 18+ warnings (ru/en/uz/kz) PASSED');
+}
+
+{
+  const otherPost = {
+    id: 55,
+    user_id: 99,
+    image_key: 'posts/99_1_abc.webp',
+    image_width: 800,
+    image_height: 800,
+    caption: 'orig',
+    author_username: 'bob',
+  };
+  const makeUpdateReq = () => {
+    const fd = new FormData();
+    fd.append('post_id', '55');
+    fd.append('caption', 'edited-by-admin');
+    fd.append('media_plan', JSON.stringify([{ kind: 'existing', key: 'posts/99_1_abc.webp' }]));
+    return new Request('https://photogram.local/api/posts/update', {
+      method: 'POST',
+      headers: {
+        Cookie: 'session=' + 'b'.repeat(64),
+        Origin: 'https://photogram.local',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+      body: fd,
+    });
+  };
+  const nonAdmin = makeEnv(null, { mockOtherPost: otherPost });
+  const rDenied = await worker.fetch(makeUpdateReq(), nonAdmin.env);
+  assert.equal(rDenied.status, 403);
+  assert.equal(nonAdmin.dbInserts.length, 0);
+
+  const admin = makeEnv(null, { mockOtherPost: otherPost, adminPermissions: '7' });
+  const rAllowed = await worker.fetch(makeUpdateReq(), admin.env);
+  assert.equal(rAllowed.status, 200);
+  assert.equal(admin.dbInserts.length, 1);
+  assert.equal(admin.dbInserts[0][admin.dbInserts[0].length - 1], 99);
+  console.log('14. ADMIN_PERMISSIONS edit any post (non-admin 403, admin 200 preserving owner) PASSED');
 }
 
 console.log('ALL_MODERATION_TESTS_PASSED');

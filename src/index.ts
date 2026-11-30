@@ -362,7 +362,11 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const user = await getUserFromRequest(env, request);
       if (!user) return redirect('/login', request, setLangCookie);
       const feedData = await getPersonalizedFeed(env, user.id);
-      return html(() => feedPage(feedData, user, t, userTheme, hasAdminPermission(user, env, 'posts.delete')), setLangCookie, isHttps);
+      return html(
+        () => feedPage(feedData, user, t, userTheme, hasAdminPermission(user, env, 'posts.delete'), hasAdminPermission(user, env, 'posts.edit')),
+        setLangCookie,
+        isHttps,
+      );
     }
 
     if (pathname === '/explore' && method === 'GET') {
@@ -370,7 +374,11 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       if (!user) return redirect('/login', request, setLangCookie);
       const tagParam = url.searchParams.get('tag') || 'all';
       const exploreData = await getPersonalizedExplore(env, user.id, tagParam);
-      return html(() => explorePage(exploreData, user, t, userTheme, hasAdminPermission(user, env, 'posts.delete')), setLangCookie, isHttps);
+      return html(
+        () => explorePage(exploreData, user, t, userTheme, hasAdminPermission(user, env, 'posts.delete'), hasAdminPermission(user, env, 'posts.edit')),
+        setLangCookie,
+        isHttps,
+      );
     }
 
     if (pathname === '/profile' && method === 'GET') {
@@ -448,7 +456,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const rawId = pathname.slice('/editpost/'.length).replace(/\/+$/, '');
       const editPostId = /^\d+$/.test(rawId) ? parseInt(rawId, 10) : 0;
       if (!editPostId || editPostId <= 0) return redirect('/feed', request, setLangCookie);
-      const editablePost = await getEditablePostForUser(env, editPostId, user.id);
+      const editablePost = await getEditablePostForUser(env, editPostId, user.id, hasAdminPermission(user, env, 'posts.edit'));
       if (!editablePost) return redirect('/feed', request, setLangCookie);
       return html(() => publishPostPage(user, t, userTheme, editablePost), setLangCookie, isHttps);
     }
@@ -530,6 +538,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
         return html(() => userNotFoundPage(t, userTheme), setLangCookie, isHttps, 404);
       }
       profile.is_admin = hasAdminPermission(currentUser, env, 'posts.delete');
+      profile.can_admin_edit = hasAdminPermission(currentUser, env, 'posts.edit');
       return html(() => profilePage(profile, t, userTheme), setLangCookie, isHttps);
     }
 

@@ -58,7 +58,8 @@ export function explorePage(
   currentUser: User,
   t: Translations = ru,
   theme?: string,
-  isAdmin: boolean = false
+  isAdmin: boolean = false,
+  canAdminEdit: boolean = false
 ): string {
   const postList = data.posts || [];
   const tagsList = (data as any).tags || [];
@@ -619,7 +620,7 @@ ${renderShareSheetScript(currentUser.id, t)}
           img: imgUrl,
           postId: activeSlide.dataset.postId || '',
           username: activeSlide.dataset.postUsername || '',
-          canEdit: isSlideOwner,
+          canEdit: ${canAdminEdit ? 'true' : 'false'} || isSlideOwner,
           canDelete: ${isAdmin ? 'true' : 'false'} || isSlideOwner
         });
       }

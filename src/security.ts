@@ -4,7 +4,7 @@ export const MAX_INT32 = 2147483647;
 export const MAX_IMAGE_DIM = 8192;
 export const MAX_IMAGE_PIXELS = 40_000_000;
 
-export type AdminPermission = '*' | 'posts.delete' | 'comments.delete' | 'users.verify' | 'users.ban';
+export type AdminPermission = '*' | 'posts.delete' | 'posts.edit' | 'comments.delete' | 'users.verify' | 'users.ban';
 
 function parseAdminPermissionsMap(raw?: string): Map<number, Set<string>> {
   const map = new Map<number, Set<string>>();
