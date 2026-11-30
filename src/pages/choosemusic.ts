@@ -661,6 +661,57 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     });
   }
 
+  async function fetchItunesDirect(cleanQ, signal) {
+    var url = cleanQ
+      ? 'https://itunes.apple.com/search?term=' + encodeURIComponent(cleanQ) + '&media=music&entity=song&limit=25'
+      : 'https://itunes.apple.com/us/rss/topsongs/limit=30/json';
+    var r = await fetch(url, { method: 'GET', signal: signal });
+    if (!r.ok) return null;
+    var raw = await r.json();
+    var out = [];
+    var seen = {};
+    if (cleanQ) {
+      var list = raw && Array.isArray(raw.results) ? raw.results : [];
+      for (var i = 0; i < list.length; i++) {
+        var row = list[i];
+        if (!row) continue;
+        var idStr = row.trackId !== undefined && row.trackId !== null ? String(row.trackId).trim() : '';
+        if (!/^[0-9]{1,18}$/.test(idStr) || seen[idStr]) continue;
+        var title = typeof row.trackName === 'string' ? row.trackName.trim().slice(0, 120) : '';
+        var artist = typeof row.artistName === 'string' ? row.artistName.trim().slice(0, 100) : '';
+        if (!title || !artist || typeof row.previewUrl !== 'string' || !row.previewUrl.trim()) continue;
+        seen[idStr] = true;
+        var ms = Number(row.trackTimeMillis);
+        var dur = Number.isFinite(ms) && ms > 0 ? Math.max(1, Math.min(3600, Math.round(ms / 1000))) : 30;
+        out.push({ id: idStr, title: title, artist: artist, cover_hash: idStr, duration: dur, source: 'iTunes' });
+      }
+      return out;
+    }
+    var entries = raw && raw.feed && Array.isArray(raw.feed.entry) ? raw.feed.entry : [];
+    for (var j = 0; j < entries.length; j++) {
+      var en = entries[j];
+      if (!en) continue;
+      var eid = en.id && en.id.attributes && typeof en.id.attributes['im:id'] === 'string' ? en.id.attributes['im:id'].trim() : '';
+      if (!/^[0-9]{1,18}$/.test(eid) || seen[eid]) continue;
+      var etitle = en['im:name'] && typeof en['im:name'].label === 'string' ? en['im:name'].label.trim().slice(0, 120) : '';
+      var eartist = en['im:artist'] && typeof en['im:artist'].label === 'string' ? en['im:artist'].label.trim().slice(0, 100) : '';
+      if (!etitle || !eartist) continue;
+      var links = Array.isArray(en.link) ? en.link : [];
+      var hasPreview = false;
+      for (var k = 0; k < links.length; k++) {
+        var attrs = links[k] && links[k].attributes;
+        if (attrs && attrs.rel === 'enclosure' && typeof attrs.href === 'string' && attrs.href.indexOf('https://') === 0) {
+          hasPreview = true;
+          break;
+        }
+      }
+      if (!hasPreview) continue;
+      seen[eid] = true;
+      out.push({ id: eid, title: etitle, artist: eartist, cover_hash: eid, duration: 30, source: 'iTunes' });
+    }
+    return out;
+  }
+
   async function loadTracks(query) {
     var cleanQ = String(query || '').trim();
     if (sectionLabel) {
@@ -685,13 +736,33 @@ export function renderChooseMusicScript(t: Translations = ru): string {
         signal: abortCtrl ? abortCtrl.signal : undefined
       });
       if (mySeq !== reqSeq) return;
+      var tracks = [];
+      var needDirectFallback = false;
       if (!res.ok) {
-        renderStatus(cfg.networkError);
-        return;
+        if (res.status === 401 || res.status === 429) {
+          renderStatus(cfg.networkError);
+          return;
+        }
+        needDirectFallback = true;
+      } else {
+        var data = await res.json();
+        if (mySeq !== reqSeq) return;
+        tracks = data && Array.isArray(data.tracks) ? data.tracks : [];
+        if ((data && data.upstream_error) || (!cleanQ && tracks.length === 0)) {
+          needDirectFallback = true;
+        }
       }
-      var data = await res.json();
-      if (mySeq !== reqSeq) return;
-      var tracks = data && Array.isArray(data.tracks) ? data.tracks : [];
+      if (needDirectFallback) {
+        try {
+          var directTracks = await fetchItunesDirect(cleanQ, abortCtrl ? abortCtrl.signal : undefined);
+          if (mySeq !== reqSeq) return;
+          if (Array.isArray(directTracks) && directTracks.length > 0) {
+            tracks = directTracks;
+          }
+        } catch (fbErr) {
+          if (fbErr && fbErr.name === 'AbortError') return;
+        }
+      }
       if (!cleanQ && tracks.length > 0) {
         chartCache = tracks;
       }
