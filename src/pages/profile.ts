@@ -169,14 +169,17 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
           <div class="post-view-author-col">
             <span class="post-view-header-author" id="viewPostAuthorName">${usernameSafe}</span>
             <span class="post-header-music" id="viewPostMusicSubtitle" style="display:none;">
-              <span class="post-header-music-icon">${POST_MUSIC_MINI_ICON}</span>
-              <span class="post-header-music-text" id="viewPostMusicText"></span>
+              <img class="post-header-music-cover" id="viewPostMusicCover" src="" alt="" style="display:none;">
+              <span class="post-header-music-icon" id="viewPostMusicIcon">${POST_MUSIC_MINI_ICON}</span>
+              <span class="post-header-music-marquee" id="viewPostMusicMarquee">
+                <span class="post-header-music-track" id="viewPostMusicText"></span>
+              </span>
+              <span class="post-music-source">iTunes</span>
             </span>
           </div>
         </a>
         <div class="post-view-header-actions">
-          <button class="modal-icon-btn modal-icon-danger" id="openDeletePostModalBtn" type="button" style="display:none;" aria-label="${escapeHtml(t.post.deletePost)}" title="${escapeHtml(t.post.deletePost)}">${TRASH_ICON}</button>
-          <button class="post-more-btn" id="viewPostMoreBtn" type="button" data-post-more-img="" data-post-more-id="" data-post-more-user="" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
+          <button class="post-more-btn" id="viewPostMoreBtn" type="button" data-post-more-img="" data-post-more-id="" data-post-more-user="" data-post-more-owner="0" data-post-more-delete="0" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
         </div>
       </div>
       <div class="post-view-scroll-body">
@@ -1165,8 +1168,53 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
   var viewCarouselHost = document.getElementById('viewPostCarouselHost');
   var viewCarouselDots = document.getElementById('viewPostCarouselDots');
   var viewMusicSubtitle = document.getElementById('viewPostMusicSubtitle');
+  var viewMusicCover = document.getElementById('viewPostMusicCover');
+  var viewMusicIcon = document.getElementById('viewPostMusicIcon');
+  var viewMusicMarquee = document.getElementById('viewPostMusicMarquee');
   var viewMusicText = document.getElementById('viewPostMusicText');
   var viewMusicToggleBtn = document.getElementById('viewPostMusicToggleBtn');
+  var viewMusicMarqueeRaf = null;
+
+  function stopViewMusicMarquee() {
+    if (viewMusicMarqueeRaf !== null) {
+      cancelAnimationFrame(viewMusicMarqueeRaf);
+      viewMusicMarqueeRaf = null;
+    }
+    if (viewMusicMarquee) {
+      viewMusicMarquee.classList.remove('is-marquee');
+      viewMusicMarquee.style.removeProperty('--pg-marquee-dist');
+      viewMusicMarquee.style.removeProperty('--pg-marquee-dur');
+    }
+  }
+
+  function syncViewMusicMarquee() {
+    stopViewMusicMarquee();
+    if (!viewMusicMarquee || !viewMusicText || !viewMusicSubtitle) return;
+    if (viewMusicSubtitle.style.display === 'none') return;
+    viewMusicMarqueeRaf = requestAnimationFrame(function() {
+      viewMusicMarqueeRaf = requestAnimationFrame(function() {
+        viewMusicMarqueeRaf = null;
+        if (!viewModal || !viewModal.classList.contains('visible')) return;
+        var boxW = viewMusicMarquee.clientWidth || 0;
+        var txtW = viewMusicText.scrollWidth || 0;
+        var overflow = txtW - boxW;
+        if (boxW > 20 && overflow > 2) {
+          var dist = Math.ceil(overflow + 8);
+          var scrollSec = Math.max(3.6, Math.min(14, dist / 26));
+          var totalSec = Math.round((scrollSec / 0.48) * 10) / 10;
+          viewMusicMarquee.style.setProperty('--pg-marquee-dist', '-' + dist + 'px');
+          viewMusicMarquee.style.setProperty('--pg-marquee-dur', totalSec + 's');
+          viewMusicMarquee.classList.add('is-marquee');
+        }
+      });
+    });
+  }
+
+  window.addEventListener('resize', function() {
+    if (viewModal && viewModal.classList.contains('visible') && viewMusicSubtitle && viewMusicSubtitle.style.display !== 'none') {
+      syncViewMusicMarquee();
+    }
+  });
 
   if (viewMusicToggleBtn) {
     viewMusicToggleBtn.addEventListener('click', function(e) {
@@ -1254,18 +1302,14 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
 
     updateAuthorHeader(postAuthorUsername, postAuthorAvatar, postAuthorVerified);
 
-    if (openDeleteBtn) {
-      if (isAdmin || (Number(postAuthorId) === Number(currentUserId) && Number(currentUserId) > 0)) {
-        openDeleteBtn.style.display = 'flex';
-      } else {
-        openDeleteBtn.style.display = 'none';
-      }
-    }
+    var canOwnerAct = Number(postAuthorId) === Number(currentUserId) && Number(currentUserId) > 0;
+    var canDeletePost = Boolean(isAdmin || canOwnerAct);
     if (viewPostMoreBtn) {
       viewPostMoreBtn.setAttribute('data-post-more-img', btn.dataset.img || '');
       viewPostMoreBtn.setAttribute('data-post-more-id', activePostId || '');
       viewPostMoreBtn.setAttribute('data-post-more-user', postAuthorUsername || '');
-      viewPostMoreBtn.setAttribute('data-post-more-owner', (Number(postAuthorId) === Number(currentUserId) && Number(currentUserId) > 0) ? '1' : '0');
+      viewPostMoreBtn.setAttribute('data-post-more-owner', canOwnerAct ? '1' : '0');
+      viewPostMoreBtn.setAttribute('data-post-more-delete', canDeletePost ? '1' : '0');
     }
     var viewShareBtn = document.getElementById('viewPostShareBtn');
     if (viewShareBtn) {
@@ -1307,7 +1351,21 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
     var mStart = btn.dataset.musicStart !== undefined && btn.dataset.musicStart !== '' ? Number(btn.dataset.musicStart) : null;
     var mEnd = btn.dataset.musicEnd !== undefined && btn.dataset.musicEnd !== '' ? Number(btn.dataset.musicEnd) : null;
     if (mId && mTitle) {
-      if (viewMusicSubtitle) viewMusicSubtitle.style.display = 'inline-flex';
+      if (viewMusicSubtitle) viewMusicSubtitle.style.display = 'flex';
+      var viewCoverId = (mCover && /^[0-9]{1,18}$/.test(mCover))
+        ? mCover
+        : (/^[0-9]{1,18}$/.test(mId) ? mId : '');
+      if (viewMusicCover) {
+        if (viewCoverId) {
+          viewMusicCover.src = '/api/itunes/cover/' + encodeURIComponent(viewCoverId);
+          viewMusicCover.style.display = 'block';
+          if (viewMusicIcon) viewMusicIcon.style.display = 'none';
+        } else {
+          viewMusicCover.removeAttribute('src');
+          viewMusicCover.style.display = 'none';
+          if (viewMusicIcon) viewMusicIcon.style.display = 'inline-flex';
+        }
+      }
       if (viewMusicText) {
         viewMusicText.textContent = mArtist ? (mArtist + ' • ' + mTitle) : mTitle;
       }
@@ -1323,6 +1381,11 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
       }
     } else {
       if (viewMusicSubtitle) viewMusicSubtitle.style.display = 'none';
+      if (viewMusicCover) {
+        viewMusicCover.removeAttribute('src');
+        viewMusicCover.style.display = 'none';
+      }
+      if (viewMusicIcon) viewMusicIcon.style.display = 'inline-flex';
       if (viewMusicText) viewMusicText.textContent = '';
       if (viewMusicToggleBtn) {
         viewMusicToggleBtn.style.display = 'none';
@@ -1358,6 +1421,11 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
 
     viewModal.classList.add('visible');
     syncBodyOverflow();
+    if (mId && mTitle) {
+      syncViewMusicMarquee();
+    } else {
+      stopViewMusicMarquee();
+    }
     var skipOverlayPush = Boolean(opts && opts.skipOverlayPush);
     if (!skipOverlayPush && window.__pgPushOverlay) {
       window.__pgPushOverlay('profile-post', function(fromPop) {
@@ -1367,6 +1435,7 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
   }
 
   function closePostView(fromPop) {
+    stopViewMusicMarquee();
     if (window.pgPostMusic && window.pgPostMusic.stop) window.pgPostMusic.stop();
     if (window.endModalDwell) window.endModalDwell();
     cancelReplyMode();
@@ -1834,21 +1903,6 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
     syncBodyOverflow();
   }
 
-  if (openDeleteBtn && deleteModal) {
-    openDeleteBtn.addEventListener('click', function() {
-      if (deleteError) {
-        deleteError.textContent = '';
-        deleteError.classList.remove('visible');
-      }
-      if (confirmDeleteBtn) {
-        confirmDeleteBtn.disabled = false;
-        confirmDeleteBtn.textContent = i18n.deleteBtn;
-      }
-      deleteModal.classList.add('visible');
-      syncBodyOverflow();
-    });
-  }
-
   if (closeDeleteModalBtn) closeDeleteModalBtn.addEventListener('click', hideDeleteModal);
   if (cancelDeleteBtn) cancelDeleteBtn.addEventListener('click', hideDeleteModal);
 
@@ -1857,6 +1911,35 @@ ${data.current_user_id ? renderShareSheetScript(data.current_user_id, t) : ''}
       if (e.target === deleteModal) hideDeleteModal();
     });
   }
+
+  function handleProfilePostDeleted(ev) {
+    var deletedPostId = ev && ev.detail && ev.detail.postId ? String(ev.detail.postId) : '';
+    if (!deletedPostId) return;
+    var wasInProfileGrid = Boolean(document.querySelector('#profileGrid .post-item-btn[data-post-id="' + deletedPostId + '"]'));
+    hideDeleteModal();
+    if (String(activePostId || '') === deletedPostId) {
+      closePostView();
+    }
+    document.querySelectorAll('.post-item-btn[data-post-id="' + deletedPostId + '"]').forEach(function(item) {
+      item.remove();
+    });
+    if (wasInProfileGrid) {
+      var countEl = document.querySelector('.profile-stats .stat-item:first-child .stat-number');
+      if (countEl) {
+        var cur = parseInt(countEl.textContent, 10) || 1;
+        countEl.textContent = Math.max(0, cur - 1);
+      }
+    }
+    var grid = document.getElementById('profileGrid');
+    if (grid && grid.children.length === 0) {
+      grid.outerHTML = '<div class="profile-empty" id="profileEmpty">' + escapeHtmlClient(i18n.noPostsText) + '</div>';
+    }
+  }
+  if (window.__pgProfileDeleteHandler) {
+    window.removeEventListener('pg:post-deleted', window.__pgProfileDeleteHandler);
+  }
+  window.__pgProfileDeleteHandler = handleProfilePostDeleted;
+  window.addEventListener('pg:post-deleted', handleProfilePostDeleted);
 
   if (confirmDeleteBtn) {
     confirmDeleteBtn.addEventListener('click', async function() {

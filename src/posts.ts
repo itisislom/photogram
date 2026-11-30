@@ -2,7 +2,9 @@ import { Env, Post, PostMediaItem, FeedPost, Comment } from './types';
 import { getUserFromRequest } from './auth';
 import { savePostTags, adjustAffinity, adjustTagAffinity, adjustPostEngagementBatch, invalidateRecommendationCaches } from './recommendations';
 import { createNotification, extractMentionUsernames, notifyMentionedUsers, removeNotification } from './notifications';
-import { isValidDeezerCoverHash, isValidDeezerTrackId } from './functions/deezer';
+import { isValidItunesTrackId } from './functions/itunes';
+import { moderatePostImages, ModerationImageInput } from './functions/moderation';
+import { detectLanguage } from './languages';
 import {
   acquireCooldownAtomic,
   checkContentLength,
@@ -16,8 +18,6 @@ import {
 } from './security';
 
 const MAX_POST_IMAGE_SIZE = 5 * 1024 * 1024;
-const MAX_THUMB_IMAGE_SIZE = 300 * 1024;
-const MAX_FULL_IMAGE_SIZE = 2.5 * 1024 * 1024;
 const MAX_CAROUSEL_ITEMS = 10;
 const MAX_CAROUSEL_TOTAL_SIZE = 25 * 1024 * 1024;
 const MAX_CAROUSEL_ASPECT_DIFF = 0.04;
@@ -124,7 +124,7 @@ function parsePostMusicFromForm(form: FormData): {
       music_end: null,
     };
   }
-  if (!isValidDeezerTrackId(rawId)) {
+  if (!isValidItunesTrackId(rawId)) {
     return { ok: false, error: 'Некорректный идентификатор трека' };
   }
   const rawTitle = typeof form.get('music_title') === 'string' ? (form.get('music_title') as string).trim().slice(0, 120) : '';
@@ -132,8 +132,8 @@ function parsePostMusicFromForm(form: FormData): {
   if (!rawTitle || !rawArtist) {
     return { ok: false, error: 'Некорректные метаданные трека' };
   }
-  const rawCover = typeof form.get('music_cover') === 'string' ? (form.get('music_cover') as string).trim().toLowerCase() : '';
-  const cover = rawCover && isValidDeezerCoverHash(rawCover) ? rawCover : null;
+  const rawCover = typeof form.get('music_cover') === 'string' ? (form.get('music_cover') as string).trim() : '';
+  const cover = rawCover && isValidItunesTrackId(rawCover) ? rawCover : rawId;
 
   const rawStart = typeof form.get('music_start') === 'string' ? (form.get('music_start') as string).trim() : '';
   const rawEnd = typeof form.get('music_end') === 'string' ? (form.get('music_end') as string).trim() : '';
@@ -214,11 +214,9 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
     ext: string;
     width: number;
     height: number;
-    thumbBytes: Uint8Array | null;
-    fullBytes: Uint8Array | null;
   }
 
-  const rawFiles: Array<{ main: File; thumb: File | null; full: File | null }> = [];
+  const rawFiles: File[] = [];
   const indexedFirst = form.get('image_0');
   if (indexedFirst && typeof indexedFirst !== 'string') {
     const countToRead = parsedCount > 0 ? parsedCount : MAX_CAROUSEL_ITEMS;
@@ -230,26 +228,14 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
         }
         break;
       }
-      const tf = i === 0 ? form.get('image_thumb_0') || form.get('image_thumb') : null;
-      const ff = form.get(`image_full_${i}`);
-      rawFiles.push({
-        main: f,
-        thumb: tf && typeof tf !== 'string' ? tf : null,
-        full: ff && typeof ff !== 'string' ? ff : null,
-      });
+      rawFiles.push(f);
     }
   } else {
     const singleFile = form.get('image');
     if (!singleFile || typeof singleFile === 'string') {
       return jsonError('Файл изображения не передан', 400);
     }
-    const tf = form.get('image_thumb');
-    const ff = form.get('image_full');
-    rawFiles.push({
-      main: singleFile,
-      thumb: tf && typeof tf !== 'string' ? tf : null,
-      full: ff && typeof ff !== 'string' ? ff : null,
-    });
+    rawFiles.push(singleFile);
   }
 
   if (rawFiles.length === 0 || rawFiles.length > MAX_CAROUSEL_ITEMS) {
@@ -261,11 +247,11 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
   let firstRatio = 0;
 
   for (let i = 0; i < rawFiles.length; i++) {
-    const item = rawFiles[i];
-    if (item.main.size <= 0 || item.main.size > MAX_POST_IMAGE_SIZE) {
+    const file = rawFiles[i];
+    if (file.size <= 0 || file.size > MAX_POST_IMAGE_SIZE) {
       return jsonError('Максимальный размер фото — 5 МБ', 400);
     }
-    const bytes = new Uint8Array(await item.main.arrayBuffer());
+    const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.byteLength <= 0 || bytes.byteLength > MAX_POST_IMAGE_SIZE) {
       return jsonError('Максимальный размер фото — 5 МБ', 400);
     }
@@ -289,49 +275,12 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
       return jsonError('Все фото в карусели должны соответствовать формату первого фото', 400);
     }
 
-    let thumbBytes: Uint8Array | null = null;
-    let fullBytes: Uint8Array | null = null;
-
-    if (i === 0 && item.thumb) {
-      if (item.thumb.size <= 0 || item.thumb.size > MAX_THUMB_IMAGE_SIZE) {
-        return jsonError('Неверный размер миниатюры изображения', 400);
-      }
-      const tb = new Uint8Array(await item.thumb.arrayBuffer());
-      totalBytes += tb.byteLength;
-      if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
-        return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
-      }
-      const detThumb = validateImageBytes(tb, 512);
-      if (!detThumb || detThumb.ext !== 'webp' || !isValidPostAspect(detThumb.width, detThumb.height)) {
-        return jsonError('Неверный формат миниатюры изображения', 400);
-      }
-      thumbBytes = tb;
-    }
-
-    if (item.full) {
-      if (item.full.size <= 0 || item.full.size > MAX_FULL_IMAGE_SIZE) {
-        return jsonError('Неверный размер полной версии изображения', 400);
-      }
-      const fb = new Uint8Array(await item.full.arrayBuffer());
-      totalBytes += fb.byteLength;
-      if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
-        return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
-      }
-      const detFull = validateImageBytes(fb, 2048);
-      if (!detFull || detFull.ext !== 'webp' || !isValidPostAspect(detFull.width, detFull.height)) {
-        return jsonError('Неверный формат полной версии изображения', 400);
-      }
-      fullBytes = fb;
-    }
-
     validatedSlides.push({
       bytes,
       mime: detected.mime,
       ext: detected.ext,
       width: detected.width,
       height: detected.height,
-      thumbBytes,
-      fullBytes,
     });
   }
 
@@ -340,6 +289,15 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
   const musicParsed = parsePostMusicFromForm(form);
   if (!musicParsed.ok) {
     return jsonError(musicParsed.error, 400);
+  }
+
+  const imagesToModerate: ModerationImageInput[] = validatedSlides.map((s) => ({
+    bytes: s.bytes,
+    mime: s.mime,
+  }));
+  const modResult = await moderatePostImages(env, currentUser.id, getClientIp(request), imagesToModerate, detectLanguage(request));
+  if (!modResult.ok) {
+    return jsonResponse({ success: false, code: modResult.code, error: modResult.error }, modResult.status);
   }
 
   const cdAllowed = await acquireCooldownAtomic(env, `post:cd:${currentUser.id}`, 10);
@@ -354,8 +312,8 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
   const uploadedKeys: string[] = [];
   const putTasks: Promise<unknown>[] = [];
   const savedMedia: PostMediaItem[] = [];
-  let firstThumbKey: string | null = null;
-  let firstFullKey: string | null = null;
+  const firstThumbKey: string | null = null;
+  const firstFullKey: string | null = null;
   const stamp = Date.now();
   const groupUid = crypto.randomUUID().slice(0, 8);
 
@@ -364,12 +322,6 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
     const suffix = i === 0 ? '' : `_m${i}`;
     const baseKey = `posts/${currentUser.id}_${stamp}_${groupUid}${suffix}`;
     const imageKey = `${baseKey}.${s.ext}`;
-    const thumbKey = i === 0 && s.ext === 'webp' && s.thumbBytes ? `${baseKey}_thumb.webp` : null;
-    const fullKey = s.ext === 'webp' && s.fullBytes ? `${baseKey}_full.webp` : null;
-    if (i === 0) {
-      firstThumbKey = thumbKey;
-      firstFullKey = fullKey;
-    }
 
     uploadedKeys.push(imageKey);
     putTasks.push(
@@ -377,22 +329,6 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
         httpMetadata: { contentType: s.mime, cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
       }),
     );
-    if (thumbKey && s.thumbBytes) {
-      uploadedKeys.push(thumbKey);
-      putTasks.push(
-        env.STORAGE.put(thumbKey, s.thumbBytes, {
-          httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
-        }),
-      );
-    }
-    if (fullKey && s.fullBytes) {
-      uploadedKeys.push(fullKey);
-      putTasks.push(
-        env.STORAGE.put(fullKey, s.fullBytes, {
-          httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
-        }),
-      );
-    }
     savedMedia.push({
       image_key: imageKey,
       image_width: s.width,
@@ -627,8 +563,6 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
         ext: string;
         width: number;
         height: number;
-        thumbBytes: Uint8Array | null;
-        fullBytes: Uint8Array | null;
       };
 
   const resolvedSlides: ResolvedSlide[] = [];
@@ -683,45 +617,6 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
         return jsonError('Недопустимые пропорции изображения (поддерживаются от 9:16 до 1.91:1)', 400);
       }
 
-      let thumbBytes: Uint8Array | null = null;
-      let fullBytes: Uint8Array | null = null;
-
-      if (i === 0) {
-        const tf = form.get('image_thumb_0') || form.get(`image_thumb_${fileIdx}`);
-        if (tf && typeof tf !== 'string') {
-          if (tf.size <= 0 || tf.size > MAX_THUMB_IMAGE_SIZE) {
-            return jsonError('Неверный размер миниатюры изображения', 400);
-          }
-          const tb = new Uint8Array(await tf.arrayBuffer());
-          totalBytes += tb.byteLength;
-          if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
-            return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
-          }
-          const detThumb = validateImageBytes(tb, 512);
-          if (!detThumb || detThumb.ext !== 'webp' || !isValidPostAspect(detThumb.width, detThumb.height)) {
-            return jsonError('Неверный формат миниатюры изображения', 400);
-          }
-          thumbBytes = tb;
-        }
-      }
-
-      const ff = form.get(`image_full_${fileIdx}`);
-      if (ff && typeof ff !== 'string') {
-        if (ff.size <= 0 || ff.size > MAX_FULL_IMAGE_SIZE) {
-          return jsonError('Неверный размер полной версии изображения', 400);
-        }
-        const fb = new Uint8Array(await ff.arrayBuffer());
-        totalBytes += fb.byteLength;
-        if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
-          return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
-        }
-        const detFull = validateImageBytes(fb, 2048);
-        if (!detFull || detFull.ext !== 'webp' || !isValidPostAspect(detFull.width, detFull.height)) {
-          return jsonError('Неверный формат полной версии изображения', 400);
-        }
-        fullBytes = fb;
-      }
-
       resolvedSlides.push({
         kind: 'new',
         bytes,
@@ -729,8 +624,6 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
         ext: detected.ext,
         width: detected.width,
         height: detected.height,
-        thumbBytes,
-        fullBytes,
       });
     } else {
       return jsonError('Неверный тип элемента изображения', 400);
@@ -750,35 +643,26 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
     }
   }
 
-  let existingCoverThumbBytes: Uint8Array | null = null;
-  let existingCoverThumbKey: string | null = null;
-  if (resolvedSlides[0].kind === 'existing') {
-    const ctf = form.get('cover_thumb');
-    const derived = derivePostVariantKeys(resolvedSlides[0].image_key);
-    if (ctf && typeof ctf !== 'string' && derived.thumbKey) {
-      if (ctf.size <= 0 || ctf.size > MAX_THUMB_IMAGE_SIZE) {
-        return jsonError('Неверный размер миниатюры изображения', 400);
-      }
-      const tb = new Uint8Array(await ctf.arrayBuffer());
-      totalBytes += tb.byteLength;
-      if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
-        return jsonError('Слишком большой размер публикации (максимум 25 МБ)', 413);
-      }
-      const detThumb = validateImageBytes(tb, 512);
-      if (!detThumb || detThumb.ext !== 'webp' || !isValidPostAspect(detThumb.width, detThumb.height)) {
-        return jsonError('Неверный формат миниатюры изображения', 400);
-      }
-      existingCoverThumbBytes = tb;
-      existingCoverThumbKey = derived.thumbKey;
-    }
-  }
-
   const captionRaw = typeof form.get('caption') === 'string' ? (form.get('caption') as string) : '';
   const caption = captionRaw.trim().slice(0, MAX_CAPTION_LEN);
   const musicParsed = parsePostMusicFromForm(form);
   if (!musicParsed.ok) {
     return jsonError(musicParsed.error, 400);
   }
+
+  const imagesToModerate: ModerationImageInput[] = [];
+  for (const s of resolvedSlides) {
+    if (s.kind === 'new') {
+      imagesToModerate.push({ bytes: s.bytes, mime: s.mime });
+    }
+  }
+  if (imagesToModerate.length > 0) {
+    const modResult = await moderatePostImages(env, currentUser.id, getClientIp(request), imagesToModerate, detectLanguage(request));
+    if (!modResult.ok) {
+      return jsonResponse({ success: false, code: modResult.code, error: modResult.error }, modResult.status);
+    }
+  }
+
   const STOP_WORDS_18_PLUS = /(18\+|nsfw|nude|onlyfans|нюдс|интим|порно|секс|эротика|сиськи|писька|член|вагина|дикпик)/i;
   const isSensitive = STOP_WORDS_18_PLUS.test(caption) ? 1 : 0;
 
@@ -801,8 +685,6 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
       const suffix = i === 0 ? '' : `_m${i}`;
       const baseKey = `posts/${currentUser.id}_${stamp}_${groupUid}${suffix}`;
       const imageKey = `${baseKey}.${s.ext}`;
-      const thumbKey = i === 0 && s.ext === 'webp' && s.thumbBytes ? `${baseKey}_thumb.webp` : null;
-      const fullKey = s.ext === 'webp' && s.fullBytes ? `${baseKey}_full.webp` : null;
 
       uploadedNewKeys.push(imageKey);
       putTasks.push(
@@ -810,22 +692,6 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
           httpMetadata: { contentType: s.mime, cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
         }),
       );
-      if (thumbKey && s.thumbBytes) {
-        uploadedNewKeys.push(thumbKey);
-        putTasks.push(
-          env.STORAGE.put(thumbKey, s.thumbBytes, {
-            httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
-          }),
-        );
-      }
-      if (fullKey && s.fullBytes) {
-        uploadedNewKeys.push(fullKey);
-        putTasks.push(
-          env.STORAGE.put(fullKey, s.fullBytes, {
-            httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
-          }),
-        );
-      }
       finalMedia.push({
         image_key: imageKey,
         image_width: s.width,
@@ -833,14 +699,6 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
         position: i,
       });
     }
-  }
-
-  if (existingCoverThumbKey && existingCoverThumbBytes) {
-    putTasks.push(
-      env.STORAGE.put(existingCoverThumbKey, existingCoverThumbBytes, {
-        httpMetadata: { contentType: 'image/webp', cacheControl: PUBLIC_MEDIA_CACHE_CONTROL },
-      }),
-    );
   }
 
   if (putTasks.length > 0) {
@@ -939,9 +797,6 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
       await Promise.all(keysToDelete.map((k) => env.STORAGE.delete(k).catch(() => {})));
     } catch {}
     await purgePublicMediaEdgeCache(keysToDelete);
-  }
-  if (existingCoverThumbKey) {
-    await purgePublicMediaEdgeCache([existingCoverThumbKey]);
   }
 
   return jsonResponse(

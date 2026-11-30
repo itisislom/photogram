@@ -94,8 +94,14 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
     : '';
 
   const hasMusic = Boolean(p.music_id && p.music_title);
+  const musicCoverId = (p.music_cover && /^[0-9]{1,18}$/.test(p.music_cover))
+    ? p.music_cover
+    : (p.music_id && /^[0-9]{1,18}$/.test(p.music_id) ? p.music_id : '');
+  const musicCoverHtml = musicCoverId
+    ? `<img class="post-header-music-cover" src="/api/itunes/cover/${encodeURIComponent(musicCoverId)}" alt="" loading="lazy">`
+    : `<span class="post-header-music-icon">${POST_MUSIC_MINI_ICON}</span>`;
   const musicSubtitleHtml = hasMusic
-    ? `<span class="post-header-music"><span class="post-header-music-icon">${POST_MUSIC_MINI_ICON}</span><span class="post-header-music-text">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span>`
+    ? `<span class="post-header-music">${musicCoverHtml}<span class="post-header-music-marquee"><span class="post-header-music-track">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span><span class="post-music-source">iTunes</span></span>`
     : '';
   const musicSoundBtnHtml = hasMusic
     ? `<button type="button" class="post-music-sound-btn post-music-sound-corner is-muted" data-music-toggle-post="${p.id}" data-music-id="${escapeHtml(p.music_id || '')}" data-music-title="${escapeHtml(p.music_title || '')}" data-music-artist="${escapeHtml(p.music_artist || '')}" data-music-cover="${escapeHtml(p.music_cover || '')}" data-music-start="${p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : ''}" data-music-end="${p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : ''}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button>`
@@ -120,8 +126,7 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
         <button type="button" class="feed-card-follow-btn" data-author-id="${p.user_id}" data-username="${escapeHtml(p.username)}" data-following="false">
           ${escapeHtml(t.recommendations.follow)}
         </button>` : ''}
-        ${canAdminDelete ? `<button type="button" class="modal-icon-btn modal-icon-danger feed-delete-post-btn" data-delete-post-id="${p.id}" aria-label="${escapeHtml(t.post.deletePost)}" title="${escapeHtml(t.post.deletePost)}">${TRASH_POST_ICON}</button>` : ''}
-        <button type="button" class="post-more-btn" data-post-more-img="${postMediaUrl(p.image_key, 'full')}" data-post-more-id="${p.id}" data-post-more-user="${escapeHtml(p.username)}" data-post-more-owner="${Number(p.user_id) === Number(currentUserId) && Number(currentUserId) > 0 ? '1' : '0'}" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
+        <button type="button" class="post-more-btn" data-post-more-img="${postMediaUrl(p.image_key, 'full')}" data-post-more-id="${p.id}" data-post-more-user="${escapeHtml(p.username)}" data-post-more-owner="${Number(p.user_id) === Number(currentUserId) && Number(currentUserId) > 0 ? '1' : '0'}" data-post-more-delete="${(canAdminDelete || (Number(p.user_id) === Number(currentUserId) && Number(currentUserId) > 0)) ? '1' : '0'}" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
       </div>
     </header>
 
@@ -442,8 +447,14 @@ ${renderShareSheetScript(currentUser.id, t)}
     }
     var hasMusic = Boolean(p.music_id && p.music_title);
     var musicLabel = hasMusic ? (p.music_artist ? (p.music_artist + ' • ' + p.music_title) : String(p.music_title || '')) : '';
+    var mCoverId = (p.music_cover && /^[0-9]{1,18}$/.test(String(p.music_cover)))
+      ? String(p.music_cover)
+      : (p.music_id && /^[0-9]{1,18}$/.test(String(p.music_id)) ? String(p.music_id) : '');
+    var mCoverHtml = mCoverId
+      ? '<img class="post-header-music-cover" src="/api/itunes/cover/' + encodeURIComponent(mCoverId) + '" alt="" loading="lazy">'
+      : '<span class="post-header-music-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span>';
     var musicSubtitleStr = hasMusic
-      ? '<span class="post-header-music"><span class="post-header-music-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span><span class="post-header-music-text">' + escapeHtmlClient(musicLabel) + '</span></span>'
+      ? '<span class="post-header-music">' + mCoverHtml + '<span class="post-header-music-marquee"><span class="post-header-music-track">' + escapeHtmlClient(musicLabel) + '</span></span><span class="post-music-source">iTunes</span></span>'
       : '';
     var mStartAttr = (p.music_start !== null && p.music_start !== undefined) ? String(p.music_start) : '';
     var mEndAttr = (p.music_end !== null && p.music_end !== undefined) ? String(p.music_end) : '';
@@ -469,8 +480,7 @@ ${renderShareSheetScript(currentUser.id, t)}
         '</a>' +
         '<div class="feed-card-header-right">' +
           (isSuggested ? '<button type="button" class="feed-card-follow-btn" data-author-id="' + Number(p.user_id) + '" data-username="' + escapeHtmlClient(username) + '" data-following="false">' + escapeHtmlClient(i18n.follow) + '</button>' : '') +
-          ${isAdmin ? `'<button type="button" class="modal-icon-btn modal-icon-danger feed-delete-post-btn" data-delete-post-id="' + Number(p.id) + '" aria-label="' + escapeHtmlClient(i18n.deletePostLabel) + '" title="' + escapeHtmlClient(i18n.deletePostLabel) + '">' + TRASH_POST_HTML + '</button>' +` : ''}
-          '<button type="button" class="post-more-btn" data-post-more-img="/media/' + encodeURIComponent(p.image_key || '') + (typeof p.image_key === 'string' && p.image_key.slice(-5) === '.webp' ? '?v=full' : '') + '" data-post-more-id="' + Number(p.id) + '" data-post-more-user="' + escapeHtmlClient(username) + '" data-post-more-owner="' + (Number(p.user_id) === ${Number(currentUser.id)} ? '1' : '0') + '" aria-label="' + escapeHtmlClient(i18n.moreOptions) + '" title="' + escapeHtmlClient(i18n.moreOptions) + '">' + MORE_DOTS_HTML + '</button>' +
+          '<button type="button" class="post-more-btn" data-post-more-img="/media/' + encodeURIComponent(p.image_key || '') + (typeof p.image_key === 'string' && p.image_key.slice(-5) === '.webp' ? '?v=full' : '') + '" data-post-more-id="' + Number(p.id) + '" data-post-more-user="' + escapeHtmlClient(username) + '" data-post-more-owner="' + (Number(p.user_id) === ${Number(currentUser.id)} ? '1' : '0') + '" data-post-more-delete="' + ((${isAdmin ? 'true' : 'false'} || Number(p.user_id) === ${Number(currentUser.id)}) ? '1' : '0') + '" aria-label="' + escapeHtmlClient(i18n.moreOptions) + '" title="' + escapeHtmlClient(i18n.moreOptions) + '">' + MORE_DOTS_HTML + '</button>' +
         '</div>' +
       '</header>' +
       '<div class="feed-card-image-wrap" data-post-id="' + Number(p.id) + '"' + arAttr + '>' +
@@ -941,6 +951,11 @@ ${renderShareSheetScript(currentUser.id, t)}
     }
     if (remaining < 700) {
       loadNextFeedPage();
+    }
+    if (window.pgSyncMusicMarquee) {
+      requestAnimationFrame(function() {
+        window.pgSyncMusicMarquee(scope);
+      });
     }
   }
 

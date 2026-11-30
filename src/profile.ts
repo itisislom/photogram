@@ -5,11 +5,13 @@ import { adjustAffinity, getPersonalizedExplore, invalidateRecommendationCaches 
 import { isBlockedUsername } from './blockedUsernames';
 import { detectLanguage, getTranslations } from './languages';
 import { createNotification, removeNotification } from './notifications';
+import { moderatePostImages } from './functions/moderation';
 import {
   acquireCooldownAtomic,
   checkContentLength,
   consumeBurstWithLockoutAtomic,
   consumeRateLimitAtomic,
+  getClientIp,
   parsePositiveId,
   readJsonWithLimit,
   validateImageBytes,
@@ -340,6 +342,13 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
 
   if (!detected) {
     return jsonError('Разрешены только форматы JPEG, PNG, WEBP', 400);
+  }
+
+  const modResult = await moderatePostImages(env, currentUser.id, getClientIp(request), [
+    { bytes, mime: detected.mime },
+  ], detectLanguage(request));
+  if (!modResult.ok) {
+    return jsonResponse({ success: false, code: modResult.code, error: modResult.error }, modResult.status);
   }
 
   const cdAllowed = await acquireCooldownAtomic(env, `avatar:${currentUser.id}`, 10);

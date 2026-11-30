@@ -590,4 +590,11 @@ export interface Translations {
     stepsSafari: string;
     stepsIos: string;
   };
+  moderation: {
+    nsfwBlocked: string;
+    rateLimit: string;
+    dailyLimit: string;
+    globalLimit: string;
+    unavailable: string;
+  };
 }

@@ -3,7 +3,7 @@ import { getStyles } from './styles';
 import { handleLogin, handleRegister, handleLogout, handleChangePassword, handleSwitchAccount, handleRemoveAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
 import { getProfileData, handleUpdateProfile, handleUploadAvatar, getExploreData, handleSearchUsers, handleResolveMentions, handleToggleFollow, getFollowersList, getFollowingList } from './profile';
 import { handleCreatePost, handleUpdatePost, getEditablePostForUser, handleDeletePost, handleToggleLike, handleGetPostLikes, handleGetCommentLikes, getFeedPosts, handleGetComments, handleCreateComment, handleDeleteComment, handleToggleCommentLike, handleToggleCommentPin } from './posts';
-import { handleDeezerChart, handleDeezerSearch, handleDeezerStream, handleDeezerCover } from './functions/deezer';
+import { handleItunesChart, handleItunesSearch, handleItunesStream, handleItunesCover } from './functions/itunes';
 import { loginPage } from './pages/login';
 import { registerPage } from './pages/register';
 import { profilePage, userNotFoundPage } from './pages/profile';
@@ -679,22 +679,22 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       return handleUpdatePost(request, env);
     }
 
-    if (pathname === '/api/deezer/chart' && method === 'GET') {
-      return handleDeezerChart(request, env);
+    if (pathname === '/api/itunes/chart' && method === 'GET') {
+      return handleItunesChart(request, env);
     }
 
-    if (pathname === '/api/deezer/search' && method === 'GET') {
-      return handleDeezerSearch(request, env);
+    if (pathname === '/api/itunes/search' && method === 'GET') {
+      return handleItunesSearch(request, env);
     }
 
-    if (pathname.startsWith('/api/deezer/stream/') && method === 'GET') {
-      const trackId = pathname.slice('/api/deezer/stream/'.length).replace(/\/+$/, '');
-      return handleDeezerStream(request, env, trackId);
+    if (pathname.startsWith('/api/itunes/stream/') && method === 'GET') {
+      const trackId = pathname.slice('/api/itunes/stream/'.length).replace(/\/+$/, '');
+      return handleItunesStream(request, env, trackId);
     }
 
-    if (pathname.startsWith('/api/deezer/cover/') && method === 'GET') {
-      const coverHash = pathname.slice('/api/deezer/cover/'.length).replace(/\/+$/, '');
-      return handleDeezerCover(request, env, coverHash);
+    if (pathname.startsWith('/api/itunes/cover/') && method === 'GET') {
+      const coverId = pathname.slice('/api/itunes/cover/'.length).replace(/\/+$/, '');
+      return handleItunesCover(request, env, coverId);
     }
 
     if (pathname === '/api/posts/delete' && method === 'POST') {

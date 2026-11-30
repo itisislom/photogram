@@ -271,13 +271,16 @@ ${renderChooseMusicScript(t)}
     postMusicChip.style.display = 'flex';
     if (postMusicChipTitle) postMusicChipTitle.textContent = String(selectedMusic.title || '');
     if (postMusicChipArtist) {
-      postMusicChipArtist.textContent = String(selectedMusic.artist || '') + formatMusicRangeLabel(selectedMusic);
+      postMusicChipArtist.textContent = String(selectedMusic.artist || '') + formatMusicRangeLabel(selectedMusic) + ' • iTunes';
     }
     if (postMusicChipCover) {
       while (postMusicChipCover.firstChild) postMusicChipCover.removeChild(postMusicChipCover.firstChild);
-      if (selectedMusic.cover_hash && /^[a-f0-9]{32}$/.test(String(selectedMusic.cover_hash))) {
+      var chipCoverId = (selectedMusic.cover_hash && /^[0-9]{1,18}$/.test(String(selectedMusic.cover_hash)))
+        ? String(selectedMusic.cover_hash)
+        : (/^[0-9]{1,18}$/.test(String(selectedMusic.id || '')) ? String(selectedMusic.id) : '');
+      if (chipCoverId) {
         var cImg = document.createElement('img');
-        cImg.src = '/api/deezer/cover/' + encodeURIComponent(String(selectedMusic.cover_hash));
+        cImg.src = '/api/itunes/cover/' + encodeURIComponent(chipCoverId);
         cImg.alt = '';
         postMusicChipCover.appendChild(cImg);
       } else {
@@ -1229,21 +1232,14 @@ ${renderChooseMusicScript(t)}
     sh = Math.max(1, sh);
 
     var feedDims = computeOutputDims(sw, sh, 1080, 1920);
-    var feedBlob = await renderCroppedBlob(slide.img, sx, sy, sw, sh, feedDims.w, feedDims.h, 'image/webp', 0.82);
+    var feedBlob = await renderCroppedBlob(slide.img, sx, sy, sw, sh, feedDims.w, feedDims.h, 'image/webp', 0.84);
 
     if (feedBlob && feedBlob.type === 'image/webp') {
-      var thumbBlob = null;
-      if (includeThumb) {
-        var thumbDims = computeOutputDims(sw, sh, 480, 480);
-        thumbBlob = await renderCroppedBlob(slide.img, sx, sy, sw, sh, thumbDims.w, thumbDims.h, 'image/webp', 0.78);
-      }
-      var fullDims = computeOutputDims(sw, sh, 1920, 1920);
-      var fullBlob = await renderCroppedBlob(slide.img, sx, sy, sw, sh, fullDims.w, fullDims.h, 'image/webp', 0.86);
       return {
         feed: feedBlob,
         feedName: 'post.webp',
-        thumb: thumbBlob && thumbBlob.type === 'image/webp' ? thumbBlob : null,
-        full: fullBlob && fullBlob.type === 'image/webp' ? fullBlob : null
+        thumb: null,
+        full: null
       };
     }
 
@@ -1281,37 +1277,22 @@ ${renderChooseMusicScript(t)}
             var sl = slides[ei];
             if (sl.existingKey && !sl.dirty) {
               mediaPlan.push({ kind: 'existing', key: sl.existingKey });
-              if (ei === 0 && initialCoverKey && sl.existingKey !== initialCoverKey && sl.img && sl.img.naturalWidth > 0 && sl.img.naturalHeight > 0) {
-                try {
-                  var cDims = computeOutputDims(sl.img.naturalWidth, sl.img.naturalHeight, 480, 480);
-                  var cThumb = await renderCroppedBlob(sl.img, 0, 0, sl.img.naturalWidth, sl.img.naturalHeight, cDims.w, cDims.h, 'image/webp', 0.78);
-                  if (cThumb && cThumb.type === 'image/webp') {
-                    fd.append('cover_thumb', cThumb, 'cover_thumb.webp');
-                  }
-                } catch (ctErr) {}
-              }
             } else {
-              var ev = await getCroppedVariantsForSlide(sl, ei === 0);
+              var ev = await getCroppedVariantsForSlide(sl, false);
               var fIdx = nextFileIdx++;
               fd.append('image_' + fIdx, ev.feed, 'post_' + fIdx + (ev.feedName === 'post.webp' ? '.webp' : '.jpg'));
-              if (ei === 0 && ev.thumb) fd.append('image_thumb_0', ev.thumb, 'post_thumb_0.webp');
-              if (ev.full) fd.append('image_full_' + fIdx, ev.full, 'post_full_' + fIdx + '.webp');
               mediaPlan.push({ kind: 'new', file_index: fIdx });
             }
           }
           fd.append('media_plan', JSON.stringify(mediaPlan));
         } else if (slides.length === 1) {
-          var v0 = await getCroppedVariantsForSlide(slides[0], true);
+          var v0 = await getCroppedVariantsForSlide(slides[0], false);
           fd.append('image', v0.feed, v0.feedName);
-          if (v0.thumb) fd.append('image_thumb', v0.thumb, 'post_thumb.webp');
-          if (v0.full) fd.append('image_full', v0.full, 'post_full.webp');
         } else {
           fd.append('media_count', String(slides.length));
           for (var i = 0; i < slides.length; i++) {
-            var vi = await getCroppedVariantsForSlide(slides[i], i === 0);
+            var vi = await getCroppedVariantsForSlide(slides[i], false);
             fd.append('image_' + i, vi.feed, 'post_' + i + (vi.feedName === 'post.webp' ? '.webp' : '.jpg'));
-            if (i === 0 && vi.thumb) fd.append('image_thumb_0', vi.thumb, 'post_thumb_0.webp');
-            if (vi.full) fd.append('image_full_' + i, vi.full, 'post_full_' + i + '.webp');
           }
         }
       } catch (cropErr) {

@@ -1,8 +1,13 @@
 import type { PostgresDb } from './db/client';
 
+export interface WorkersAiBinding {
+  run(model: string, inputs: Record<string, unknown>): Promise<unknown>;
+}
+
 export interface Env {
   DB: D1Database | PostgresDb;
   STORAGE: R2Bucket;
+  AI?: WorkersAiBinding;
   ASSETS?: { fetch(request: Request | string): Promise<Response> };
   REALTIME_HUB?: DurableObjectNamespace;
   DATABASE_URL?: string;

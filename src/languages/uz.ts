@@ -652,4 +652,11 @@ export const uz: Translations = {
     stepsSafari: '1. Safari → Sozlamalar → Veb-saytlar bo‘limini oching\n2. Photogram uchun «Ruxsat berish»ni tanlang\n3. Sahifani yangilang',
     stepsIos: '1. iPhone sozlamalari → Safari (yoki Photogram) ni oching\n2. Sayt ruxsatlarida kirishga ruxsat bering\n3. Ilovaga qayting',
   },
+  moderation: {
+    nsfwBlocked: '18+ kontentni joylashtirish taqiqlangan',
+    rateLimit: 'Rasm tekshiruvlari juda ko‘p. Bir necha daqiqa kuting',
+    dailyLimit: 'Kunlik rasm yuklash limiti tugadi. Ertaga qayta urinib ko‘ring',
+    globalLimit: 'Kunlik rasm xavfsizligi tekshiruvi limiti tugadi. Keyinroq urinib ko‘ring',
+    unavailable: 'Rasm xavfsizligi tekshiruvi vaqtincha mavjud emas. Keyinroq urinib ko‘ring',
+  },
 };

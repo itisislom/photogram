@@ -1,5 +1,5 @@
 import { ExploreData, User } from '../types';
-import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
+import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_ON_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { COMMENT_ICON, MINI_COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
 import { SHARE_ICON, renderShareSheetHtml, renderShareSheetScript } from './share';
@@ -158,7 +158,7 @@ export function explorePage(
           <span class="pics-author-name">${escapeHtml(p.username)}${p.is_verified ? renderVerifiedBadge(13) : ''}</span>
         </a>
         ${p.caption ? `<div class="pics-caption">${escapeHtml(p.caption)}</div>` : ''}
-        ${p.music_id && p.music_title ? `<div class="pics-music-pill"><span class="post-music-bar-icon">${POST_MUSIC_MINI_ICON}</span><span class="post-music-bar-text">${escapeHtml(p.music_artist ? `${p.music_artist} — ${p.music_title}` : String(p.music_title || ''))}</span><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="${p.id}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button></div>` : ''}
+        ${p.music_id && p.music_title ? `<div class="pics-music-pill">${(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? `<img class="pics-music-cover" src="/api/itunes/cover/${encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id))}" alt="" loading="lazy">` : `<span class="post-music-bar-icon">${POST_MUSIC_MINI_ICON}</span>`}<span class="post-header-music-marquee"><span class="post-header-music-track">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span><span class="pics-music-source">iTunes</span><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="${p.id}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button></div>` : ''}
         <div class="pics-date" data-ts="${escapeHtml(p.created_at || '')}">${escapeHtml(p.created_at ? formatPostDateTime(p.created_at, t) : '')}${p.edited_at ? ` • ${escapeHtml(t.messages.editedLabel)}` : ''}</div>
       </div>
       <div class="pics-side-bar">
@@ -205,13 +205,13 @@ export function explorePage(
       <button type="button" class="pics-close-btn" id="closePicsBtn" aria-label="${escapeHtml(t.common.close)}">${CLOSE_ICON}</button>
       <div class="pics-title">Pics</div>
       <div class="pics-top-actions">
-        ${isAdmin ? `<button type="button" class="pics-more-btn pics-delete-btn" id="picsDeletePostBtn" aria-label="${escapeHtml(t.post.deletePost)}" title="${escapeHtml(t.post.deletePost)}">${TRASH_POST_ICON}</button>` : ''}
         <button type="button" class="pics-more-btn" id="picsMoreBtn" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
       </div>
     </div>
     <div class="pics-feed" id="picsFeed">
       ${picsSlidesHtml}
     </div>
+    <div class="pics-sound-center-indicator" id="picsSoundCenterIndicator" aria-hidden="true"></div>
   </div>
 </div>`;
 
@@ -377,16 +377,119 @@ ${renderShareSheetScript(currentUser.id, t)}
   var closePicsBtn = document.getElementById('closePicsBtn');
   var picsFeed = document.getElementById('picsFeed');
 
+  var picsMarqueeRaf = null;
+  var picsFeedMuted = false;
+  var picsSoundCenterEl = document.getElementById('picsSoundCenterIndicator');
+  var picsSoundCenterTimer = null;
+  var PICS_SOUND_ON_SVG = ${safeJsonForScript(POST_SOUND_ON_ICON)};
+  var PICS_SOUND_OFF_SVG = ${safeJsonForScript(POST_SOUND_OFF_ICON)};
+
+  function showPicsSoundCenterIndicator(muted) {
+    if (!picsSoundCenterEl) return;
+    if (picsSoundCenterTimer) {
+      clearTimeout(picsSoundCenterTimer);
+      picsSoundCenterTimer = null;
+    }
+    picsSoundCenterEl.innerHTML = muted ? PICS_SOUND_OFF_SVG : PICS_SOUND_ON_SVG;
+    picsSoundCenterEl.classList.remove('is-pop');
+    void picsSoundCenterEl.offsetWidth;
+    picsSoundCenterEl.classList.add('is-pop');
+    picsSoundCenterTimer = setTimeout(function() {
+      picsSoundCenterTimer = null;
+      if (picsSoundCenterEl) picsSoundCenterEl.classList.remove('is-pop');
+    }, 820);
+  }
+
+  function togglePicsFeedMute(slideEl, showCenterAnim) {
+    if (!window.pgPostMusic) return;
+    var sl = slideEl || getActivePicsSlide();
+    if (!sl || !sl.dataset.musicId || !sl.dataset.musicTitle) return;
+    var pid = sl.dataset.postId || '';
+    var st = window.pgPostMusic.getState ? window.pgPostMusic.getState() : null;
+    var isThisActive = Boolean(st && st.active && String(st.postId) === String(pid));
+
+    if (isThisActive && (st.muted || !st.playing) && !picsFeedMuted) {
+      picsFeedMuted = false;
+      window.pgPostMusic.unmuteInstant();
+    } else {
+      picsFeedMuted = !picsFeedMuted;
+      if (picsFeedMuted) {
+        if (isThisActive) {
+          window.pgPostMusic.muteInstant();
+        } else {
+          window.pgPostMusic.play(
+            {
+              id: sl.dataset.musicId || '',
+              title: sl.dataset.musicTitle || '',
+              artist: sl.dataset.musicArtist || '',
+              cover_hash: sl.dataset.musicCover || '',
+              start: sl.dataset.musicStart || '',
+              end: sl.dataset.musicEnd || ''
+            },
+            { postId: pid, startMuted: true }
+          );
+        }
+      } else {
+        if (isThisActive) {
+          window.pgPostMusic.unmuteInstant();
+        } else {
+          window.pgPostMusic.play(
+            {
+              id: sl.dataset.musicId || '',
+              title: sl.dataset.musicTitle || '',
+              artist: sl.dataset.musicArtist || '',
+              cover_hash: sl.dataset.musicCover || '',
+              start: sl.dataset.musicStart || '',
+              end: sl.dataset.musicEnd || ''
+            },
+            { postId: pid, startMuted: false }
+          );
+        }
+      }
+    }
+    if (showCenterAnim) {
+      showPicsSoundCenterIndicator(picsFeedMuted);
+    }
+  }
+
+  function stopPicsMarquees() {
+    if (picsMarqueeRaf !== null) {
+      cancelAnimationFrame(picsMarqueeRaf);
+      picsMarqueeRaf = null;
+    }
+    if (!picsFeed) return;
+    picsFeed.querySelectorAll('.post-header-music-marquee.is-marquee').forEach(function(el) {
+      el.classList.remove('is-marquee');
+      el.style.removeProperty('--pg-marquee-dist');
+      el.style.removeProperty('--pg-marquee-dur');
+    });
+  }
+
+  function syncPicsMarqueeForSlide(sl) {
+    stopPicsMarquees();
+    if (!sl || !picsModal || !picsModal.classList.contains('visible')) return;
+    if (!window.pgSyncMusicMarquee) return;
+    picsMarqueeRaf = requestAnimationFrame(function() {
+      picsMarqueeRaf = requestAnimationFrame(function() {
+        picsMarqueeRaf = null;
+        if (!picsModal || !picsModal.classList.contains('visible')) return;
+        window.pgSyncMusicMarquee(sl);
+      });
+    });
+  }
+
   function syncActivePicsMusic(slideEl) {
     if (!window.pgPostMusic) return;
     var sl = slideEl || getActivePicsSlide();
     if (!sl || !picsModal || !picsModal.classList.contains('visible')) {
+      stopPicsMarquees();
       window.pgPostMusic.stop();
       return;
     }
     var mId = sl.dataset.musicId || '';
     var mTitle = sl.dataset.musicTitle || '';
     if (mId && mTitle) {
+      syncPicsMarqueeForSlide(sl);
       window.pgPostMusic.play(
         {
           id: mId,
@@ -396,15 +499,17 @@ ${renderShareSheetScript(currentUser.id, t)}
           start: sl.dataset.musicStart || '',
           end: sl.dataset.musicEnd || ''
         },
-        { postId: sl.dataset.postId || '' }
+        { postId: sl.dataset.postId || '', startMuted: picsFeedMuted }
       );
     } else {
+      stopPicsMarquees();
       window.pgPostMusic.stop();
     }
   }
 
   function openPics(postId) {
     if (!picsModal || !picsFeed) return;
+    picsFeedMuted = false;
     var targetSlide = picsFeed.querySelector('.pics-slide[data-post-id="' + postId + '"]');
     picsModal.classList.add('visible');
     document.body.style.overflow = 'hidden';
@@ -431,6 +536,9 @@ ${renderShareSheetScript(currentUser.id, t)}
 
   function closePics(fromPop) {
     if (!picsModal) return;
+    picsFeedMuted = false;
+    if (picsSoundCenterEl) picsSoundCenterEl.classList.remove('is-pop');
+    stopPicsMarquees();
     if (window.pgPostMusic && window.pgPostMusic.stop) window.pgPostMusic.stop();
     if (window.flushActivePostDwell) window.flushActivePostDwell();
     if (fromPop) {
@@ -486,9 +594,18 @@ ${renderShareSheetScript(currentUser.id, t)}
       if (!mBtn) return;
       e.preventDefault();
       e.stopPropagation();
-      if (window.pgPostMusic) window.pgPostMusic.toggleMute();
+      var sl = mBtn.closest('.pics-slide') || getActivePicsSlide();
+      togglePicsFeedMute(sl, false);
     });
   }
+  window.addEventListener('resize', function() {
+    if (picsModal && picsModal.classList.contains('visible')) {
+      var sl = getActivePicsSlide();
+      if (sl && sl.dataset.musicId && sl.dataset.musicTitle) {
+        syncPicsMarqueeForSlide(sl);
+      }
+    }
+  });
   if (picsMoreBtn && picsFeed) {
     picsMoreBtn.addEventListener('click', function(e) {
       e.stopPropagation();
@@ -497,15 +614,36 @@ ${renderShareSheetScript(currentUser.id, t)}
       var imgEl = activeSlide.querySelector('.pics-image');
       var imgUrl = activeSlide.dataset.postImg || (imgEl ? imgEl.getAttribute('src') : '');
       if (window.openPostOptionsMenu && imgUrl) {
+        var isSlideOwner = Number(activeSlide.dataset.authorId) === ${Number(currentUser.id)} && ${Number(currentUser.id)} > 0;
         window.openPostOptionsMenu({
           img: imgUrl,
           postId: activeSlide.dataset.postId || '',
           username: activeSlide.dataset.postUsername || '',
-          canEdit: Number(activeSlide.dataset.authorId) === ${Number(currentUser.id)} && ${Number(currentUser.id)} > 0
+          canEdit: isSlideOwner,
+          canDelete: ${isAdmin ? 'true' : 'false'} || isSlideOwner
         });
       }
     });
   }
+
+  function handleExplorePostDeleted(ev) {
+    var pid = ev && ev.detail && ev.detail.postId ? String(ev.detail.postId) : '';
+    if (!pid) return;
+    if (picsFeed) {
+      var slide = picsFeed.querySelector('.pics-slide[data-post-id="' + pid + '"]');
+      if (slide) slide.remove();
+      if (!picsFeed.querySelector('.pics-slide')) {
+        closePics();
+      }
+    }
+    var gridBtn = document.querySelector('#exploreGrid .post-item-btn[data-post-id="' + pid + '"]');
+    if (gridBtn) gridBtn.remove();
+  }
+  if (window.__pgExploreDeleteHandler) {
+    window.removeEventListener('pg:post-deleted', window.__pgExploreDeleteHandler);
+  }
+  window.__pgExploreDeleteHandler = handleExplorePostDeleted;
+  window.addEventListener('pg:post-deleted', handleExplorePostDeleted);
 
   var picsDeleteBtn = document.getElementById('picsDeletePostBtn');
   if (picsDeleteBtn && picsFeed) {
@@ -956,6 +1094,9 @@ ${renderShareSheetScript(currentUser.id, t)}
           imgSelector: '.pics-image',
           coordTarget: imageWrap || slide,
           ignoreSelector: '.pics-side-bar, .pics-bottom-info, .pics-top-bar',
+          onSingleTap: function() {
+            togglePicsFeedMute(slide, true);
+          },
           onDoubleTap: function(x, y) {
             if (window.markPostEngaged) window.markPostEngaged(slide.dataset.postId);
             toggleSlideLike(slide, true, x, y);
@@ -1088,7 +1229,7 @@ ${renderShareSheetScript(currentUser.id, t)}
             '<span class="pics-author-name">' + escapeHtmlClient(p.username) + verifiedHtml + '</span>' +
           '</a>' +
           (p.caption ? '<div class="pics-caption">' + escapeHtmlClient(p.caption) + '</div>' : '') +
-          (p.music_id && p.music_title ? '<div class="pics-music-pill"><span class="post-music-bar-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span><span class="post-music-bar-text">' + escapeHtmlClient(p.music_artist ? (p.music_artist + ' — ' + p.music_title) : String(p.music_title || '')) + '</span><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="' + Number(p.id) + '">' + ${safeJsonForScript(POST_SOUND_OFF_ICON)} + '</button></div>' : '') +
+          (p.music_id && p.music_title ? '<div class="pics-music-pill">' + ((/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? '<img class="pics-music-cover" src="/api/itunes/cover/' + encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id)) + '" alt="" loading="lazy">' : '<span class="post-music-bar-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span>') + '<span class="post-header-music-marquee"><span class="post-header-music-track">' + escapeHtmlClient(p.music_artist ? (p.music_artist + ' • ' + p.music_title) : String(p.music_title || '')) + '</span></span><span class="pics-music-source">iTunes</span><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="' + Number(p.id) + '">' + ${safeJsonForScript(POST_SOUND_OFF_ICON)} + '</button></div>' : '') +
           '<div class="pics-date">' + escapeHtmlClient(formatExploreDateClient(p.created_at || '')) + (p.edited_at ? ' • ' + escapeHtmlClient(i18n.editedLabel) : '') + '</div>' +
         '</div>' +
         '<div class="pics-side-bar">' +

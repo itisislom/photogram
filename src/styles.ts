@@ -1498,10 +1498,12 @@ body {
 
 .post-view-header-author {
   font-weight: 700;
-  font-size: 15px;
+  font-size: 14.5px;
+  line-height: 1.2;
   color: var(--text-primary);
-  flex: 1;
+  display: block;
   min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3213,7 +3215,7 @@ body {
 }
 
 .app-alert-backdrop {
-  z-index: 20000;
+  z-index: 30000;
   background: var(--modal-overlay);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
@@ -10373,13 +10375,33 @@ body.dm-lock-scroll {
   padding: 0;
 }
 
-.choosemusic-section-label {
+.choosemusic-section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 4px 16px 8px;
+  flex-shrink: 0;
+}
+
+.choosemusic-section-label {
   font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-secondary);
+}
+
+.choosemusic-source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-secondary, rgba(128, 128, 128, 0.14));
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
   flex-shrink: 0;
 }
 
@@ -10501,23 +10523,36 @@ body.dm-lock-scroll {
 
 .post-view-author-col,
 .feed-card-author-col {
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  line-height: 1.25;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1.2;
+  overflow: hidden;
 }
 
 .post-header-music {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
-  line-height: 1.25;
+  line-height: 1.2;
+}
+
+.post-header-music-cover {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--bg-secondary, rgba(128, 128, 128, 0.18));
 }
 
 .post-header-music-icon {
@@ -10527,6 +10562,56 @@ body.dm-lock-scroll {
   color: var(--text-secondary);
 }
 
+.post-header-music-marquee {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: block;
+  position: relative;
+}
+
+.post-header-music-marquee.is-marquee {
+  mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+}
+
+.post-header-music-track {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+
+.post-header-music-marquee.is-marquee .post-header-music-track {
+  animation: pgMusicMarquee var(--pg-marquee-dur, 10s) linear infinite;
+}
+
+@keyframes pgMusicMarquee {
+  0%, 24% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  72% {
+    transform: translateX(var(--pg-marquee-dist, 0px));
+    opacity: 1;
+  }
+  80% {
+    transform: translateX(var(--pg-marquee-dist, 0px));
+    opacity: 1;
+  }
+  88% {
+    transform: translateX(var(--pg-marquee-dist, 0px));
+    opacity: 0;
+  }
+  89% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  97%, 100% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
 .post-header-music-text {
   min-width: 0;
   white-space: nowrap;
@@ -10534,19 +10619,31 @@ body.dm-lock-scroll {
   text-overflow: ellipsis;
 }
 
-.post-music-sound-corner {
+.post-music-source {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  opacity: 0.85;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.28));
+  flex-shrink: 0;
+  line-height: 1.2;
+}
+
+.post-music-sound-btn.post-music-sound-corner {
   position: absolute;
   right: 12px;
   bottom: 12px;
   z-index: 6;
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
-  min-height: 34px;
-  background: rgba(15, 15, 15, 0.68);
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  background: rgba(18, 18, 18, 0.82);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .post-music-bar {
@@ -10605,15 +10702,109 @@ body.dm-lock-scroll {
 .pics-music-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  margin-top: 6px;
-  padding: 4px 6px 4px 10px;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 3px 4px 3px 5px;
   border-radius: 999px;
+  background: rgba(0, 0, 0, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  max-width: min(268px, calc(100vw - 96px));
+  color: rgba(255, 255, 255, 0.92);
+  pointer-events: auto;
+}
+
+.pics-music-pill .post-header-music-marquee {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+  line-height: 1.25;
+}
+
+.pics-music-pill .post-music-sound-btn {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  background: rgba(0, 0, 0, 0.34);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.pics-music-pill .post-music-sound-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pics-music-cover {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
   background: rgba(255, 255, 255, 0.14);
+}
+
+.pics-music-source {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.65);
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: transparent;
+  flex-shrink: 0;
+  line-height: 1.2;
+}
+
+.pics-sound-center-indicator {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.76);
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: rgba(18, 18, 18, 0.78);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  max-width: min(290px, calc(100vw - 90px));
+  border: 1px solid rgba(255, 255, 255, 0.12);
   color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 45;
+  will-change: transform, opacity;
+}
+
+.pics-sound-center-indicator svg {
+  width: 28px;
+  height: 28px;
+}
+
+.pics-sound-center-indicator.is-pop {
+  animation: pgPicsSoundPop 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes pgPicsSoundPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.72);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.05);
+  }
+  30%, 68% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.92);
+  }
 }
 
 .choosemusic-back-btn {

@@ -29,7 +29,10 @@ export function renderChooseMusicHtml(t: Translations = ru): string {
           <button type="button" class="choosemusic-clear-btn" id="chooseMusicClearBtn" style="display:none;" aria-label="${esc(t.common.close)}">${MUSIC_CLOSE_ICON}</button>
         </div>
       </div>
-      <div class="choosemusic-section-label" id="chooseMusicSectionLabel">${esc(t.post.musicPopularHits)}</div>
+      <div class="choosemusic-section-row">
+        <span class="choosemusic-section-label" id="chooseMusicSectionLabel">${esc(t.post.musicPopularHits)}</span>
+        <span class="choosemusic-source-badge">iTunes</span>
+      </div>
       <div class="choosemusic-list" id="chooseMusicList"></div>
     </div>
 
@@ -236,7 +239,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     var a = ensurePreviewAudio();
     previewTrackId = trackId;
     syncPreviewButtons();
-    a.src = '/api/deezer/stream/' + encodeURIComponent(trackId);
+    a.src = '/api/itunes/stream/' + encodeURIComponent(trackId);
     a.volume = 0.85;
     try {
       var p = a.play();
@@ -328,7 +331,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
   function startTrimPlayback(seekToStart) {
     if (!trimMode || !trimTrack) return;
     var a = ensurePreviewAudio();
-    var targetSrc = '/api/deezer/stream/' + encodeURIComponent(trimTrack.id);
+    var targetSrc = '/api/itunes/stream/' + encodeURIComponent(trimTrack.id);
     if (previewTrackId !== trimTrack.id || !a.src || a.src.indexOf(targetSrc) === -1) {
       previewTrackId = trimTrack.id;
       a.src = targetSrc;
@@ -405,12 +408,15 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     if (trimBackBtn) trimBackBtn.style.display = 'inline-flex';
     if (titleEl) titleEl.textContent = cfg.trimTitle;
     if (trimTrackTitle) trimTrackTitle.textContent = trimTrack.title;
-    if (trimTrackArtist) trimTrackArtist.textContent = trimTrack.artist;
+    if (trimTrackArtist) trimTrackArtist.textContent = (trimTrack.artist ? trimTrack.artist + ' • ' : '') + 'iTunes';
     if (trimCover) {
       while (trimCover.firstChild) trimCover.removeChild(trimCover.firstChild);
-      if (trimTrack.cover_hash && /^[a-f0-9]{32}$/.test(trimTrack.cover_hash)) {
+      var trimCoverId = (trimTrack.cover_hash && /^[0-9]{1,18}$/.test(trimTrack.cover_hash))
+        ? trimTrack.cover_hash
+        : (/^[0-9]{1,18}$/.test(trimTrack.id) ? trimTrack.id : '');
+      if (trimCoverId) {
         var cImg = document.createElement('img');
-        cImg.src = '/api/deezer/cover/' + encodeURIComponent(trimTrack.cover_hash);
+        cImg.src = '/api/itunes/cover/' + encodeURIComponent(trimCoverId);
         cImg.alt = '';
         trimCover.appendChild(cImg);
       } else {
@@ -594,9 +600,12 @@ export function renderChooseMusicScript(t: Translations = ru): string {
 
       var coverWrap = document.createElement('span');
       coverWrap.className = 'choosemusic-cover';
-      if (tr.cover_hash && /^[a-f0-9]{32}$/.test(String(tr.cover_hash))) {
+      var rowCoverId = (tr.cover_hash && /^[0-9]{1,18}$/.test(String(tr.cover_hash)))
+        ? String(tr.cover_hash)
+        : (/^[0-9]{1,18}$/.test(String(tr.id || '')) ? String(tr.id) : '');
+      if (rowCoverId) {
         var img = document.createElement('img');
-        img.src = '/api/deezer/cover/' + encodeURIComponent(String(tr.cover_hash));
+        img.src = '/api/itunes/cover/' + encodeURIComponent(rowCoverId);
         img.alt = '';
         img.loading = 'lazy';
         coverWrap.appendChild(img);
@@ -655,8 +664,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
   async function loadTracks(query) {
     var cleanQ = String(query || '').trim();
     if (sectionLabel) {
-      sectionLabel.style.display = cleanQ ? 'none' : '';
-      sectionLabel.textContent = cfg.popularHits;
+      sectionLabel.textContent = cleanQ ? '' : cfg.popularHits;
     }
     if (!cleanQ && Array.isArray(chartCache)) {
       renderTracks(chartCache);
@@ -670,8 +678,8 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     renderStatus(cfg.loading);
     try {
       var endpoint = cleanQ
-        ? '/api/deezer/search?q=' + encodeURIComponent(cleanQ)
-        : '/api/deezer/chart';
+        ? '/api/itunes/search?q=' + encodeURIComponent(cleanQ)
+        : '/api/itunes/chart';
       var res = await fetch(endpoint, {
         credentials: 'same-origin',
         signal: abortCtrl ? abortCtrl.signal : undefined

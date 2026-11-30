@@ -652,4 +652,11 @@ export const en: Translations = {
     stepsSafari: '1. Open Safari → Settings → Websites\n2. Find Photogram and choose Allow\n3. Reload the page',
     stepsIos: '1. Open iPhone Settings → Safari (or Photogram)\n2. Allow access under website permissions\n3. Return to the app',
   },
+  moderation: {
+    nsfwBlocked: 'Publishing 18+ adult content is prohibited',
+    rateLimit: 'Too many image checks. Please wait a few minutes',
+    dailyLimit: 'Daily image upload limit reached. Please try again tomorrow',
+    globalLimit: 'Daily image safety check limit reached. Please try again later',
+    unavailable: 'Image safety check is temporarily unavailable. Please try again later',
+  },
 };
