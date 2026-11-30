@@ -7,6 +7,8 @@ export interface ItunesTrackItem {
   title: string;
   artist: string;
   cover_hash: string;
+  artwork_url?: string;
+  preview_url?: string;
   duration: number;
   source: 'iTunes';
 }
@@ -145,6 +147,8 @@ function normalizeSearchTrack(raw: unknown): { item: ItunesTrackItem; previewUrl
       title,
       artist,
       cover_hash: artworkUrl ? idStr : '',
+      artwork_url: artworkUrl || '',
+      preview_url: previewUrl,
       duration,
       source: 'iTunes',
     },
@@ -201,6 +205,8 @@ function normalizeRssEntry(raw: unknown): { item: ItunesTrackItem; previewUrl: s
       title,
       artist,
       cover_hash: artworkUrl ? idStr : '',
+      artwork_url: artworkUrl || '',
+      preview_url: previewUrl,
       duration: 30,
       source: 'iTunes',
     },

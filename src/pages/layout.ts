@@ -2199,6 +2199,7 @@ window.pgBindPlainEditable = function(el, opts) {
   var sourceNode = null;
   var activeTrack = null;
   var activePostId = '';
+  var playSeq = 0;
   var clipStart = 0;
   var clipEnd = 0;
   var isMuted = false;
@@ -2210,6 +2211,184 @@ window.pgBindPlainEditable = function(el, opts) {
   var listeners = [];
   var soundOnHtml = ${safeJsonForScript(POST_SOUND_ON_ICON)};
   var soundOffHtml = ${safeJsonForScript(POST_SOUND_OFF_ICON)};
+
+  (function initPgItunesHelper() {
+    var mem = {};
+    var inflight = {};
+    var blobCache = {};
+    var blobOrder = [];
+    var STORE_KEY = 'pg_itunes_media_v1';
+
+    function loadStore() {
+      try {
+        var raw = sessionStorage.getItem(STORE_KEY);
+        if (!raw) return;
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          Object.keys(parsed).forEach(function(k) {
+            if (/^[0-9]{1,18}$/.test(k) && parsed[k] && typeof parsed[k] === 'object') {
+              mem[k] = parsed[k];
+            }
+          });
+        }
+      } catch (e) {}
+    }
+
+    function saveStore() {
+      try {
+        var keys = Object.keys(mem);
+        if (keys.length > 150) {
+          var trim = {};
+          keys.slice(keys.length - 120).forEach(function(k) { trim[k] = mem[k]; });
+          mem = trim;
+        }
+        sessionStorage.setItem(STORE_KEY, JSON.stringify(mem));
+      } catch (e) {}
+    }
+
+    function normalizeArtwork(raw) {
+      if (!raw || typeof raw !== 'string') return '';
+      try {
+        var u = new URL(raw.trim());
+        if (u.protocol !== 'https:' || u.username || u.password) return '';
+        var h = u.hostname.toLowerCase();
+        if (!/^is[1-5]-ssl\\.mzstatic\\.com$/.test(h)) return '';
+        if (u.pathname.indexOf('/image/thumb/') !== 0) return '';
+        var p = u.pathname.replace(/\\/\\d+x\\d+bb\\.(?:jpg|jpeg|png|webp)$/i, '/250x250bb.jpg');
+        return 'https://' + h + p;
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function normalizePreview(raw) {
+      if (!raw || typeof raw !== 'string') return '';
+      try {
+        var u = new URL(raw.trim());
+        if (u.protocol !== 'https:' || u.username || u.password) return '';
+        var h = u.hostname.toLowerCase();
+        if (h !== 'audio-ssl.itunes.apple.com') return '';
+        var lp = u.pathname.toLowerCase();
+        if (!(lp.endsWith('.m4a') || lp.endsWith('.mp3') || lp.endsWith('.aac'))) return '';
+        return u.href;
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function remember(id, previewUrl, artworkUrl) {
+      var cleanId = String(id || '').trim();
+      if (!/^[0-9]{1,18}$/.test(cleanId)) return;
+      var p = normalizePreview(previewUrl);
+      var a = normalizeArtwork(artworkUrl);
+      if (!p && !a) return;
+      var cur = mem[cleanId] || {};
+      mem[cleanId] = {
+        previewUrl: p || cur.previewUrl || '',
+        artworkUrl: a || cur.artworkUrl || ''
+      };
+      saveStore();
+    }
+
+    function getCached(id) {
+      var cleanId = String(id || '').trim();
+      return mem[cleanId] || null;
+    }
+
+    function resolve(id) {
+      var cleanId = String(id || '').trim();
+      if (!/^[0-9]{1,18}$/.test(cleanId)) return Promise.resolve(null);
+      if (mem[cleanId] && (mem[cleanId].previewUrl || mem[cleanId].artworkUrl)) {
+        return Promise.resolve(mem[cleanId]);
+      }
+      if (inflight[cleanId]) return inflight[cleanId];
+      var prom = fetch('https://itunes.apple.com/lookup?id=' + encodeURIComponent(cleanId), { method: 'GET' })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(data) {
+          var list = data && Array.isArray(data.results) ? data.results : [];
+          for (var i = 0; i < list.length; i++) {
+            var row = list[i];
+            if (!row) continue;
+            var p = normalizePreview(row.previewUrl);
+            var a = normalizeArtwork(row.artworkUrl100 || row.artworkUrl60 || row.artworkUrl30);
+            if (p || a) {
+              remember(cleanId, p, a);
+              return mem[cleanId];
+            }
+          }
+          return null;
+        })
+        .catch(function() { return null; })
+        .finally(function() { delete inflight[cleanId]; });
+      inflight[cleanId] = prom;
+      return prom;
+    }
+
+    function getAudioBlobUrl(id, knownPreviewUrl) {
+      var cleanId = String(id || '').trim();
+      if (blobCache[cleanId]) return Promise.resolve(blobCache[cleanId]);
+      var pUrl = normalizePreview(knownPreviewUrl);
+      var startProm = pUrl
+        ? Promise.resolve({ previewUrl: pUrl })
+        : resolve(cleanId);
+      return startProm.then(function(info) {
+        var target = info && info.previewUrl ? normalizePreview(info.previewUrl) : '';
+        if (!target) return '';
+        return fetch(target, { method: 'GET' })
+          .then(function(r) { return r.ok ? r.arrayBuffer() : null; })
+          .then(function(buf) {
+            if (!buf || !buf.byteLength) return '';
+            var blob = new Blob([buf], { type: 'audio/mp4' });
+            var url = URL.createObjectURL(blob);
+            blobCache[cleanId] = url;
+            blobOrder.push(cleanId);
+            while (blobOrder.length > 20) {
+              var oldId = blobOrder.shift();
+              if (oldId && oldId !== cleanId && blobCache[oldId]) {
+                var oldUrl = blobCache[oldId];
+                if (!audio || audio.src !== oldUrl) {
+                  try { URL.revokeObjectURL(oldUrl); } catch (re) {}
+                  delete blobCache[oldId];
+                }
+              }
+            }
+            return url;
+          })
+          .catch(function() { return ''; });
+      });
+    }
+
+    function getCoverFallback(imgEl) {
+      if (!imgEl || imgEl.tagName !== 'IMG') return;
+      if (imgEl.getAttribute('data-itunes-fallback') === '1') return;
+      var rawSrc = imgEl.getAttribute('src') || '';
+      var m = rawSrc.match(/^\\/api\\/itunes\\/cover\\/([0-9]{1,18})(?:$|\\?)/);
+      if (!m) return;
+      imgEl.setAttribute('data-itunes-fallback', '1');
+      resolve(m[1]).then(function(info) {
+        if (info && info.artworkUrl && imgEl.isConnected) {
+          imgEl.src = info.artworkUrl;
+        }
+      });
+    }
+
+    loadStore();
+    document.addEventListener('error', function(ev) {
+      var target = ev && ev.target;
+      if (target && target.tagName === 'IMG') {
+        getCoverFallback(target);
+      }
+    }, true);
+
+    window.pgItunes = {
+      normalizeArtwork: normalizeArtwork,
+      normalizePreview: normalizePreview,
+      remember: remember,
+      getCached: getCached,
+      resolve: resolve,
+      getAudioBlobUrl: getAudioBlobUrl
+    };
+  })();
 
   function emitState() {
     var st = {
@@ -2568,13 +2747,16 @@ window.pgBindPlainEditable = function(el, opts) {
     var initSpan = clipEnd > clipStart + 1 ? (clipEnd - clipStart) : 30;
     var initFadeIn = Math.min(FADE_IN_SEC, Math.max(0.3, initSpan * 0.22));
 
+    var myPlaySeq = ++playSeq;
+
     if (typeof navigator !== 'undefined' && navigator.mediaSession && typeof MediaMetadata !== 'undefined') {
       try {
         var metaCoverId = (activeTrack.cover_hash && /^[0-9]{1,18}$/.test(activeTrack.cover_hash))
           ? activeTrack.cover_hash
           : (/^[0-9]{1,18}$/.test(activeTrack.id) ? activeTrack.id : '');
+        var cachedMeta = metaCoverId && window.pgItunes ? window.pgItunes.getCached(metaCoverId) : null;
         var artwork = metaCoverId
-          ? [{ src: window.location.origin + '/api/itunes/cover/' + encodeURIComponent(metaCoverId), sizes: '250x250', type: 'image/jpeg' }]
+          ? [{ src: (cachedMeta && cachedMeta.artworkUrl) ? cachedMeta.artworkUrl : (window.location.origin + '/api/itunes/cover/' + encodeURIComponent(metaCoverId)), sizes: '250x250', type: 'image/jpeg' }]
           : [];
         navigator.mediaSession.metadata = new MediaMetadata({
           title: activeTrack.title,
@@ -2585,43 +2767,91 @@ window.pgBindPlainEditable = function(el, opts) {
       } catch (e) {}
     }
 
-    audio.src = '/api/itunes/stream/' + encodeURIComponent(activeTrack.id);
-    if (clipStart > 0) {
-      try { audio.currentTime = clipStart; } catch (e) {}
-    }
-    audio.muted = isMuted;
-    setGainImmediate(isMuted ? 0 : 0.0001);
+    function startAudioWithSrc(srcUrl, allowBlobRetry, rawPreviewUrl) {
+      if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+      audio.src = srcUrl;
+      if (clipStart > 0) {
+        try { audio.currentTime = clipStart; } catch (e) {}
+      }
+      audio.muted = isMuted;
+      setGainImmediate(isMuted ? 0 : 0.0001);
 
-    try {
-      var p = audio.play();
-      if (p && typeof p.then === 'function') {
-        p.then(function() {
-          if (!activeTrack || activePostId !== postId) return;
-          if (clipStart > 0 && Math.abs((audio.currentTime || 0) - clipStart) > 0.35) {
-            try { audio.currentTime = clipStart; } catch (se) {}
-          }
+      var onSrcError = function() {
+        audio.removeEventListener('error', onSrcError);
+        if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+        if (allowBlobRetry && window.pgItunes) {
+          window.pgItunes.getAudioBlobUrl(activeTrack.id, rawPreviewUrl || '').then(function(bUrl) {
+            if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+            if (bUrl) {
+              startAudioWithSrc(bUrl, false, '');
+            } else if (srcUrl.indexOf('/api/itunes/stream/') === -1) {
+              startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '');
+            }
+          });
+        }
+      };
+      if (allowBlobRetry) {
+        audio.addEventListener('error', onSrcError, { once: true });
+      }
+
+      try {
+        var p = audio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(function() {
+            audio.removeEventListener('error', onSrcError);
+            if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+            if (clipStart > 0 && Math.abs((audio.currentTime || 0) - clipStart) > 0.35) {
+              try { audio.currentTime = clipStart; } catch (se) {}
+            }
+            isPlaying = true;
+            if (!isMuted) {
+              rampGain(0.0001, 1.0, initFadeIn);
+            }
+            startMonitor();
+            emitState();
+          }).catch(function(playErr) {
+            if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+            if (playErr && playErr.name === 'NotSupportedError' && allowBlobRetry && window.pgItunes) {
+              audio.removeEventListener('error', onSrcError);
+              window.pgItunes.getAudioBlobUrl(activeTrack.id, rawPreviewUrl || '').then(function(bUrl) {
+                if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+                if (bUrl) startAudioWithSrc(bUrl, false, '');
+              });
+              return;
+            }
+            isPlaying = false;
+            bindUnlockOnce();
+            emitState();
+          });
+        } else {
           isPlaying = true;
-          if (!isMuted) {
-            rampGain(0.0001, 1.0, initFadeIn);
-          }
+          if (!isMuted) rampGain(0.0001, 1.0, initFadeIn);
           startMonitor();
           emitState();
-        }).catch(function() {
-          if (!activeTrack || activePostId !== postId) return;
-          isPlaying = false;
-          bindUnlockOnce();
-          emitState();
-        });
-      } else {
-        isPlaying = true;
-        if (!isMuted) rampGain(0.0001, 1.0, initFadeIn);
-        startMonitor();
+        }
+      } catch (e) {
+        isPlaying = false;
+        bindUnlockOnce();
         emitState();
       }
-    } catch (e) {
-      isPlaying = false;
-      bindUnlockOnce();
-      emitState();
+    }
+
+    var knownPreview = track.preview_url && window.pgItunes ? window.pgItunes.normalizePreview(track.preview_url) : '';
+    var cachedInfo = window.pgItunes ? window.pgItunes.getCached(activeTrack.id) : null;
+    var immediatePreview = knownPreview || (cachedInfo && cachedInfo.previewUrl ? cachedInfo.previewUrl : '');
+    if (immediatePreview) {
+      startAudioWithSrc(immediatePreview, true, immediatePreview);
+    } else if (window.pgItunes) {
+      window.pgItunes.resolve(activeTrack.id).then(function(info) {
+        if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+        if (info && info.previewUrl) {
+          startAudioWithSrc(info.previewUrl, true, info.previewUrl);
+        } else {
+          startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '');
+        }
+      });
+    } else {
+      startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '');
     }
   }
 

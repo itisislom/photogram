@@ -1154,7 +1154,7 @@ function withSecurityHeaders(response: Response, isMedia = false, url?: URL): Re
     const scriptDirective = cspNonce ? `script-src 'self' 'nonce-${cspNonce}'` : `script-src 'self'`;
     headers.set(
       'Content-Security-Policy',
-      `default-src 'self'; ${scriptDirective}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'${wsOrigin} https://itunes.apple.com; frame-src 'self' https://www.youtube-nocookie.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`
+      `default-src 'self'; ${scriptDirective}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://is1-ssl.mzstatic.com https://is2-ssl.mzstatic.com https://is3-ssl.mzstatic.com https://is4-ssl.mzstatic.com https://is5-ssl.mzstatic.com; media-src 'self' blob: https://audio-ssl.itunes.apple.com; connect-src 'self'${wsOrigin} https://itunes.apple.com https://audio-ssl.itunes.apple.com; frame-src 'self' https://www.youtube-nocookie.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`
     );
   }
 

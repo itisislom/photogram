@@ -190,6 +190,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       syncPreviewButtons();
     });
     previewAudio.addEventListener('error', function() {
+      if (previewAudio && previewAudio.getAttribute('data-fb-pending') === '1') return;
       previewTrackId = '';
       trimPlaying = false;
       syncPreviewButtons();
@@ -229,7 +230,82 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     trimPlayBtn.innerHTML = trimPlaying ? cfg.pauseIcon : cfg.playIcon;
   }
 
-  function toggleListPreview(trackId) {
+  function playAudioWithFallback(a, trackId, previewUrl, onSuccess, onFail) {
+    var directUrl = previewUrl && window.pgItunes ? window.pgItunes.normalizePreview(previewUrl) : '';
+    var cached = !directUrl && window.pgItunes ? window.pgItunes.getCached(trackId) : null;
+    var firstUrl = directUrl || (cached && cached.previewUrl) || ('/api/itunes/stream/' + encodeURIComponent(trackId));
+
+    function trySrc(src, allowBlobRetry) {
+      if (allowBlobRetry) a.setAttribute('data-fb-pending', '1');
+      else a.removeAttribute('data-fb-pending');
+      a.src = src;
+      a.volume = 0.85;
+      var retried = false;
+      var doBlobFallback = function() {
+        if (retried || !allowBlobRetry || !window.pgItunes) {
+          a.removeAttribute('data-fb-pending');
+          if (onFail) onFail();
+          return;
+        }
+        retried = true;
+        window.pgItunes.getAudioBlobUrl(trackId, directUrl || (cached && cached.previewUrl) || '').then(function(bUrl) {
+          a.removeAttribute('data-fb-pending');
+          if (previewTrackId !== trackId) return;
+          if (bUrl) {
+            trySrc(bUrl, false);
+          } else if (src.indexOf('/api/itunes/stream/') === -1) {
+            trySrc('/api/itunes/stream/' + encodeURIComponent(trackId), false);
+          } else if (onFail) {
+            onFail();
+          }
+        });
+      };
+      var onErr = function() {
+        a.removeEventListener('error', onErr);
+        if (previewTrackId !== trackId) {
+          a.removeAttribute('data-fb-pending');
+          return;
+        }
+        doBlobFallback();
+      };
+      if (allowBlobRetry) {
+        a.addEventListener('error', onErr, { once: true });
+      }
+      try {
+        var p = a.play();
+        if (p && typeof p.then === 'function') {
+          p.then(function() {
+            a.removeEventListener('error', onErr);
+            a.removeAttribute('data-fb-pending');
+            if (onSuccess) onSuccess();
+          }).catch(function(err) {
+            a.removeEventListener('error', onErr);
+            if (previewTrackId !== trackId) {
+              a.removeAttribute('data-fb-pending');
+              return;
+            }
+            if (err && err.name === 'NotSupportedError' && allowBlobRetry) {
+              doBlobFallback();
+            } else {
+              a.removeAttribute('data-fb-pending');
+              if (onFail) onFail();
+            }
+          });
+        } else {
+          a.removeAttribute('data-fb-pending');
+          if (onSuccess) onSuccess();
+        }
+      } catch (e) {
+        a.removeEventListener('error', onErr);
+        a.removeAttribute('data-fb-pending');
+        if (onFail) onFail();
+      }
+    }
+
+    trySrc(firstUrl, true);
+  }
+
+  function toggleListPreview(trackId, previewUrl) {
     if (!trackId) return;
     if (!trimMode && previewTrackId === trackId) {
       stopPreview();
@@ -239,20 +315,12 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     var a = ensurePreviewAudio();
     previewTrackId = trackId;
     syncPreviewButtons();
-    a.src = '/api/itunes/stream/' + encodeURIComponent(trackId);
-    a.volume = 0.85;
-    try {
-      var p = a.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(function() {
-          previewTrackId = '';
-          syncPreviewButtons();
-        });
+    playAudioWithFallback(a, trackId, previewUrl || '', null, function() {
+      if (previewTrackId === trackId) {
+        previewTrackId = '';
+        syncPreviewButtons();
       }
-    } catch (e) {
-      previewTrackId = '';
-      syncPreviewButtons();
-    }
+    });
   }
 
   function buildWaveform(trackId) {
@@ -331,39 +399,56 @@ export function renderChooseMusicScript(t: Translations = ru): string {
   function startTrimPlayback(seekToStart) {
     if (!trimMode || !trimTrack) return;
     var a = ensurePreviewAudio();
-    var targetSrc = '/api/itunes/stream/' + encodeURIComponent(trimTrack.id);
-    if (previewTrackId !== trimTrack.id || !a.src || a.src.indexOf(targetSrc) === -1) {
-      previewTrackId = trimTrack.id;
-      a.src = targetSrc;
-    }
-    a.volume = 0.85;
-    if (seekToStart) {
-      try { a.currentTime = trimStart; } catch (e) {}
-    }
+    var tid = String(trimTrack.id);
+    var alreadyLoaded = previewTrackId === tid && a.src && (a.readyState >= 2 || a.src.indexOf('blob:') === 0 || a.src.indexOf('audio-ssl.itunes.apple.com') !== -1);
     trimPlaying = true;
     syncTrimPlayBtn();
-    try {
-      var p = a.play();
-      if (p && typeof p.then === 'function') {
-        p.then(function() {
-          if (!trimMode) return;
-          if (seekToStart && Math.abs((a.currentTime || 0) - trimStart) > 0.35) {
-            try { a.currentTime = trimStart; } catch (se) {}
-          }
+    if (alreadyLoaded) {
+      if (seekToStart) {
+        try { a.currentTime = trimStart; } catch (e) {}
+      }
+      try {
+        var rp = a.play();
+        if (rp && typeof rp.then === 'function') {
+          rp.then(function() {
+            if (!trimMode) return;
+            if (seekToStart && Math.abs((a.currentTime || 0) - trimStart) > 0.35) {
+              try { a.currentTime = trimStart; } catch (se) {}
+            }
+            stopTrimLoopRaf();
+            trimRaf = requestAnimationFrame(tickTrimPlayhead);
+          }).catch(function() {
+            trimPlaying = false;
+            syncTrimPlayBtn();
+          });
+        } else {
           stopTrimLoopRaf();
           trimRaf = requestAnimationFrame(tickTrimPlayhead);
-        }).catch(function() {
-          trimPlaying = false;
-          syncTrimPlayBtn();
-        });
-      } else {
+        }
+      } catch (e) {
+        trimPlaying = false;
+        syncTrimPlayBtn();
+      }
+      return;
+    }
+    previewTrackId = tid;
+    playAudioWithFallback(
+      a,
+      tid,
+      trimTrack.preview_url || '',
+      function() {
+        if (!trimMode) return;
+        if (seekToStart && Math.abs((a.currentTime || 0) - trimStart) > 0.35) {
+          try { a.currentTime = trimStart; } catch (se) {}
+        }
         stopTrimLoopRaf();
         trimRaf = requestAnimationFrame(tickTrimPlayhead);
+      },
+      function() {
+        trimPlaying = false;
+        syncTrimPlayBtn();
       }
-    } catch (e) {
-      trimPlaying = false;
-      syncTrimPlayBtn();
-    }
+    );
   }
 
   function pauseTrimPlayback() {
@@ -414,9 +499,14 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       var trimCoverId = (trimTrack.cover_hash && /^[0-9]{1,18}$/.test(trimTrack.cover_hash))
         ? trimTrack.cover_hash
         : (/^[0-9]{1,18}$/.test(trimTrack.id) ? trimTrack.id : '');
-      if (trimCoverId) {
+      var trimArtUrl = (trimTrack.artwork_url && window.pgItunes) ? window.pgItunes.normalizeArtwork(trimTrack.artwork_url) : '';
+      if (!trimArtUrl && trimCoverId && window.pgItunes) {
+        var tc = window.pgItunes.getCached(trimCoverId);
+        if (tc && tc.artworkUrl) trimArtUrl = tc.artworkUrl;
+      }
+      if (trimArtUrl || trimCoverId) {
         var cImg = document.createElement('img');
-        cImg.src = '/api/itunes/cover/' + encodeURIComponent(trimCoverId);
+        cImg.src = trimArtUrl || ('/api/itunes/cover/' + encodeURIComponent(trimCoverId));
         cImg.alt = '';
         trimCover.appendChild(cImg);
       } else {
@@ -590,6 +680,9 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     }
 
     tracks.forEach(function(tr) {
+      if (window.pgItunes && tr && tr.id) {
+        window.pgItunes.remember(tr.id, tr.preview_url || '', tr.artwork_url || '');
+      }
       var row = document.createElement('div');
       row.className = 'choosemusic-row' + (currentSelectedId && String(tr.id) === String(currentSelectedId) ? ' is-selected' : '');
       row.setAttribute('data-track-id', String(tr.id));
@@ -603,9 +696,14 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       var rowCoverId = (tr.cover_hash && /^[0-9]{1,18}$/.test(String(tr.cover_hash)))
         ? String(tr.cover_hash)
         : (/^[0-9]{1,18}$/.test(String(tr.id || '')) ? String(tr.id) : '');
-      if (rowCoverId) {
+      var rowArtUrl = (tr.artwork_url && window.pgItunes) ? window.pgItunes.normalizeArtwork(tr.artwork_url) : '';
+      if (!rowArtUrl && rowCoverId && window.pgItunes) {
+        var rc = window.pgItunes.getCached(rowCoverId);
+        if (rc && rc.artworkUrl) rowArtUrl = rc.artworkUrl;
+      }
+      if (rowArtUrl || rowCoverId) {
         var img = document.createElement('img');
-        img.src = '/api/itunes/cover/' + encodeURIComponent(rowCoverId);
+        img.src = rowArtUrl || ('/api/itunes/cover/' + encodeURIComponent(rowCoverId));
         img.alt = '';
         img.loading = 'lazy';
         coverWrap.appendChild(img);
@@ -639,7 +737,9 @@ export function renderChooseMusicScript(t: Translations = ru): string {
           id: String(tr.id),
           title: String(tr.title || ''),
           artist: String(tr.artist || ''),
-          cover_hash: String(tr.cover_hash || '')
+          cover_hash: String(tr.cover_hash || ''),
+          artwork_url: rowArtUrl || '',
+          preview_url: String(tr.preview_url || '')
         });
       });
 
@@ -652,7 +752,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       playBtn.addEventListener('click', function(e) {
         e.preventDefault();
         e.stopPropagation();
-        toggleListPreview(String(tr.id));
+        toggleListPreview(String(tr.id), String(tr.preview_url || ''));
       });
 
       row.appendChild(mainBtn);
@@ -679,11 +779,15 @@ export function renderChooseMusicScript(t: Translations = ru): string {
         if (!/^[0-9]{1,18}$/.test(idStr) || seen[idStr]) continue;
         var title = typeof row.trackName === 'string' ? row.trackName.trim().slice(0, 120) : '';
         var artist = typeof row.artistName === 'string' ? row.artistName.trim().slice(0, 100) : '';
-        if (!title || !artist || typeof row.previewUrl !== 'string' || !row.previewUrl.trim()) continue;
+        var prevUrl = window.pgItunes ? window.pgItunes.normalizePreview(row.previewUrl) : '';
+        if (!title || !artist || !prevUrl) continue;
+        var artUrl = window.pgItunes
+          ? window.pgItunes.normalizeArtwork(row.artworkUrl100 || row.artworkUrl60 || row.artworkUrl30)
+          : '';
         seen[idStr] = true;
         var ms = Number(row.trackTimeMillis);
         var dur = Number.isFinite(ms) && ms > 0 ? Math.max(1, Math.min(3600, Math.round(ms / 1000))) : 30;
-        out.push({ id: idStr, title: title, artist: artist, cover_hash: idStr, duration: dur, source: 'iTunes' });
+        out.push({ id: idStr, title: title, artist: artist, cover_hash: idStr, artwork_url: artUrl, preview_url: prevUrl, duration: dur, source: 'iTunes' });
       }
       return out;
     }
@@ -697,17 +801,31 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       var eartist = en['im:artist'] && typeof en['im:artist'].label === 'string' ? en['im:artist'].label.trim().slice(0, 100) : '';
       if (!etitle || !eartist) continue;
       var links = Array.isArray(en.link) ? en.link : [];
-      var hasPreview = false;
+      var ePrevUrl = '';
       for (var k = 0; k < links.length; k++) {
         var attrs = links[k] && links[k].attributes;
-        if (attrs && attrs.rel === 'enclosure' && typeof attrs.href === 'string' && attrs.href.indexOf('https://') === 0) {
-          hasPreview = true;
+        if (attrs && attrs.rel === 'enclosure' && typeof attrs.href === 'string') {
+          var normP = window.pgItunes ? window.pgItunes.normalizePreview(attrs.href) : '';
+          if (normP) {
+            ePrevUrl = normP;
+            break;
+          }
+        }
+      }
+      if (!ePrevUrl) continue;
+      var imgs = Array.isArray(en['im:image']) ? en['im:image'] : [];
+      var eArtUrl = '';
+      for (var imIdx = imgs.length - 1; imIdx >= 0; imIdx--) {
+        var cand = imgs[imIdx] && typeof imgs[imIdx].label === 'string' && window.pgItunes
+          ? window.pgItunes.normalizeArtwork(imgs[imIdx].label)
+          : '';
+        if (cand) {
+          eArtUrl = cand;
           break;
         }
       }
-      if (!hasPreview) continue;
       seen[eid] = true;
-      out.push({ id: eid, title: etitle, artist: eartist, cover_hash: eid, duration: 30, source: 'iTunes' });
+      out.push({ id: eid, title: etitle, artist: eartist, cover_hash: eid, artwork_url: eArtUrl, preview_url: ePrevUrl, duration: 30, source: 'iTunes' });
     }
     return out;
   }
