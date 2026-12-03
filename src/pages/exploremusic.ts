@@ -30,7 +30,7 @@ const CAROUSEL_BADGE_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fil
 
 function renderGridTile(p: ExploreMusicPostItem, fallbackAlt: string): string {
   const isCarousel = Array.isArray(p.media) && p.media.length > 1;
-  const href = `/u/${encodeURIComponent(p.username)}?post=${p.id}`;
+  const href = `/u/${encodeURIComponent(p.username)}?post=${p.id}&from=back`;
   const thumbSrc = postMediaUrl(p.image_key, 'thumb');
   const altText = p.caption ? p.caption.slice(0, 100) : fallbackAlt;
   return `<a href="${href}" class="profile-grid-item exploremusic-grid-item" data-post-id="${p.id}">
@@ -525,7 +525,7 @@ export function exploreMusicPage(
   function createPostTile(p) {
     var a = document.createElement('a');
     a.className = 'profile-grid-item exploremusic-grid-item';
-    a.href = '/u/' + encodeURIComponent(String(p.username || '')) + '?post=' + encodeURIComponent(String(p.id));
+    a.href = '/u/' + encodeURIComponent(String(p.username || '')) + '?post=' + encodeURIComponent(String(p.id)) + '&from=back';
     a.setAttribute('data-post-id', String(p.id));
 
     var img = document.createElement('img');
@@ -602,6 +602,39 @@ export function exploreMusicPage(
         isLoadingMore = false;
         if (loaderEl) loaderEl.style.display = hasMore ? 'flex' : 'none';
       });
+  }
+
+  window.__pgCapturePageState = function() {
+    return {
+      kind: 'exploremusic',
+      trackId: String(cfg.trackId || ''),
+      gridHtml: gridEl ? gridEl.innerHTML : '',
+      hasMore: Boolean(hasMore),
+      nextCursor: nextCursor || null,
+      scrollY: window.scrollY || document.documentElement.scrollTop || 0
+    };
+  };
+
+  var pendingMusicSnap = window.__pgPendingRestore;
+  if (pendingMusicSnap && pendingMusicSnap.kind === 'exploremusic' && String(pendingMusicSnap.trackId || '') === String(cfg.trackId || '')) {
+    window.__pgRestoreHandled = true;
+    if (gridEl && typeof pendingMusicSnap.gridHtml === 'string' && pendingMusicSnap.gridHtml) {
+      gridEl.style.display = '';
+      gridEl.innerHTML = pendingMusicSnap.gridHtml;
+      seenIds = {};
+      gridEl.querySelectorAll('[data-post-id]').forEach(function(el) {
+        var pid = el.getAttribute('data-post-id');
+        if (pid) seenIds[String(pid)] = true;
+      });
+    }
+    hasMore = Boolean(pendingMusicSnap.hasMore && pendingMusicSnap.nextCursor);
+    nextCursor = pendingMusicSnap.nextCursor || null;
+    if (loaderEl) loaderEl.style.display = hasMore ? 'flex' : 'none';
+    var restoreMusicY = typeof pendingMusicSnap.scrollY === 'number' ? pendingMusicSnap.scrollY : 0;
+    window.scrollTo(0, restoreMusicY);
+    requestAnimationFrame(function() {
+      window.scrollTo(0, restoreMusicY);
+    });
   }
 
   if (loaderEl && hasMore && 'IntersectionObserver' in window) {

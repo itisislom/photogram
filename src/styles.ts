@@ -685,10 +685,18 @@ body {
   max-width: 600px;
   margin: 0 auto;
   padding: 16px;
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 16px;
   animation: pageFadeIn 0.2s ease forwards;
+}
+
+@media (min-width: 602px) {
+  .profile-container {
+    border-left: 1px solid var(--border-color);
+    border-right: 1px solid var(--border-color);
+  }
 }
 
 .profile-header {
@@ -6071,6 +6079,7 @@ body.dm-lock-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   overscroll-behavior-y: contain;
   padding: 14px 14px 10px;
   display: flex;
@@ -6079,18 +6088,27 @@ body.dm-lock-scroll {
   -webkit-overflow-scrolling: touch;
 }
 
-.dm-load-older-btn {
+.dm-older-loader {
   align-self: center;
-  padding: 7px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  margin-bottom: 8px;
-  transition: opacity 0.2s ease;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.dm-older-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--border-color);
+  border-top-color: var(--text-secondary);
+  animation: dmOlderSpin 0.75s linear infinite;
+}
+
+@keyframes dmOlderSpin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .dm-messages-list {

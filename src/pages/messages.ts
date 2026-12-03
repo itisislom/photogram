@@ -319,7 +319,7 @@ export function messagesPage(
 
     <div class="dm-messages-scroll" id="dmMessagesScroll">
       <button type="button" class="dm-e2ee-pill dm-e2ee-pill-btn" id="dmSafetyCheckBtn">${LOCK_XS_ICON}<span>${escapeHtml(t.messages.e2eeBadge)}</span></button>
-      <button type="button" class="dm-load-older-btn" id="dmLoadOlderBtn"${hasMore ? '' : ' style="display:none;"'}>${escapeHtml(t.messages.loadOlder)}</button>
+      <div class="dm-older-loader" id="dmOlderLoader" style="display:none;" aria-live="polite"><span class="dm-older-spinner" aria-hidden="true"></span></div>
       <div class="dm-messages-list" id="dmMessagesList">
         ${msgsHtml}
       </div>
@@ -406,7 +406,7 @@ export function messagesPage(
 
     <div class="dm-messages-scroll" id="dmMessagesScroll">
       <button type="button" class="dm-e2ee-pill dm-e2ee-pill-btn" id="dmSafetyCheckBtn">${LOCK_XS_ICON}<span>${escapeHtml(t.messages.e2eeBadge)}</span></button>
-      <button type="button" class="dm-load-older-btn" id="dmLoadOlderBtn" style="display:none;">${escapeHtml(t.messages.loadOlder)}</button>
+      <div class="dm-older-loader" id="dmOlderLoader" style="display:none;" aria-live="polite"><span class="dm-older-spinner" aria-hidden="true"></span></div>
       <div class="dm-messages-list" id="dmMessagesList"></div>
       <div class="dm-seen-indicator" id="dmSeenIndicator">${escapeHtml(t.messages.seen)}</div>
     </div>
@@ -641,6 +641,7 @@ export function messagesPage(
     partnerOnline: Boolean(partnerOnline),
     lastMsgId,
     oldestMsgId,
+    hasMoreOlder: Boolean(hasMore),
     lastReadOwnId,
     timeZone,
     initialEncrypted: initialEncryptedMessages,
@@ -870,6 +871,9 @@ export function messagesPage(
     scrollEl.addEventListener('scroll', function() {
       if (isAdjustingViewport || Date.now() < kbOpeningUntil) return;
       isPinnedToBottom = (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight) < 80;
+      if (scrollEl.scrollTop <= 280 && typeof maybeAutoLoadOlderMessages === 'function') {
+        maybeAutoLoadOlderMessages();
+      }
     }, { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
       dmResizeObserver = new ResizeObserver(function() {
@@ -945,7 +949,10 @@ export function messagesPage(
   var attachPreview = document.getElementById('dmAttachPreview');
   var attachThumb = document.getElementById('dmAttachThumb');
   var attachClearBtn = document.getElementById('dmAttachClearBtn');
-  var loadOlderBtn = document.getElementById('dmLoadOlderBtn');
+  var olderLoaderEl = document.getElementById('dmOlderLoader');
+  var olderLoadRetryAfter = 0;
+  var failedDecryptMsgs = {};
+  var isRetryingFailedDecrypts = false;
   var searchInput = document.getElementById('dmSearchInput');
   var searchClearBtn = document.getElementById('dmSearchClearBtn');
   var searchResults = document.getElementById('dmSearchResults');
@@ -1903,6 +1910,17 @@ export function messagesPage(
       }
     } catch (e) {}
     syncSafetyPillStatus();
+    if (typeof c.onSyncEvent === 'function') {
+      var unsubSync = c.onSyncEvent(function(sev) {
+        if (!sev || typeof sev.type !== 'string') return;
+        if (sev.type === 'backup_restored' || sev.type === 'history_key_ready') {
+          if (typeof retryFailedDecryptsInActiveChat === 'function') {
+            retryFailedDecryptsInActiveChat(sev.type === 'history_key_ready');
+          }
+        }
+      });
+      if (typeof unsubSync === 'function') extraCleanups.push(unsubSync);
+    }
     if (typeof c.syncLocalHistoryToCloud === 'function') {
       c.syncLocalHistoryToCloud().catch(function() {});
     }
@@ -2556,12 +2574,16 @@ export function messagesPage(
 
     if (m.is_encrypted) {
       if (decryptedPayload) {
+        row.removeAttribute('data-decrypt-failed');
+        delete failedDecryptMsgs[Number(m.id || 0)];
         hydrateBubbleContent(bubble, timeEl, decryptedPayload, m.image_key || '', localMediaUrl || '', {
           msgId: Number(m.id || 0),
           isMine: isMine,
           isListened: Boolean(m.listened_at)
         });
       } else {
+        row.setAttribute('data-decrypt-failed', '1');
+        if (Number(m.id || 0) > 0) failedDecryptMsgs[Number(m.id)] = m;
         var err = document.createElement('div');
         err.className = 'dm-msg-text dm-msg-decrypt-err';
         err.textContent = getDecryptFailText(decReason);
@@ -2846,6 +2868,8 @@ export function messagesPage(
           ? { ok: true, payload: preCached }
           : await c.decryptMessage(m);
         if (res.ok && res.payload) {
+          row.removeAttribute('data-decrypt-failed');
+          delete failedDecryptMsgs[Number(m.id || 0)];
           hydrateBubbleContent(bubble, timeEl, res.payload, m.image_key || '', '', {
             msgId: Number(m.id || 0),
             isMine: Number(m.sender_id) === Number(state.currentUserId),
@@ -2855,6 +2879,8 @@ export function messagesPage(
             updateSidebarPreview(state.activeConversationId, m.sender_id, res.payload.text, Boolean(res.payload.media));
           }
         } else {
+          row.setAttribute('data-decrypt-failed', '1');
+          if (Number(m.id || 0) > 0) failedDecryptMsgs[Number(m.id)] = m;
           if (res && res.reason === 'KEY_CHANGED' && res.userId && res.deviceId) {
             showKeyChangedBanner({
               userId: res.userId,
@@ -2892,8 +2918,141 @@ export function messagesPage(
         }
       } else if (scrollEl) {
         scrollToBottom();
+        if (typeof ensureOlderScrollFill === 'function') {
+          setTimeout(ensureOlderScrollFill, 80);
+        }
       }
     } catch (e) {}
+  }
+
+  async function retryFailedDecryptsInActiveChat(refetchIfNeeded) {
+    if (isRetryingFailedDecrypts) return;
+    isRetryingFailedDecrypts = true;
+    try {
+      var c = e2eeClient || await ensureE2eeReady();
+      if (!c) return;
+
+      sidebarDecryptFailed = {};
+      if (convListEl) {
+        convListEl.querySelectorAll('.dm-conv-item[data-last-encrypted="1"]').forEach(function(item) {
+          if (!item.getAttribute('data-preview-hydrated')) {
+            item.removeAttribute('data-preview-hydrated');
+          }
+        });
+      }
+
+      if (listEl && state.activeConversationId > 0) {
+        var failedRows = Array.prototype.slice.call(listEl.querySelectorAll('.dm-msg-row[data-decrypt-failed="1"]'));
+        if (failedRows.length > 0) {
+          var failedIds = [];
+          for (var fi = 0; fi < failedRows.length; fi++) {
+            var fid = parseInt(failedRows[fi].getAttribute('data-msg-id') || '0', 10);
+            if (fid > 0) failedIds.push(fid);
+          }
+          var cachedMap = (failedIds.length > 0 && typeof c.getCachedMessagesBatch === 'function')
+            ? await c.getCachedMessagesBatch(failedIds)
+            : new Map();
+          var stillMissing = [];
+          var anyRestored = false;
+          var prevScrollH = scrollEl ? scrollEl.scrollHeight : 0;
+          var wasAtBottom = isPinnedToBottom;
+
+          for (var ri = 0; ri < failedRows.length; ri++) {
+            var fRow = failedRows[ri];
+            var fId = parseInt(fRow.getAttribute('data-msg-id') || '0', 10);
+            if (!fId) continue;
+            var fVer = parseInt(fRow.getAttribute('data-edit-version') || '0', 10);
+            var payload = cachedMap.get(fId);
+            if (!payload || Number(payload.editVersion || 0) < fVer) {
+              var rawMeta = failedDecryptMsgs[fId];
+              if (rawMeta) {
+                var tryRes = await c.decryptMessage(rawMeta);
+                if (tryRes && tryRes.ok && tryRes.payload) {
+                  payload = tryRes.payload;
+                }
+              }
+            }
+            if (payload && Number(payload.editVersion || 0) >= fVer) {
+              var bEl = fRow.querySelector('.dm-msg-bubble');
+              var tEl = fRow.querySelector('.dm-msg-time');
+              if (bEl && tEl) {
+                fRow.removeAttribute('data-decrypt-failed');
+                delete failedDecryptMsgs[fId];
+                hydrateBubbleContent(bEl, tEl, payload, fRow.getAttribute('data-image-key') || '', '', {
+                  msgId: fId,
+                  isMine: fRow.classList.contains('mine'),
+                  isListened: fRow.getAttribute('data-listened') === '1'
+                });
+                anyRestored = true;
+              }
+            } else {
+              stillMissing.push(fRow);
+            }
+          }
+
+          if (refetchIfNeeded && stillMissing.length > 0) {
+            try {
+              var listRes = await fetch(
+                '/api/messages/list?conversation_id=' + encodeURIComponent(String(state.activeConversationId)),
+                { credentials: 'same-origin', cache: 'no-store' }
+              );
+              if (listRes.ok) {
+                var listData = await listRes.json();
+                if (listData && Array.isArray(listData.messages)) {
+                  var byId = {};
+                  for (var li = 0; li < listData.messages.length; li++) {
+                    byId[Number(listData.messages[li].id || 0)] = listData.messages[li];
+                  }
+                  for (var si = 0; si < stillMissing.length; si++) {
+                    var sRow = stillMissing[si];
+                    var sId = parseInt(sRow.getAttribute('data-msg-id') || '0', 10);
+                    var freshM = byId[sId];
+                    if (!freshM) continue;
+                    failedDecryptMsgs[sId] = freshM;
+                    var fDec = await c.decryptMessage(freshM);
+                    if (fDec && fDec.ok && fDec.payload) {
+                      var sbEl = sRow.querySelector('.dm-msg-bubble');
+                      var stEl = sRow.querySelector('.dm-msg-time');
+                      if (sbEl && stEl) {
+                        sRow.removeAttribute('data-decrypt-failed');
+                        delete failedDecryptMsgs[sId];
+                        hydrateBubbleContent(sbEl, stEl, fDec.payload, freshM.image_key || '', '', {
+                          msgId: sId,
+                          isMine: sRow.classList.contains('mine'),
+                          isListened: Boolean(freshM.listened_at)
+                        });
+                        anyRestored = true;
+                      }
+                    }
+                  }
+                }
+              }
+            } catch (fe) {}
+          }
+
+          if (anyRestored && scrollEl) {
+            if (wasAtBottom) {
+              pinScrollBottomNow();
+            } else {
+              var deltaH = scrollEl.scrollHeight - prevScrollH;
+              if (Math.abs(deltaH) > 0.5) {
+                isAdjustingViewport = true;
+                scrollEl.scrollTop += deltaH;
+                isAdjustingViewport = false;
+              }
+            }
+          }
+        }
+      }
+
+      await hydrateSidebarEncryptedPreviews();
+      if (typeof pollConversationList === 'function') {
+        pollConversationList();
+      }
+    } catch (err) {
+    } finally {
+      isRetryingFailedDecrypts = false;
+    }
   }
 
   function stopSafetyQrScanner() {
@@ -4612,22 +4771,44 @@ export function messagesPage(
   };
   syncSendState();
 
+  function setOlderLoaderVisible(show) {
+    if (olderLoaderEl) {
+      olderLoaderEl.style.display = show ? 'flex' : 'none';
+    }
+  }
+
   var isLoadingOlderBatch = false;
-  async function loadOlderMessagesBatch(preserveRawScroll) {
+  async function loadOlderMessagesBatch(preserveRawScroll, keepPinned) {
     if (!state.activeConversationId || !state.oldestMsgId || isLoadingOlderBatch || !listEl || !scrollEl) return false;
+    if (!preserveRawScroll && !state.hasMoreOlder) return false;
+    var activeCidAtStart = Number(state.activeConversationId);
     isLoadingOlderBatch = true;
-    isPinnedToBottom = false;
+    if (!keepPinned) {
+      isPinnedToBottom = false;
+    }
     kbOpeningUntil = 0;
-    if (loadOlderBtn) loadOlderBtn.disabled = true;
-    var prevHeight = scrollEl.scrollHeight;
+    setOlderLoaderVisible(true);
     try {
       var res = await fetch(
-        '/api/messages/list?conversation_id=' + state.activeConversationId + '&before_id=' + state.oldestMsgId,
+        '/api/messages/list?conversation_id=' + activeCidAtStart + '&before_id=' + state.oldestMsgId,
         { credentials: 'same-origin', cache: 'no-store' }
       );
       var data = await res.json();
+      if (Number(state.activeConversationId) !== activeCidAtStart) return false;
       if (res.ok && data && Array.isArray(data.messages)) {
         var c = await ensureE2eeReady();
+        if (Number(state.activeConversationId) !== activeCidAtStart) return false;
+        var encIds = [];
+        for (var ei = 0; ei < data.messages.length; ei++) {
+          if (data.messages[ei].is_encrypted && Number(data.messages[ei].id || 0) > 0) {
+            encIds.push(Number(data.messages[ei].id));
+          }
+        }
+        var cachedMap = (c && encIds.length > 0 && typeof c.getCachedMessagesBatch === 'function')
+          ? await c.getCachedMessagesBatch(encIds)
+          : new Map();
+        if (Number(state.activeConversationId) !== activeCidAtStart) return false;
+
         var frag = document.createDocumentFragment();
         var addedCount = 0;
         for (var i = 0; i < data.messages.length; i++) {
@@ -4636,55 +4817,98 @@ export function messagesPage(
           var dec = null;
           var decReason = '';
           if (m.is_encrypted && c) {
-            var rDec = await c.decryptMessage(m);
-            if (rDec.ok && rDec.payload) {
-              dec = rDec.payload;
+            var mVer = Math.max(0, Number(m.edit_version || 0));
+            var hit = cachedMap.get(Number(m.id || 0));
+            if (hit && Number(hit.editVersion || 0) >= mVer) {
+              dec = hit;
             } else {
-              decReason = (rDec && rDec.reason) || '';
-              if (decReason === 'KEY_CHANGED' && rDec.userId && rDec.deviceId) {
-                showKeyChangedBanner({
-                  userId: rDec.userId,
-                  deviceId: rDec.deviceId,
-                  identityKey: rDec.identityKey || '',
-                  retryAction: 'decrypt'
-                });
+              var rDec = await c.decryptMessage(m);
+              if (Number(state.activeConversationId) !== activeCidAtStart) return false;
+              if (rDec.ok && rDec.payload) {
+                dec = rDec.payload;
+              } else {
+                decReason = (rDec && rDec.reason) || '';
+                if (decReason === 'KEY_CHANGED' && rDec.userId && rDec.deviceId) {
+                  showKeyChangedBanner({
+                    userId: rDec.userId,
+                    deviceId: rDec.deviceId,
+                    identityKey: rDec.identityKey || '',
+                    retryAction: 'decrypt'
+                  });
+                }
               }
             }
           }
           frag.appendChild(buildMessageRowEl(m, dec, '', decReason));
           addedCount++;
         }
+
+        var anchorRow = listEl.querySelector('.dm-msg-row');
+        var anchorPrevTop = anchorRow ? anchorRow.getBoundingClientRect().top : 0;
+        var prevScrollTop = scrollEl.scrollTop;
+        var prevHeight = scrollEl.scrollHeight;
+
+        isAdjustingViewport = true;
         listEl.insertBefore(frag, listEl.firstChild);
         if (data.messages.length > 0) {
           state.oldestMsgId = Number(data.messages[0].id);
         }
+        state.hasMoreOlder = Boolean(data.has_more);
         syncDateSeparators();
         updateSeenUI();
-        if (!preserveRawScroll) {
-          scrollEl.scrollTop = scrollEl.scrollHeight - prevHeight;
+        setOlderLoaderVisible(false);
+
+        if (keepPinned) {
+          pinScrollBottomNow();
+        } else if (!preserveRawScroll) {
+          if (anchorRow && anchorRow.isConnected) {
+            var deltaTop = anchorRow.getBoundingClientRect().top - anchorPrevTop;
+            if (Math.abs(deltaTop) > 0.5) {
+              scrollEl.scrollTop += deltaTop;
+            }
+          } else {
+            scrollEl.scrollTop = prevScrollTop + (scrollEl.scrollHeight - prevHeight);
+          }
         }
-        if (!data.has_more) {
-          if (loadOlderBtn) loadOlderBtn.style.display = 'none';
-        } else if (loadOlderBtn) {
-          loadOlderBtn.disabled = false;
+        isAdjustingViewport = false;
+        olderLoadRetryAfter = 0;
+
+        if (addedCount > 0 && state.hasMoreOlder && !preserveRawScroll && !keepPinned && scrollEl.scrollTop <= 160) {
+          requestAnimationFrame(function() {
+            maybeAutoLoadOlderMessages();
+          });
         }
         return Boolean(addedCount > 0 && data.has_more !== undefined);
       } else {
-        if (loadOlderBtn) loadOlderBtn.disabled = false;
+        olderLoadRetryAfter = Date.now() + 2000;
         return false;
       }
     } catch (err) {
-      if (loadOlderBtn) loadOlderBtn.disabled = false;
+      olderLoadRetryAfter = Date.now() + 2000;
       return false;
     } finally {
+      isAdjustingViewport = false;
       isLoadingOlderBatch = false;
+      setOlderLoaderVisible(false);
     }
   }
 
-  if (loadOlderBtn && listEl && scrollEl) {
-    loadOlderBtn.addEventListener('click', function() {
-      loadOlderMessagesBatch(false);
-    });
+  function maybeAutoLoadOlderMessages() {
+    if (!state.activeConversationId || !state.oldestMsgId || !state.hasMoreOlder) return;
+    if (isLoadingOlderBatch || !scrollEl || !listEl) return;
+    if (Date.now() < olderLoadRetryAfter) return;
+    if (scrollEl.scrollTop <= 280) {
+      loadOlderMessagesBatch(false, false);
+    }
+  }
+
+  function ensureOlderScrollFill() {
+    if (!state.activeConversationId || !state.oldestMsgId || !state.hasMoreOlder) return;
+    if (isLoadingOlderBatch || !scrollEl || !listEl) return;
+    if (pendingScrollRestore && !pendingScrollRestore.wasPinnedToBottom) return;
+    if (scrollEl.scrollHeight <= scrollEl.clientHeight + 240) {
+      loadOlderMessagesBatch(false, isPinnedToBottom);
+    }
   }
 
   function closeReactionPicker() {
@@ -5641,8 +5865,10 @@ export function messagesPage(
       }
       state.lastMsgId = 0;
       state.oldestMsgId = 0;
+      state.hasMoreOlder = false;
       state.lastReadOwnId = 0;
-      if (loadOlderBtn) loadOlderBtn.style.display = 'none';
+      failedDecryptMsgs = {};
+      setOlderLoaderVisible(false);
       if (seenEl) seenEl.classList.remove('visible');
     }
     if (Array.isArray(clearedIds) && clearedIds.length > 0) {
@@ -6552,13 +6778,33 @@ export function messagesPage(
       if (e2eeClient && typeof e2eeClient.refreshDeviceStatus === 'function') {
         try {
           var stAppr = await e2eeClient.refreshDeviceStatus();
-          if (stAppr && stAppr.approvalStatus === 'approved' && bannerMode === 'device_pending') {
-            hideBanner();
-            syncSafetyPillStatus();
-            if (window.showAppToast && state.secI18n) {
-              window.showAppToast(state.secI18n.deviceApproveSuccess);
+          if (stAppr && stAppr.approvalStatus === 'approved') {
+            if (bannerMode === 'device_pending') {
+              hideBanner();
+              syncSafetyPillStatus();
+              if (window.showAppToast && state.secI18n) {
+                window.showAppToast(state.secI18n.deviceApproveSuccess);
+              }
             }
-            if (state.activeConversationId > 0) pollActiveChat();
+            if (Number(ev.device_id || 0) === Number(stAppr.deviceId) && typeof e2eeClient.requestAutoHistoryTransfer === 'function') {
+              e2eeClient.requestAutoHistoryTransfer().catch(function() {});
+            }
+            if (state.activeConversationId > 0) {
+              pollActiveChat();
+              retryFailedDecryptsInActiveChat(true);
+            }
+          }
+        } catch (e) {}
+      }
+      return;
+    }
+
+    if (ev.type === 'e2ee.transfer_ready') {
+      if (e2eeClient && ev.transfer_id && typeof e2eeClient.tryCompleteAutoHistoryTransfer === 'function') {
+        try {
+          var xfRes = await e2eeClient.tryCompleteAutoHistoryTransfer(String(ev.transfer_id));
+          if (xfRes && xfRes.restoredMessages > 0) {
+            retryFailedDecryptsInActiveChat(false);
           }
         } catch (e) {}
       }
@@ -6933,7 +7179,7 @@ export function messagesPage(
       lastMsgId: Number(state.lastMsgId || 0),
       oldestMsgId: Number(state.oldestMsgId || 0),
       lastReadOwnId: Number(state.lastReadOwnId || 0),
-      hasMore: Boolean(loadOlderBtn && loadOlderBtn.style.display !== 'none'),
+      hasMore: Boolean(state.hasMoreOlder),
       savedAt: Date.now()
     };
   }
@@ -7100,25 +7346,30 @@ export function messagesPage(
     }
 
     var cached = threadFragCache[targetConvId];
+    failedDecryptMsgs = {};
+    olderLoadRetryAfter = 0;
     if (cached && listEl) {
       delete threadFragCache[targetConvId];
       while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
       listEl.appendChild(cached.frag);
       state.lastMsgId = cached.lastMsgId;
       state.oldestMsgId = cached.oldestMsgId;
+      state.hasMoreOlder = Boolean(cached.hasMore);
       state.lastReadOwnId = cached.lastReadOwnId;
-      if (loadOlderBtn) loadOlderBtn.style.display = cached.hasMore ? '' : 'none';
+      setOlderLoaderVisible(false);
       updateSeenUI();
       if (scrollEl) scrollToBottom();
       markActiveChatReadAsync(targetConvId);
       pollActiveChat();
+      setTimeout(ensureOlderScrollFill, 80);
       return true;
     }
 
     state.lastMsgId = 0;
     state.oldestMsgId = 0;
+    state.hasMoreOlder = false;
     state.lastReadOwnId = 0;
-    if (loadOlderBtn) loadOlderBtn.style.display = 'none';
+    setOlderLoaderVisible(false);
     if (listEl) {
       while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
       var ld = document.createElement('div');
@@ -7215,11 +7466,15 @@ export function messagesPage(
       if (typeof data.partner_online === 'boolean') {
         setPartnerOnline(data.partner_online);
       }
-      if (loadOlderBtn) loadOlderBtn.style.display = data.has_more ? '' : 'none';
+      state.hasMoreOlder = Boolean(data.has_more);
+      setOlderLoaderVisible(false);
       updateSeenUI();
       if (scrollEl) {
         scrollToBottom();
-        setTimeout(scrollToBottom, 50);
+        setTimeout(function() {
+          scrollToBottom();
+          ensureOlderScrollFill();
+        }, 50);
       }
       return true;
     } catch (e) {

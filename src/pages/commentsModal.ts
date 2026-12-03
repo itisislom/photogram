@@ -589,6 +589,16 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     }
   }
 
+  window.__pgGetCommentsSheetState = function() {
+    var visible = Boolean(sheet && sheet.classList.contains('visible') && currentPostId);
+    if (!visible) return null;
+    return {
+      visible: true,
+      postId: String(currentPostId),
+      initialCount: countEl ? (parseInt(countEl.textContent || '0', 10) || 0) : 0
+    };
+  };
+
   window.openCommentsSheet = function(postId, options) {
     if (!sheet) return;
     currentPostId = postId;
@@ -619,13 +629,25 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       panel.style.transform = '';
     }
 
-    sheet.style.display = 'flex';
-    void sheet.offsetWidth;
-    requestAnimationFrame(function() {
-      if (sheet) sheet.classList.add('visible');
-    });
+    if (currentOptions.instant) {
+      sheet.classList.add('pg-no-transition');
+      sheet.style.display = 'flex';
+      sheet.classList.add('visible');
+      void sheet.offsetWidth;
+      sheet.classList.remove('pg-no-transition');
+    } else {
+      sheet.style.display = 'flex';
+      void sheet.offsetWidth;
+      requestAnimationFrame(function() {
+        if (sheet) sheet.classList.add('visible');
+      });
+    }
     document.body.style.overflow = 'hidden';
-    if (window.__pgPushOverlay) {
+    if (currentOptions.attachOverlay && window.__pgAttachOverlay) {
+      window.__pgAttachOverlay('comments-sheet', function(fromPop) {
+        window.closeCommentsSheet(false, fromPop);
+      });
+    } else if (window.__pgPushOverlay) {
       window.__pgPushOverlay('comments-sheet', function(fromPop) {
         window.closeCommentsSheet(false, fromPop);
       });
@@ -655,7 +677,8 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       }
       void sheet.offsetWidth;
       sheet.classList.remove('pg-no-transition');
-      document.body.style.overflow = '';
+      var pmPop = document.getElementById('picsModal');
+      document.body.style.overflow = (pmPop && pmPop.classList.contains('visible')) ? 'hidden' : '';
       currentPostId = null;
       currentOptions = null;
       return;
@@ -678,7 +701,8 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
         panel.style.transition = '';
         panel.style.transform = '';
       }
-      document.body.style.overflow = '';
+      var pmClose = document.getElementById('picsModal');
+      document.body.style.overflow = (pmClose && pmClose.classList.contains('visible')) ? 'hidden' : '';
       currentPostId = null;
       currentOptions = null;
       sheetResetTimer = null;

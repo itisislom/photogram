@@ -1455,4 +1455,110 @@ async function uploadAvatar(env, bytes) {
   console.log('26. ADMIN_PERMISSIONS edit any profile (non-admin/wrong-perm 302+403; users.edit & wildcard 200 for edit/avatar/delete) PASSED');
 }
 
+{
+  const mEnv = makeEnv(null, {
+    mockOtherUser: {
+      id: 99,
+      username: 'owner99',
+      display_name: 'Owner',
+      bio: '',
+      avatar_key: null,
+      is_verified: 0,
+      created_at: '2026-12-04 00:00:00',
+    },
+    musicPosts: [
+      {
+        id: 701,
+        user_id: 99,
+        username: 'owner99',
+        display_name: 'Owner',
+        avatar_key: null,
+        is_verified: 0,
+        image_key: 'posts/701.webp',
+        image_width: 800,
+        image_height: 800,
+        caption: 'Track post #cars',
+        created_at: '2026-12-04 00:00:00',
+        edited_at: null,
+        likes_count: 4,
+        comments_count: 1,
+        music_id: '1440903439',
+        music_title: 'Song A',
+        music_artist: 'Artist A',
+        music_cover: '1440903439',
+        music_start: 0,
+        music_end: 15,
+      },
+    ],
+    hashtagPosts: [
+      {
+        id: 702,
+        user_id: 99,
+        username: 'owner99',
+        display_name: 'Owner',
+        avatar_key: null,
+        is_verified: 0,
+        image_key: 'posts/702.webp',
+        image_width: 800,
+        image_height: 800,
+        caption: 'Tag post #cars',
+        created_at: '2026-12-04 00:00:00',
+        edited_at: null,
+        music_id: null,
+        music_title: null,
+        music_artist: null,
+        music_cover: null,
+        music_start: null,
+        music_end: null,
+        likes_count: 5,
+        comments_count: 2,
+      },
+    ],
+  });
+
+  const cookieHdr = { Cookie: 'session=' + 'b'.repeat(64) };
+
+  const rMusic = await worker.fetch(new Request('https://photogram.local/exploremusic?trackId=1440903439', { headers: cookieHdr }), mEnv.env);
+  assert.equal(rMusic.status, 200);
+  const musicHtml = await rMusic.text();
+  assert.ok(musicHtml.includes('/u/owner99?post=701&from=back'), 'exploremusic post links must include &from=back');
+  assert.ok(musicHtml.includes('window.__pgAttachOverlay') && musicHtml.includes('captureCurrentNavSnapshot'), 'layout SPA engine must include snapshot and overlay attach hooks');
+  assert.ok(musicHtml.includes("kind: 'exploremusic'"), 'exploremusic must capture/restore grid state');
+
+  const rTag = await worker.fetch(new Request('https://photogram.local/exploretag?tag=cars', { headers: cookieHdr }), mEnv.env);
+  assert.equal(rTag.status, 200);
+  const tagHtml = await rTag.text();
+  assert.ok(tagHtml.includes('/u/owner99?post=702&from=back'), 'exploretag post links must include &from=back');
+  assert.ok(tagHtml.includes("kind: 'exploretag'"), 'exploretag must capture/restore grid state');
+
+  const rExplore = await worker.fetch(new Request('https://photogram.local/explore', { headers: cookieHdr }), mEnv.env);
+  assert.equal(rExplore.status, 200);
+  const exploreHtml = await rExplore.text();
+  assert.ok(exploreHtml.includes('window.__pgCapturePageState') && exploreHtml.includes('explore-pics') && exploreHtml.includes('attachOverlay: true'), 'explore must capture/restore Pics Mode state');
+
+  const rFeed = await worker.fetch(new Request('https://photogram.local/feed', { headers: cookieHdr }), mEnv.env);
+  assert.equal(rFeed.status, 200);
+  const feedHtml = await rFeed.text();
+  assert.ok(feedHtml.includes('window.__pgCapturePageState') && feedHtml.includes("kind: 'feed'") && feedHtml.includes('window.__pgGetCommentsSheetState'), 'feed must capture/restore feed and comments sheet state');
+
+  const rProf = await worker.fetch(new Request('https://photogram.local/u/owner99', { headers: cookieHdr }), mEnv.env);
+  assert.equal(rProf.status, 200);
+  const profHtml = await rProf.text();
+  assert.ok(profHtml.includes("fromParam === 'back'") && profHtml.includes("kind: 'profile-post'") && profHtml.includes('window.__pgAttachOverlay'), 'profile must support from=back and post modal state restoration');
+  const rCss = await worker.fetch(new Request('https://photogram.local/app.css'), mEnv.env);
+  assert.equal(rCss.status, 200);
+  const cssText = await rCss.text();
+  const profMediaIdx = cssText.indexOf('@media (min-width: 602px)');
+  assert.ok(profMediaIdx !== -1, '/app.css must include @media (min-width: 602px)');
+  const profMediaBlock = cssText.slice(profMediaIdx, profMediaIdx + 220);
+  assert.ok(profMediaBlock.includes('.profile-container') && profMediaBlock.includes('border-left: 1px solid var(--border-color)') && profMediaBlock.includes('border-right: 1px solid var(--border-color)'), 'profile-container must render left/right hairline borders on desktop');
+  for (const [label, docHtml] of [['exploremusic', musicHtml], ['exploretag', tagHtml], ['explore', exploreHtml], ['feed', feedHtml], ['profile', profHtml]]) {
+    const m = docHtml.match(/<script[^>]*id="appPageScript"[^>]*>([\s\S]*?)<\/script>/);
+    assert.ok(m, `Missing appPageScript for ${label}`);
+    new Function(m[1]);
+  }
+
+  console.log('27. Universal return-state navigation (SPA snapshots, Pics/Profile/Feed/Music/Tag restore, from=back) + profile desktop side borders PASSED');
+}
+
 console.log('ALL_MODERATION_TESTS_PASSED');

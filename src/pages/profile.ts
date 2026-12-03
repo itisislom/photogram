@@ -380,6 +380,10 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   var currentPostAuthor = null;
   var pendingFocusCommentId = 0;
   var pendingFocusComments = false;
+  var pendingRestoreScrollTop = 0;
+  var pendingProfileScrollY = 0;
+  var activePostDataset = null;
+  var chatReturnUseHistoryBack = false;
   var isLiking = false;
   var isSubmittingComment = false;
   var likingCommentIds = {};
@@ -921,6 +925,15 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
               try { viewCommentsList.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (se) {}
             }, 80);
           }
+        } else if (pendingRestoreScrollTop > 0 && viewModal) {
+          var rsTop = pendingRestoreScrollTop;
+          pendingRestoreScrollTop = 0;
+          var rsBody = viewModal.querySelector('.post-view-scroll-body');
+          if (rsBody) {
+            requestAnimationFrame(function() {
+              rsBody.scrollTop = rsTop;
+            });
+          }
         }
       } else {
         viewCommentsList.innerHTML = '<div class="comment-empty-text">' + escapeHtmlClient(i18n.networkError) + '</div>';
@@ -1289,8 +1302,14 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   function openPost(btn, opts) {
     if (!btn || !viewModal) return;
     var scrollBody = viewModal.querySelector('.post-view-scroll-body');
-    if (scrollBody) scrollBody.scrollTop = 0;
+    var restoreScrollTop = (opts && typeof opts.restoreScrollTop === 'number' && opts.restoreScrollTop > 0) ? opts.restoreScrollTop : 0;
+    pendingRestoreScrollTop = restoreScrollTop;
+    if (scrollBody) scrollBody.scrollTop = restoreScrollTop;
+    if (!(opts && opts.attachOverlay) && !(opts && opts.skipOverlayPush) && !viewModal.classList.contains('visible')) {
+      pendingProfileScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    }
     activePostId = btn.dataset.postId;
+    activePostDataset = Object.assign({}, btn.dataset);
     applyViewPostAspect(btn.dataset.imgW, btn.dataset.imgH);
 
     var mediaUrls = [];
@@ -1506,7 +1525,17 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
       viewCommentInput.dataset.activeAuthorId = String(postAuthorId);
     }
 
-    viewModal.classList.add('visible');
+    if (opts && opts.instant) {
+      viewModal.classList.add('pg-no-transition');
+      viewModal.classList.add('visible');
+      void viewModal.offsetWidth;
+      viewModal.classList.remove('pg-no-transition');
+    } else {
+      viewModal.classList.add('visible');
+    }
+    if (scrollBody && restoreScrollTop > 0) {
+      scrollBody.scrollTop = restoreScrollTop;
+    }
     syncBodyOverflow();
     if (mId && mTitle) {
       syncViewMusicMarquee();
@@ -1514,7 +1543,12 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
       stopViewMusicMarquee();
     }
     var skipOverlayPush = Boolean(opts && opts.skipOverlayPush);
-    if (!skipOverlayPush && window.__pgPushOverlay) {
+    var attachOverlay = Boolean(opts && opts.attachOverlay);
+    if (attachOverlay && window.__pgAttachOverlay) {
+      window.__pgAttachOverlay('profile-post', function(fromPop) {
+        closePostView(fromPop);
+      });
+    } else if (!skipOverlayPush && window.__pgPushOverlay) {
       window.__pgPushOverlay('profile-post', function(fromPop) {
         closePostView(fromPop);
       });
@@ -1528,8 +1562,12 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     cancelReplyMode();
     if (!fromPop && chatReturnTarget) {
       var targetPath = chatReturnTarget;
+      var useHistBack = chatReturnUseHistoryBack;
       chatReturnTarget = '';
+      chatReturnUseHistoryBack = false;
       activePostId = null;
+      activePostDataset = null;
+      pendingRestoreScrollTop = 0;
       var pageRoot = document.getElementById('appPageRoot');
       if (pageRoot) {
         pageRoot.style.opacity = '0';
@@ -1538,11 +1576,14 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
           if (curRoot && curRoot.style.opacity === '0') curRoot.style.opacity = '1';
         }, 1800);
       }
-      if (window.__pgPrevSpaUrl && window.__pgPrevSpaUrl.toLowerCase() === targetPath.toLowerCase() && window.history.length > 1) {
+      if ((useHistBack || targetPath === '__history_back__' || (window.__pgPrevSpaUrl && window.__pgPrevSpaUrl.toLowerCase() === targetPath.toLowerCase())) && window.history.length > 1) {
         try {
           history.back();
           return;
         } catch (be) {}
+      }
+      if (targetPath === '__history_back__') {
+        targetPath = '/explore';
       }
       if (window.spaNavigate) {
         window.spaNavigate(targetPath);
@@ -1564,9 +1605,19 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     var scrollBody = viewModal ? viewModal.querySelector('.post-view-scroll-body') : null;
     if (scrollBody) scrollBody.scrollTop = 0;
     activePostId = null;
+    activePostDataset = null;
+    pendingRestoreScrollTop = 0;
     pendingFocusCommentId = 0;
     pendingFocusComments = false;
     syncBodyOverflow();
+    if (pendingProfileScrollY > 0) {
+      var restoreProfY = pendingProfileScrollY;
+      pendingProfileScrollY = 0;
+      window.scrollTo(0, restoreProfY);
+      requestAnimationFrame(function() {
+        window.scrollTo(0, restoreProfY);
+      });
+    }
     if (!fromPop && window.__pgPopOverlay) {
       window.__pgPopOverlay('profile-post');
     }
@@ -1582,6 +1633,7 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     if (!el) return;
     el.addEventListener('click', function(e) {
       chatReturnTarget = '';
+      chatReturnUseHistoryBack = false;
       try { sessionStorage.removeItem('pg_dm_post_return'); } catch (se) {}
       try {
         var linkUrl = new URL(this.href, window.location.href);
@@ -1594,54 +1646,113 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   }
   bindViewAuthorClick(document.getElementById('viewPostAuthorLink'));
   bindViewAuthorClick(document.getElementById('viewPostAuthorAvatarLink'));
-  if (viewMusicSubtitle) {
-    viewMusicSubtitle.addEventListener('click', function() {
-      chatReturnTarget = '';
-      try { sessionStorage.removeItem('pg_dm_post_return'); } catch (se) {}
-    });
-  }
+
+  window.__pgCapturePageState = function() {
+    var modalOpen = Boolean(viewModal && viewModal.classList.contains('visible') && activePostId);
+    if (modalOpen) {
+      var sBody = viewModal.querySelector('.post-view-scroll-body');
+      var curPageY = pendingProfileScrollY > 0
+        ? pendingProfileScrollY
+        : (window.scrollY || document.documentElement.scrollTop || 0);
+      return {
+        kind: 'profile-post',
+        postId: String(activePostId),
+        postDataset: activePostDataset ? Object.assign({}, activePostDataset) : null,
+        postScrollTop: sBody ? (sBody.scrollTop || 0) : 0,
+        returnTarget: chatReturnTarget || '',
+        returnViaBack: Boolean(chatReturnUseHistoryBack),
+        hasOwnOverlay: !chatReturnTarget,
+        pageScrollY: curPageY,
+        scrollY: curPageY
+      };
+    }
+    return {
+      kind: 'profile-grid',
+      scrollY: window.scrollY || document.documentElement.scrollTop || 0
+    };
+  };
 
   try {
-    var spParams = new URLSearchParams(window.location.search);
-    var deepPostId = spParams.get('post');
-    var deepCommentId = spParams.get('comment');
-    var deepCommentsFlag = spParams.get('comments');
-    var fromParam = spParams.get('from');
-    if (deepPostId && /^[0-9]+$/.test(deepPostId)) {
-      if (deepCommentId && /^[0-9]+$/.test(deepCommentId)) {
-        pendingFocusCommentId = parseInt(deepCommentId, 10) || 0;
-        pendingFocusComments = true;
-      } else if (deepCommentsFlag === '1') {
-        pendingFocusCommentId = 0;
-        pendingFocusComments = true;
+    var pendingProfSnap = window.__pgPendingRestore;
+    if (pendingProfSnap && pendingProfSnap.kind === 'profile-post' && pendingProfSnap.postId) {
+      window.__pgRestoreHandled = true;
+      var restoreBtn = document.querySelector('#profileGrid .post-item-btn[data-post-id="' + pendingProfSnap.postId + '"]')
+        || document.querySelector('.post-item-btn[data-post-id="' + pendingProfSnap.postId + '"]');
+      if (!restoreBtn && pendingProfSnap.postDataset && typeof pendingProfSnap.postDataset === 'object') {
+        restoreBtn = { dataset: pendingProfSnap.postDataset };
       }
-      if (fromParam === 'chat') {
-        try {
-          var rawRet = sessionStorage.getItem('pg_dm_post_return');
-          if (rawRet) {
-            var parsedRet = JSON.parse(rawRet);
-            if (
-              parsedRet &&
-              typeof parsedRet.returnPath === 'string' &&
-              parsedRet.returnPath.indexOf('..') === -1 &&
-              /^\\/messages\\/[a-z0-9_.-]+$/i.test(parsedRet.returnPath) &&
-              String(parsedRet.postId || '') === String(deepPostId) &&
-              (Date.now() - Number(parsedRet.ts || 0)) < 1800000
-            ) {
-              chatReturnTarget = parsedRet.returnPath;
+      if (restoreBtn) {
+        chatReturnTarget = pendingProfSnap.returnTarget || '';
+        chatReturnUseHistoryBack = Boolean(pendingProfSnap.returnViaBack);
+        var savedProfY = typeof pendingProfSnap.pageScrollY === 'number' ? pendingProfSnap.pageScrollY : 0;
+        pendingProfileScrollY = savedProfY;
+        window.scrollTo(0, savedProfY);
+        openPost(restoreBtn, {
+          skipOverlayPush: !pendingProfSnap.hasOwnOverlay,
+          attachOverlay: Boolean(pendingProfSnap.hasOwnOverlay),
+          instant: true,
+          restoreScrollTop: Number(pendingProfSnap.postScrollTop) || 0
+        });
+      }
+    } else if (pendingProfSnap && pendingProfSnap.kind === 'profile-grid') {
+      window.__pgRestoreHandled = true;
+      var savedGridY = typeof pendingProfSnap.scrollY === 'number' ? pendingProfSnap.scrollY : 0;
+      window.scrollTo(0, savedGridY);
+      requestAnimationFrame(function() {
+        window.scrollTo(0, savedGridY);
+      });
+    } else {
+      var spParams = new URLSearchParams(window.location.search);
+      var deepPostId = spParams.get('post');
+      var deepCommentId = spParams.get('comment');
+      var deepCommentsFlag = spParams.get('comments');
+      var fromParam = spParams.get('from');
+      if (deepPostId && /^[0-9]+$/.test(deepPostId)) {
+        if (deepCommentId && /^[0-9]+$/.test(deepCommentId)) {
+          pendingFocusCommentId = parseInt(deepCommentId, 10) || 0;
+          pendingFocusComments = true;
+        } else if (deepCommentsFlag === '1') {
+          pendingFocusCommentId = 0;
+          pendingFocusComments = true;
+        }
+        if (fromParam === 'chat') {
+          try {
+            var rawRet = sessionStorage.getItem('pg_dm_post_return');
+            if (rawRet) {
+              var parsedRet = JSON.parse(rawRet);
+              if (
+                parsedRet &&
+                typeof parsedRet.returnPath === 'string' &&
+                parsedRet.returnPath.indexOf('..') === -1 &&
+                /^\\/messages\\/[a-z0-9_.-]+$/i.test(parsedRet.returnPath) &&
+                String(parsedRet.postId || '') === String(deepPostId) &&
+                (Date.now() - Number(parsedRet.ts || 0)) < 1800000
+              ) {
+                chatReturnTarget = parsedRet.returnPath;
+                chatReturnUseHistoryBack = Boolean(window.__pgPrevSpaUrl && window.__pgPrevSpaUrl.toLowerCase() === chatReturnTarget.toLowerCase());
+              }
             }
-          }
-        } catch (re) {}
-      } else if (fromParam === 'notifications') {
-        chatReturnTarget = '/notifications';
-      }
-      var targetPostBtn = document.querySelector('#profileGrid .post-item-btn[data-post-id="' + deepPostId + '"]')
-        || document.querySelector('.post-item-btn[data-post-id="' + deepPostId + '"]');
-      if (targetPostBtn) {
-        try { history.replaceState({ spa: true }, '', window.location.pathname); } catch (he) {}
-        openPost(targetPostBtn, { skipOverlayPush: Boolean(chatReturnTarget) });
-      } else {
-        chatReturnTarget = '';
+          } catch (re) {}
+        } else if (fromParam === 'notifications') {
+          chatReturnTarget = '/notifications';
+          chatReturnUseHistoryBack = Boolean(window.__pgPrevSpaUrl && window.__pgPrevSpaUrl.toLowerCase() === '/notifications');
+        } else if (fromParam === 'back') {
+          chatReturnTarget = window.__pgPrevSpaUrl || '__history_back__';
+          chatReturnUseHistoryBack = true;
+        }
+        var targetPostBtn = document.querySelector('#profileGrid .post-item-btn[data-post-id="' + deepPostId + '"]')
+          || document.querySelector('.post-item-btn[data-post-id="' + deepPostId + '"]');
+        if (targetPostBtn) {
+          try {
+            var curSt = (history.state && typeof history.state === 'object') ? Object.assign({}, history.state) : {};
+            curSt.spa = true;
+            history.replaceState(curSt, '', window.location.pathname);
+          } catch (he) {}
+          openPost(targetPostBtn, { skipOverlayPush: Boolean(chatReturnTarget) });
+        } else {
+          chatReturnTarget = '';
+          chatReturnUseHistoryBack = false;
+        }
       }
     }
   } catch (e) {}

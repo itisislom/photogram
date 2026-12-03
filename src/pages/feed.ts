@@ -859,8 +859,6 @@ ${renderShareSheetScript(currentUser.id, t)}
     });
   }
 
-  bindFeedEvents(document);
-
   var feedContainer = document.getElementById('feedContainer');
   var feedSentinel = document.getElementById('feedLoadSentinel');
   var feedNextCursor = i18n.nextCursor || null;
@@ -868,6 +866,34 @@ ${renderShareSheetScript(currentUser.id, t)}
   var feedLoading = false;
   var prefetchedFeed = null;
   var prefetchFeedPromise = null;
+
+  var pendingFeedSnap = window.__pgPendingRestore;
+  if (pendingFeedSnap && pendingFeedSnap.kind === 'feed' && feedContainer && typeof pendingFeedSnap.feedHtml === 'string' && pendingFeedSnap.feedHtml) {
+    window.__pgRestoreHandled = true;
+    feedContainer.innerHTML = pendingFeedSnap.feedHtml;
+    feedContainer.querySelectorAll('[data-feed-bound],[data-like-list-bound],[data-music-observed]').forEach(function(el) {
+      el.removeAttribute('data-feed-bound');
+      el.removeAttribute('data-like-list-bound');
+      el.removeAttribute('data-music-observed');
+    });
+    feedSentinel = document.getElementById('feedLoadSentinel');
+    feedNextCursor = pendingFeedSnap.nextCursor || null;
+    feedHasMore = Boolean(pendingFeedSnap.hasMore && feedNextCursor);
+  }
+
+  bindFeedEvents(document);
+
+  window.__pgCapturePageState = function() {
+    var commentsSt = (typeof window.__pgGetCommentsSheetState === 'function') ? window.__pgGetCommentsSheetState() : null;
+    return {
+      kind: 'feed',
+      scrollY: window.scrollY || document.documentElement.scrollTop || 0,
+      feedHtml: feedContainer ? feedContainer.innerHTML : '',
+      nextCursor: feedNextCursor || null,
+      hasMore: Boolean(feedHasMore),
+      commentsState: commentsSt
+    };
+  };
 
   function fetchFeedPage(cursor) {
     return fetch('/api/recommendations/feed?limit=20&cursor=' + encodeURIComponent(cursor))
@@ -1076,6 +1102,24 @@ ${renderShareSheetScript(currentUser.id, t)}
         }
       }, { rootMargin: '600px 0px' });
       feedObs.observe(feedSentinel);
+    }
+  }
+
+  if (pendingFeedSnap && pendingFeedSnap.kind === 'feed') {
+    var restoreFeedY = typeof pendingFeedSnap.scrollY === 'number' ? pendingFeedSnap.scrollY : 0;
+    window.scrollTo(0, restoreFeedY);
+    requestAnimationFrame(function() {
+      window.scrollTo(0, restoreFeedY);
+      if (window.pgSyncMusicMarquee && feedContainer) {
+        window.pgSyncMusicMarquee(feedContainer);
+      }
+    });
+    if (pendingFeedSnap.commentsState && pendingFeedSnap.commentsState.visible && pendingFeedSnap.commentsState.postId && window.openCommentsSheet) {
+      window.openCommentsSheet(pendingFeedSnap.commentsState.postId, {
+        attachOverlay: true,
+        instant: true,
+        initialCount: pendingFeedSnap.commentsState.initialCount || 0
+      });
     }
   }
 })();

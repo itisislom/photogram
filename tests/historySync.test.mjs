@@ -520,5 +520,116 @@ const bigBatchRes = await apiCall(newAliceCookie, '/api/messages/history-copy', 
 });
 assert.strictEqual(bigBatchRes.status, 400, 'Batch > 50 copies must be rejected');
 console.log('5. Hacker tests (Zero-Knowledge DB, IDOR read/write, AAD swap, downgrade, 409 overwrite, CSRF, weak KDF, batch cap) PASSED');
+
+const legacyUser = await registerUser('legacy_phone', 'LegacyPass123!');
+const legacyOldPhone = makeClient(legacyUser.id, legacyUser.cookie);
+await legacyOldPhone.ensureInitialized();
+assert.strictEqual(await legacyOldPhone.hasHistoryKey(), false, 'Old phone starts WITHOUT accountHistoryKey');
+
+const encOldOut1 = await legacyOldPhone.encryptMessage({ partnerUserId: bob.id, text: 'Old outgoing msg 1 from phone' });
+const sendOld1 = await apiCall(legacyUser.cookie, '/api/messages/send', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ target_user_id: bob.id, sender_device_id: encOldOut1.senderDeviceId, envelopes: encOldOut1.envelopes }),
+});
+assert.strictEqual(sendOld1.status, 201);
+const oldOut1Id = Number((await sendOld1.json()).message.id);
+await legacyOldPhone.cacheSentMessage(oldOut1Id, encOldOut1.payload);
+
+const encOldOut2 = await legacyOldPhone.encryptMessage({ partnerUserId: bob.id, text: 'Old outgoing msg 2 from phone' });
+const sendOld2 = await apiCall(legacyUser.cookie, '/api/messages/send', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ target_user_id: bob.id, sender_device_id: encOldOut2.senderDeviceId, envelopes: encOldOut2.envelopes }),
+});
+assert.strictEqual(sendOld2.status, 201);
+const oldOut2Body = await sendOld2.json();
+const oldOut2Id = Number(oldOut2Body.message.id);
+const legacyConvId = Number(oldOut2Body.conversation_id);
+await legacyOldPhone.cacheSentMessage(oldOut2Id, encOldOut2.payload);
+
+const legacyNewPc = makeClient(legacyUser.id, legacyUser.cookie);
+const hkNewPc = await legacyNewPc.ensureHistoryKeyWithPassword('LegacyPass123!');
+assert.strictEqual(hkNewPc.ok, true);
+const newPcDevId = await legacyNewPc.ensureInitialized();
+assert.strictEqual((await legacyNewPc.getDeviceStatus()).approvalStatus, 'pending');
+
+const listBeforeAppr = await (await apiCall(legacyUser.cookie, `/api/messages/list?conversation_id=${legacyConvId}`)).json();
+const m1Before = listBeforeAppr.messages.find((m) => Number(m.id) === oldOut1Id);
+assert.ok(m1Before);
+const decBefore = await legacyNewPc.decryptMessage(m1Before);
+assert.strictEqual(decBefore.ok, false);
+assert.strictEqual(decBefore.reason, 'SENT_FROM_OTHER_DEVICE');
+
+let syncEventReceived = 0;
+const unsubSync = legacyNewPc.onSyncEvent((ev) => {
+  if (ev && ev.type === 'backup_restored') syncEventReceived += Number(ev.restoredMessages || 0);
+});
+
+await legacyOldPhone.approvePendingDevice(newPcDevId);
+const stAfterAppr = await legacyNewPc.refreshDeviceStatus();
+assert.strictEqual(stAfterAppr.approvalStatus, 'approved');
+
+const autoReq = await legacyNewPc.requestAutoHistoryTransfer();
+assert.ok(autoReq && autoReq.transferId, 'New PC must initiate auto history transfer on approval');
+
+const fulfillRes = await legacyOldPhone.fulfillAutoTransferIfEligible({
+  transfer_id: autoReq.transferId,
+  requester_device_id: newPcDevId,
+});
+assert.strictEqual(fulfillRes.sent, 1, 'Approving old phone must auto-fulfill transfer for newly approved PC');
+
+const completed = await legacyNewPc.tryCompleteAutoHistoryTransfer(autoReq.transferId);
+assert.ok(completed && completed.restoredMessages >= 2, 'New PC must restore old outgoing messages immediately');
+assert.ok(syncEventReceived >= 2, 'Same-tab onSyncEvent must fire backup_restored for live re-decryption');
+unsubSync();
+
+const decAfter1 = await legacyNewPc.decryptMessage(m1Before);
+assert.strictEqual(decAfter1.ok, true);
+assert.strictEqual(decAfter1.payload.text, 'Old outgoing msg 1 from phone');
+
+const m2Before = listBeforeAppr.messages.find((m) => Number(m.id) === oldOut2Id);
+const decAfter2 = await legacyNewPc.decryptMessage(m2Before);
+assert.strictEqual(decAfter2.ok, true);
+assert.strictEqual(decAfter2.payload.text, 'Old outgoing msg 2 from phone');
+
+await legacyNewPc.syncLocalHistoryToCloud(true);
+const legacyDevice3 = makeClient(legacyUser.id, legacyUser.cookie);
+await legacyDevice3.ensureHistoryKeyWithPassword('LegacyPass123!');
+await legacyDevice3.ensureInitialized();
+const listForDev3 = await (await apiCall(legacyUser.cookie, `/api/messages/list?conversation_id=${legacyConvId}`)).json();
+const decDev3 = await legacyDevice3.decryptMessage(listForDev3.messages.find((m) => Number(m.id) === oldOut1Id));
+assert.strictEqual(decDev3.ok, true, 'Transferred old messages must also sync to cloud history_copy for future devices');
+assert.strictEqual(decDev3.payload.text, 'Old outgoing msg 1 from phone');
+
+const oldPhoneFreshRestart = makeClient(legacyUser.id, legacyUser.cookie);
+await oldPhoneFreshRestart.ensureInitialized();
+const spoofReq = await legacyNewPc.startDeviceTransferReceive();
+const blockedFulfill = await oldPhoneFreshRestart.fulfillAutoTransferIfEligible({
+  transfer_id: spoofReq.transferId,
+  requester_device_id: newPcDevId,
+});
+assert.strictEqual(blockedFulfill.sent, 0, 'Device that did NOT recently approve target must NOT auto-send history');
+
+const dmPageRes = await apiCall(legacyUser.cookie, `/messages/${bob.username}`);
+assert.strictEqual(dmPageRes.status, 200);
+const dmPageHtml = await dmPageRes.text();
+assert.ok(dmPageHtml.includes('id="dmOlderLoader"'), 'Messages page must render automatic upward scroll loader');
+assert.ok(!dmPageHtml.includes('id="dmLoadOlderBtn"'), 'Manual load-older button must be removed');
+assert.ok(dmPageHtml.includes('maybeAutoLoadOlderMessages') && dmPageHtml.includes('retryFailedDecryptsInActiveChat'));
+const dmScriptMatch = dmPageHtml.match(/<script[^>]*id="appPageScript"[^>]*>([\s\S]*?)<\/script>/);
+assert.ok(dmScriptMatch, 'Missing appPageScript on /messages');
+new Function(dmScriptMatch[1]);
+
+const cssRes = await apiCall(legacyUser.cookie, '/app.css');
+assert.strictEqual(cssRes.status, 200);
+const cssText = await cssRes.text();
+assert.ok(cssText.includes('overflow-anchor: none') && cssText.includes('.dm-older-loader'));
+
+await legacyOldPhone.close();
+await legacyNewPc.close();
+await legacyDevice3.close();
+await oldPhoneFreshRestart.close();
+console.log('6. Zero-click approval E2EE history handoff (including old outgoing without historyKey), cloud backfill, non-approver block & upward infinite scroll PASSED');
 console.log('ALL_HISTORY_SYNC_TESTS_PASSED');
 process.exit(0);

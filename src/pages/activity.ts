@@ -540,7 +540,7 @@ export function activityPage(
             toggleSelection(pid, tile);
           });
         } else {
-          tile.href = '/u/' + encodeURIComponent(author) + '?post=' + encodeURIComponent(String(pid));
+          tile.href = '/u/' + encodeURIComponent(author) + '?post=' + encodeURIComponent(String(pid)) + '&from=back';
         }
         var img = document.createElement('img');
         img.src = safeMediaUrl(item.image_key, 'thumb');
@@ -622,7 +622,7 @@ export function activityPage(
           var thumb = document.createElement(selectMode ? 'span' : 'a');
           thumb.className = 'activity-item-thumb';
           if (!selectMode) {
-            thumb.href = '/u/' + encodeURIComponent(item.post_author_username) + '?post=' + encodeURIComponent(String(item.post_id));
+            thumb.href = '/u/' + encodeURIComponent(item.post_author_username) + '?post=' + encodeURIComponent(String(item.post_id)) + '&from=back';
           }
           var tImg = document.createElement('img');
           tImg.src = safeMediaUrl(item.post_image_key, 'thumb');
@@ -691,7 +691,7 @@ export function activityPage(
           var thumb = document.createElement(selectMode ? 'span' : 'a');
           thumb.className = 'activity-item-thumb';
           if (!selectMode) {
-            thumb.href = '/u/' + encodeURIComponent(item.post_author_username) + '?post=' + encodeURIComponent(String(item.post_id));
+            thumb.href = '/u/' + encodeURIComponent(item.post_author_username) + '?post=' + encodeURIComponent(String(item.post_id)) + '&from=back';
           }
           var tImg = document.createElement('img');
           tImg.src = safeMediaUrl(item.post_image_key, 'thumb');

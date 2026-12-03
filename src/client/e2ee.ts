@@ -1638,6 +1638,12 @@ export class E2eeClient {
   private autoBackupEnabledCache: boolean | null = null;
   private autoBackupRunning = false;
   private activeReceiveTransfers = new Map<string, { ephPriv: CryptoKey; ephPub: string; deviceId: number }>();
+  private recentlyApprovedTargets = new Map<number, number>();
+  private autoSentTransfers = new Set<string>();
+  private autoReceiveTransferId: string | null = null;
+  private autoReceivePollTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoReceiveInFlightPromise: Promise<{ transferId: string } | null> | null = null;
+  private autoFulfillTimers: Array<ReturnType<typeof setTimeout>> = [];
   private historyKeyCache: StoredAccountHistoryKey | null | undefined = undefined;
   private pendingHistoryCopies = new Map<number, { payload: DecryptedPayload; editVersion: number }>();
   private historyCopyFlushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1684,6 +1690,11 @@ export class E2eeClient {
     try {
       this.syncChannel?.postMessage(event);
     } catch {}
+    this.syncListeners.forEach((fn) => {
+      try {
+        fn(event);
+      } catch {}
+    });
   }
 
   onSyncEvent(listener: (ev: { type: string; [k: string]: unknown }) => void): () => void {
@@ -1984,6 +1995,7 @@ export class E2eeClient {
       signingKeyPub,
     );
     if (cntRes.ok) {
+      const prevStatus = this.deviceStatus?.approvalStatus;
       const cntData = (await cntRes.json()) as {
         registered?: boolean;
         approval_status?: string;
@@ -2011,6 +2023,9 @@ export class E2eeClient {
         approvedCount: Number(cntData.approved_count || 0),
         listVersion: Number(cntData.list_version || 0),
       };
+      if (prevStatus === 'pending' && this.deviceStatus.approvalStatus === 'approved') {
+        void this.requestAutoHistoryTransfer();
+      }
     }
     return (
       this.deviceStatus || {
@@ -2152,7 +2167,19 @@ export class E2eeClient {
         this.deviceStatus.listVersion = nextVer;
       }
       await this.store.setPinnedDeviceListVersion(this.userId, nextVer);
+      try {
+        const targetAddr = makeDeviceAddress(this.userId, targetDeviceId);
+        await this.store.forceSaveIdentity(targetAddr.toString(), base64ToArrayBuffer(ch.target_identity_key_pub));
+        const knownOwn = await this.store.getKnownDevices(this.userId);
+        if (!knownOwn.includes(targetDeviceId)) {
+          await this.store.setKnownDevices(this.userId, [...knownOwn, targetDeviceId]);
+        }
+        await this.store.removeSession(targetAddr.toString());
+      } catch {}
+      this.markRecentlyApprovedTarget(targetDeviceId);
       this.postSync({ type: 'device_approved', deviceId: targetDeviceId, listVersion: nextVer });
+      void this.syncLocalHistoryToCloud(true).catch(() => {});
+      this.scheduleAutoTransferFulfillChecks();
       return { success: true, list_version: nextVer };
     });
   }
@@ -2682,6 +2709,13 @@ export class E2eeClient {
         );
         if (selfTrust.changes.length === 0) {
           verifiedSelfOtherDevs = selfOtherDevs;
+          const knownSelfDevs = await this.store.getKnownDevices(this.userId);
+          const mergedSelfDevs = Array.from(
+            new Set([...knownSelfDevs, ...verifiedSelfOtherDevs.map((d) => Number(d.device_id))]),
+          );
+          if (mergedSelfDevs.length !== knownSelfDevs.length) {
+            await this.store.setKnownDevices(this.userId, mergedSelfDevs);
+          }
         }
       }
 
@@ -2811,6 +2845,13 @@ export class E2eeClient {
                 ],
                 nextListVersion: partnerTrust.nextListVersion,
               });
+            }
+            if (/Identity key changed/i.test(msg) && Number(b.user_id) === this.userId) {
+              try {
+                await this.store.forceSaveIdentity(addr.toString(), base64ToArrayBuffer(b.identity_key_pub));
+                await this.store.removeSession(addr.toString());
+                await builder.processPreKey(deviceBundle);
+              } catch {}
             }
           }
         }
@@ -3075,6 +3116,7 @@ export class E2eeClient {
 
     let totalSaved = 0;
     let totalSkipped = 0;
+    let hadFailure = false;
     const syncedMap = await this.store.getHistorySyncedMap();
     let syncedDirty = false;
 
@@ -3095,6 +3137,7 @@ export class E2eeClient {
         } catch {}
       }
       if (batchPayload.length === 0) continue;
+      let batchOk = false;
       try {
         const res = await this.fetchImpl('/api/messages/history-copy', {
           method: 'POST',
@@ -3103,6 +3146,7 @@ export class E2eeClient {
           body: JSON.stringify({ copies: batchPayload }),
         });
         if (res.ok) {
+          batchOk = true;
           const data = (await res.json()) as { saved?: number; skipped?: number };
           totalSaved += Number(data?.saved || 0);
           totalSkipped += Number(data?.skipped || 0);
@@ -3115,15 +3159,29 @@ export class E2eeClient {
           }
         }
       } catch {}
+      if (!batchOk) {
+        hadFailure = true;
+        for (const [msgId, item] of slice) {
+          if (this.pendingHistoryCopies.size < 500 && !this.pendingHistoryCopies.has(msgId)) {
+            this.pendingHistoryCopies.set(msgId, item);
+          }
+        }
+      }
     }
 
     if (syncedDirty) {
       await this.store.setHistorySyncedMap(syncedMap);
     }
+    if (hadFailure) {
+      this.historyBackfillDone = false;
+    }
     return { saved: totalSaved, skipped: totalSkipped };
   }
 
-  async syncLocalHistoryToCloud(): Promise<{ uploaded: number }> {
+  async syncLocalHistoryToCloud(force: boolean = false): Promise<{ uploaded: number }> {
+    if (force) {
+      this.historyBackfillDone = false;
+    }
     if (this.historyBackfillRunning || this.historyBackfillDone) {
       return { uploaded: 0 };
     }
@@ -3154,7 +3212,9 @@ export class E2eeClient {
         this.pendingHistoryCopies.set(item.id, { payload: item.payload, editVersion: ver });
       }
       const res = await this.flushHistoryCopyUploads();
-      this.historyBackfillDone = true;
+      if (this.pendingHistoryCopies.size === 0) {
+        this.historyBackfillDone = true;
+      }
       return { uploaded: res.saved };
     } finally {
       this.historyBackfillRunning = false;
@@ -4904,10 +4964,11 @@ export class E2eeClient {
         ['encrypt'],
       );
 
-      const [allEntries, tombstones, rawRecoveryKey] = await Promise.all([
+      const [allEntries, tombstones, rawRecoveryKey, localHistoryKey] = await Promise.all([
         this.store.getAllCachedMessages(),
         this.store.getTombstones(),
         this.store.getBackupRecoveryKeyRaw(),
+        this.loadLocalHistoryKey(),
       ]);
       const tombSet = new Set(tombstones);
       const liveMessages = allEntries.filter((e) => !tombSet.has(e.id));
@@ -4919,6 +4980,12 @@ export class E2eeClient {
       };
       if (req.includeRecoveryKey !== false && rawRecoveryKey) {
         bundleObj.recoveryKeyRawB64 = rawRecoveryKey;
+      }
+      if (localHistoryKey && localHistoryKey.keyB64) {
+        bundleObj.historyKey = {
+          keyB64: localHistoryKey.keyB64,
+          version: Math.max(1, Number(localHistoryKey.version || 1)),
+        };
       }
 
       const plainBytes = new TextEncoder().encode(JSON.stringify(bundleObj));
@@ -5053,6 +5120,7 @@ export class E2eeClient {
         messages?: Array<{ id: number; payload: DecryptedPayload }>;
         tombstones?: number[];
         recoveryKeyRawB64?: string;
+        historyKey?: { keyB64?: string; version?: number };
       };
 
       const { restoredMessages, appliedTombstones } = await this.mergeDecryptedHistoryIntoLocal(
@@ -5067,6 +5135,22 @@ export class E2eeClient {
           await this.store.setBackupRecoveryKeyRaw(parsed.recoveryKeyRawB64);
           importedRecoveryKey = true;
         }
+      }
+
+      let importedHistoryKey = false;
+      if (parsed.historyKey && typeof parsed.historyKey.keyB64 === 'string' && parsed.historyKey.keyB64) {
+        try {
+          const rawHk = new Uint8Array(base64ToArrayBuffer(parsed.historyKey.keyB64));
+          const hkVer = Math.max(1, Number(parsed.historyKey.version || 1));
+          const curHk = await this.loadLocalHistoryKey();
+          if (rawHk.byteLength === 32 && (!curHk || curHk.version < hkVer)) {
+            const nextHk: StoredAccountHistoryKey = { keyB64: parsed.historyKey.keyB64, version: hkVer };
+            await this.store.setAccountHistoryKey(nextHk);
+            this.historyKeyCache = nextHk;
+            importedHistoryKey = true;
+            this.postSync({ type: 'history_key_ready', version: hkVer });
+          }
+        } catch {}
       }
 
       this.activeReceiveTransfers.delete(transferId);
@@ -5084,9 +5168,205 @@ export class E2eeClient {
         });
       }
 
-      this.postSync({ type: 'backup_restored', restoredMessages });
+      this.postSync({ type: 'backup_restored', restoredMessages, importedHistoryKey });
+      if (restoredMessages > 0 && (await this.hasHistoryKey())) {
+        void this.syncLocalHistoryToCloud(true).catch(() => {});
+      }
       return { restoredMessages, appliedTombstones, importedRecoveryKey };
     });
+  }
+
+  private getRecentApprovedStorageKey(): string {
+    return `pg_e2ee_recent_appr_${this.userId}`;
+  }
+
+  private pruneAndLoadRecentApproved(): Map<number, number> {
+    const now = Date.now();
+    const ttlMs = 10 * 60 * 1000;
+    try {
+      const ss = (
+        globalThis as unknown as {
+          sessionStorage?: { getItem(k: string): string | null; setItem(k: string, v: string): void };
+        }
+      ).sessionStorage;
+      if (ss) {
+        const raw = ss.getItem(this.getRecentApprovedStorageKey());
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, number>;
+          if (parsed && typeof parsed === 'object') {
+            for (const k of Object.keys(parsed)) {
+              const did = Number(k);
+              const ts = Number(parsed[k]);
+              if (Number.isInteger(did) && did > 0 && now - ts < ttlMs) {
+                const prev = this.recentlyApprovedTargets.get(did) || 0;
+                if (ts > prev) this.recentlyApprovedTargets.set(did, ts);
+              }
+            }
+          }
+        }
+      }
+    } catch {}
+    for (const [did, ts] of Array.from(this.recentlyApprovedTargets.entries())) {
+      if (now - ts >= ttlMs) this.recentlyApprovedTargets.delete(did);
+    }
+    return this.recentlyApprovedTargets;
+  }
+
+  private markRecentlyApprovedTarget(deviceId: number): void {
+    const did = Number(deviceId || 0);
+    if (!Number.isInteger(did) || did <= 0) return;
+    const map = this.pruneAndLoadRecentApproved();
+    map.set(did, Date.now());
+    try {
+      const ss = (
+        globalThis as unknown as {
+          sessionStorage?: { getItem(k: string): string | null; setItem(k: string, v: string): void };
+        }
+      ).sessionStorage;
+      if (ss) {
+        const obj: Record<string, number> = {};
+        map.forEach((ts, id) => {
+          obj[String(id)] = ts;
+        });
+        ss.setItem(this.getRecentApprovedStorageKey(), JSON.stringify(obj));
+      }
+    } catch {}
+  }
+
+  private isRecentlyApprovedTarget(deviceId: number): boolean {
+    const did = Number(deviceId || 0);
+    if (!Number.isInteger(did) || did <= 0) return false;
+    return this.pruneAndLoadRecentApproved().has(did);
+  }
+
+  private scheduleAutoTransferFulfillChecks(): void {
+    const delays = [1200, 3500, 7500, 14000];
+    for (const ms of delays) {
+      const t = setTimeout(() => {
+        this.autoFulfillTimers = this.autoFulfillTimers.filter((x) => x !== t);
+        void this.fulfillAutoTransferIfEligible().catch(() => {});
+      }, ms);
+      this.autoFulfillTimers.push(t);
+    }
+  }
+
+  async fulfillAutoTransferIfEligible(hint?: {
+    transfer_id?: string;
+    requester_device_id?: number;
+  }): Promise<{ sent: number }> {
+    const myStatus = await this.getDeviceStatus();
+    if (!myStatus || myStatus.approvalStatus !== 'approved') return { sent: 0 };
+    if (hint && Number(hint.requester_device_id || 0) > 0 && !this.isRecentlyApprovedTarget(Number(hint.requester_device_id))) {
+      return { sent: 0 };
+    }
+    if (this.pruneAndLoadRecentApproved().size === 0) return { sent: 0 };
+
+    const pending = await this.listPendingDeviceTransfers();
+    let sent = 0;
+    for (const tr of pending) {
+      if (tr.status !== 'pending' || tr.is_mine) continue;
+      const reqDevId = Number(tr.requester_device_id || 0);
+      if (!this.isRecentlyApprovedTarget(reqDevId)) continue;
+      if (this.autoSentTransfers.has(tr.transfer_id)) continue;
+      this.autoSentTransfers.add(tr.transfer_id);
+      try {
+        await this.sendHistoryToDevice({
+          transferId: tr.transfer_id,
+          requesterDeviceId: reqDevId,
+          requesterEphPub: tr.requester_eph_pub,
+          includeRecoveryKey: true,
+        });
+        sent++;
+      } catch (err: unknown) {
+        const code = (err as { code?: string } | null)?.code || '';
+        if (code !== 'TRANSFER_ALREADY_USED' && code !== 'TRANSFER_EXPIRED') {
+          this.autoSentTransfers.delete(tr.transfer_id);
+        }
+      }
+    }
+    return { sent };
+  }
+
+  private stopAutoReceivePoll(): void {
+    if (this.autoReceivePollTimer) {
+      clearTimeout(this.autoReceivePollTimer);
+      this.autoReceivePollTimer = null;
+    }
+  }
+
+  private scheduleAutoReceivePoll(transferId: string, remainingTries: number): void {
+    this.stopAutoReceivePoll();
+    if (remainingTries <= 0 || this.autoReceiveTransferId !== transferId) {
+      return;
+    }
+    this.autoReceivePollTimer = setTimeout(() => {
+      this.autoReceivePollTimer = null;
+      if (this.autoReceiveTransferId !== transferId) return;
+      void (async () => {
+        try {
+          const list = await this.listPendingDeviceTransfers();
+          const mine = list.find((t) => t.transfer_id === transferId);
+          if (mine && mine.status === 'uploaded') {
+            await this.tryCompleteAutoHistoryTransfer(transferId);
+            return;
+          }
+          if (!mine) {
+            this.autoReceiveTransferId = null;
+            this.activeReceiveTransfers.delete(transferId);
+            return;
+          }
+        } catch {}
+        this.scheduleAutoReceivePoll(transferId, remainingTries - 1);
+      })();
+    }, 2500);
+  }
+
+  async requestAutoHistoryTransfer(): Promise<{ transferId: string } | null> {
+    if (this.autoReceiveTransferId && this.activeReceiveTransfers.has(this.autoReceiveTransferId)) {
+      return { transferId: this.autoReceiveTransferId };
+    }
+    if (this.autoReceiveInFlightPromise) {
+      return this.autoReceiveInFlightPromise;
+    }
+    const work = (async (): Promise<{ transferId: string } | null> => {
+      try {
+        const st = await this.getDeviceStatus();
+        if (!st || st.approvalStatus !== 'approved') return null;
+        const info = await this.startDeviceTransferReceive();
+        this.autoReceiveTransferId = info.transferId;
+        this.scheduleAutoReceivePoll(info.transferId, 20);
+        return { transferId: info.transferId };
+      } catch {
+        return null;
+      } finally {
+        this.autoReceiveInFlightPromise = null;
+      }
+    })();
+    this.autoReceiveInFlightPromise = work;
+    return work;
+  }
+
+  async tryCompleteAutoHistoryTransfer(
+    transferId?: string,
+  ): Promise<{ restoredMessages: number; appliedTombstones: number; importedRecoveryKey: boolean } | null> {
+    const tid = String(transferId || this.autoReceiveTransferId || '').trim();
+    if (!tid || !this.activeReceiveTransfers.has(tid)) return null;
+    this.stopAutoReceivePoll();
+    try {
+      const res = await this.completeDeviceTransferReceive(tid);
+      if (this.autoReceiveTransferId === tid) {
+        this.autoReceiveTransferId = null;
+      }
+      return res;
+    } catch (err: unknown) {
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'TRANSFER_NOT_READY' && this.autoReceiveTransferId === tid) {
+        this.scheduleAutoReceivePoll(tid, 10);
+      } else if (this.autoReceiveTransferId === tid) {
+        this.autoReceiveTransferId = null;
+      }
+      return null;
+    }
   }
 
   async close(): Promise<void> {
@@ -5094,6 +5374,13 @@ export class E2eeClient {
       clearTimeout(this.historyCopyFlushTimer);
       this.historyCopyFlushTimer = null;
     }
+    this.stopAutoReceivePoll();
+    for (const t of this.autoFulfillTimers) {
+      clearTimeout(t);
+    }
+    this.autoFulfillTimers = [];
+    this.autoReceiveTransferId = null;
+    this.autoSentTransfers.clear();
     this.pendingHistoryCopies.clear();
     this.activeReceiveTransfers.clear();
     this.revokeAllMediaUrls();
