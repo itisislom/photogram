@@ -1,9 +1,10 @@
 import { Env, User } from './types';
 import { getStyles } from './styles';
 import { handleLogin, handleRegister, handleLogout, handleChangePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
-import { getProfileData, handleUpdateProfile, handleUploadAvatar, getExploreData, handleSearchUsers, handleResolveMentions, handleToggleFollow, getFollowersList, getFollowingList } from './profile';
-import { handleCreatePost, handleUpdatePost, getEditablePostForUser, handleDeletePost, handleToggleLike, handleGetPostLikes, handleGetCommentLikes, getFeedPosts, handleGetComments, handleCreateComment, handleDeleteComment, handleToggleCommentLike, handleToggleCommentPin } from './posts';
-import { handleItunesChart, handleItunesSearch, handleItunesStream, handleItunesCover } from './functions/itunes';
+import { getProfileData, handleUpdateProfile, handleUploadAvatar, handleDeleteAvatar, getExploreData, handleSearchUsers, handleResolveMentions, handleToggleFollow, getFollowersList, getFollowingList } from './profile';
+import { handleCreatePost, handleUpdatePost, getEditablePostForUser, handleDeletePost, handleToggleLike, handleGetPostLikes, handleGetCommentLikes, getFeedPosts, getPostsByMusicId, getPostsByHashtag, normalizeHashtag, handleGetComments, handleCreateComment, handleDeleteComment, handleToggleCommentLike, handleToggleCommentPin } from './posts';
+import { handleItunesChart, handleItunesSearch, handleItunesStream, handleItunesCover, lookupItunesTrackMeta, isValidItunesTrackId } from './functions/itunes';
+import { handleKlipyTrending, handleKlipySearch } from './functions/klipy';
 import { loginPage } from './pages/login';
 import { registerPage } from './pages/register';
 import { profilePage, userNotFoundPage } from './pages/profile';
@@ -90,6 +91,8 @@ import { publishMenuPage } from './pages/publishmenu';
 import { subslistPage } from './pages/subslist';
 import { feedPage } from './pages/feed';
 import { explorePage } from './pages/explore';
+import { exploreMusicPage } from './pages/exploremusic';
+import { exploreTagPage } from './pages/exploretag';
 import { userAcceptPage } from './pages/useraccept';
 import { errorPage } from './pages/error';
 import { ICON_SVG, PUSH_BADGE_SVG, getIconJpgBytes, getManifestJson, SW_JS } from './assets';
@@ -376,6 +379,116 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const exploreData = await getPersonalizedExplore(env, user.id, tagParam);
       return html(
         () => explorePage(exploreData, user, t, userTheme, hasAdminPermission(user, env, 'posts.delete'), hasAdminPermission(user, env, 'posts.edit')),
+        setLangCookie,
+        isHttps,
+      );
+    }
+
+    if ((pathname === '/exploremusic' || pathname === '/exploremusic.ts') && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (!user) return redirect('/login', request, setLangCookie);
+      const rawTrackId = (url.searchParams.get('trackId') || '').trim();
+      if (!isValidItunesTrackId(rawTrackId)) {
+        return html(
+          () =>
+            exploreMusicPage(
+              {
+                trackId: '',
+                title: '',
+                artist: '',
+                artworkUrl: '',
+                previewUrl: '',
+                trackViewUrl: '',
+                totalCount: 0,
+                posts: [],
+                hasMore: false,
+                nextCursor: null,
+                notFound: true,
+              },
+              user,
+              t,
+              userTheme,
+            ),
+          setLangCookie,
+          isHttps,
+          400,
+        );
+      }
+      const [dbResult, itunesMeta] = await Promise.all([
+        getPostsByMusicId(env, rawTrackId, null, 24),
+        lookupItunesTrackMeta(rawTrackId),
+      ]);
+      const title = itunesMeta?.title || dbResult.fallbackMeta?.title || '';
+      const artist = itunesMeta?.artist || dbResult.fallbackMeta?.artist || '';
+      const artworkUrl = itunesMeta?.artworkUrl || '';
+      const previewUrl = itunesMeta?.previewUrl || '';
+      const trackViewUrl = itunesMeta?.trackViewUrl || `https://music.apple.com/us/song/${encodeURIComponent(rawTrackId)}`;
+      return html(
+        () =>
+          exploreMusicPage(
+            {
+              trackId: rawTrackId,
+              title,
+              artist,
+              artworkUrl,
+              previewUrl,
+              trackViewUrl,
+              totalCount: dbResult.total_count,
+              posts: dbResult.posts,
+              hasMore: dbResult.has_more,
+              nextCursor: dbResult.next_cursor,
+            },
+            user,
+            t,
+            userTheme,
+          ),
+        setLangCookie,
+        isHttps,
+      );
+    }
+
+    if ((pathname === '/exploretag' || pathname === '/exploretag.ts' || pathname === '/hashtag') && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (!user) return redirect('/login', request, setLangCookie);
+      const normalizedTag = normalizeHashtag(url.searchParams.get('tag') || '');
+      if (!normalizedTag) {
+        return html(
+          () =>
+            exploreTagPage(
+              {
+                tag: '',
+                coverImageKey: '',
+                totalCount: 0,
+                posts: [],
+                hasMore: false,
+                nextCursor: null,
+                notFound: true,
+              },
+              user,
+              t,
+              userTheme,
+            ),
+          setLangCookie,
+          isHttps,
+          400,
+        );
+      }
+      const dbResult = await getPostsByHashtag(env, normalizedTag, null, 24);
+      return html(
+        () =>
+          exploreTagPage(
+            {
+              tag: normalizedTag,
+              coverImageKey: dbResult.cover_image_key,
+              totalCount: dbResult.total_count,
+              posts: dbResult.posts,
+              hasMore: dbResult.has_more,
+              nextCursor: dbResult.next_cursor,
+            },
+            user,
+            t,
+            userTheme,
+          ),
         setLangCookie,
         isHttps,
       );
@@ -691,6 +804,10 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       return handleUploadAvatar(request, env);
     }
 
+    if (pathname === '/api/profile/avatar/delete' && method === 'POST') {
+      return handleDeleteAvatar(request, env);
+    }
+
     if (pathname === '/api/posts/create' && method === 'POST') {
       return handleCreatePost(request, env);
     }
@@ -715,6 +832,105 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
     if (pathname.startsWith('/api/itunes/cover/') && method === 'GET') {
       const coverId = pathname.slice('/api/itunes/cover/'.length).replace(/\/+$/, '');
       return handleItunesCover(request, env, coverId);
+    }
+
+    if (pathname === '/api/klipy/trending' && method === 'GET') {
+      return handleKlipyTrending(request, env);
+    }
+
+    if (pathname === '/api/klipy/search' && method === 'GET') {
+      return handleKlipySearch(request, env);
+    }
+
+    if (pathname === '/api/exploremusic' && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (!user) {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        });
+      }
+      const allowed = await consumeRateLimitAtomic(env, `exploremusic:${user.id}`, 60, 60);
+      if (!allowed) {
+        return new Response(JSON.stringify({ error: 'Too many requests' }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        });
+      }
+      const rawTrackId = (url.searchParams.get('trackId') || '').trim();
+      if (!isValidItunesTrackId(rawTrackId)) {
+        return new Response(JSON.stringify({ error: 'Invalid trackId' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        });
+      }
+      const rawCursor = url.searchParams.get('cursor');
+      const parsedCursor = rawCursor ? parsePositiveId(rawCursor) : null;
+      if (rawCursor && !parsedCursor) {
+        return new Response(JSON.stringify({ error: 'Invalid cursor' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        });
+      }
+      const resData = await getPostsByMusicId(env, rawTrackId, parsedCursor, 24);
+      return new Response(
+        JSON.stringify({
+          posts: resData.posts,
+          total_count: resData.total_count,
+          has_more: resData.has_more,
+          next_cursor: resData.next_cursor,
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        },
+      );
+    }
+
+    if (pathname === '/api/exploretag' && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (!user) {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        });
+      }
+      const allowed = await consumeRateLimitAtomic(env, `exploretag:${user.id}`, 60, 60);
+      if (!allowed) {
+        return new Response(JSON.stringify({ error: 'Too many requests' }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        });
+      }
+      const normalizedTag = normalizeHashtag(url.searchParams.get('tag') || '');
+      if (!normalizedTag) {
+        return new Response(JSON.stringify({ error: 'Invalid tag' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        });
+      }
+      const rawCursor = url.searchParams.get('cursor');
+      const parsedCursor = rawCursor ? parsePositiveId(rawCursor) : null;
+      if (rawCursor && !parsedCursor) {
+        return new Response(JSON.stringify({ error: 'Invalid cursor' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        });
+      }
+      const resData = await getPostsByHashtag(env, normalizedTag, parsedCursor, 24);
+      return new Response(
+        JSON.stringify({
+          tag: resData.tag,
+          posts: resData.posts,
+          total_count: resData.total_count,
+          has_more: resData.has_more,
+          next_cursor: resData.next_cursor,
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+        },
+      );
     }
 
     if (pathname === '/api/posts/delete' && method === 'POST') {
@@ -1174,7 +1390,7 @@ function withSecurityHeaders(response: Response, isMedia = false, url?: URL): Re
     const scriptDirective = cspNonce ? `script-src 'self' 'nonce-${cspNonce}'` : `script-src 'self'`;
     headers.set(
       'Content-Security-Policy',
-      `default-src 'self'; ${scriptDirective}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://is1-ssl.mzstatic.com https://is2-ssl.mzstatic.com https://is3-ssl.mzstatic.com https://is4-ssl.mzstatic.com https://is5-ssl.mzstatic.com; media-src 'self' blob: https://audio-ssl.itunes.apple.com; connect-src 'self'${wsOrigin} https://itunes.apple.com https://audio-ssl.itunes.apple.com; frame-src 'self' https://www.youtube-nocookie.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`
+      `default-src 'self'; ${scriptDirective}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://is1-ssl.mzstatic.com https://is2-ssl.mzstatic.com https://is3-ssl.mzstatic.com https://is4-ssl.mzstatic.com https://is5-ssl.mzstatic.com https://static.klipy.com https://static2.klipy.com https://media.klipy.com; media-src 'self' blob: https://audio-ssl.itunes.apple.com; connect-src 'self'${wsOrigin} https://itunes.apple.com https://audio-ssl.itunes.apple.com; frame-src 'self' https://www.youtube-nocookie.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`
     );
   }
 

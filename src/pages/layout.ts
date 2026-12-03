@@ -1,5 +1,6 @@
 import { Translations, ru, renderLangScript } from '../languages';
 import { renderLikeListHtml, renderLikeListScript } from './likelist';
+import { renderGifPickerHtml, renderGifPickerScript } from './gifPicker';
 
 export function esc(str: any): string {
   if (str === null || str === undefined) return '';
@@ -38,7 +39,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261130-v58';
+export const APP_STYLE_VERSION = '20261204-v64';
 
 let activeCspNonce = '';
 
@@ -221,6 +222,7 @@ ${body}
 </div>
 
 ${renderLikeListHtml(t)}
+${renderGifPickerHtml(t)}
 
 <div class="app-bottom-toast notranslate" id="appBottomToast" role="status" aria-live="polite" translate="no"></div>
 
@@ -286,7 +288,7 @@ window.pgBindPostPhotoGestures = function(container, opts) {
 
   function isIgnoredTarget(target) {
     if (!target || typeof target.closest !== 'function') return false;
-    if (target.closest('.pg-carousel-prev, .pg-carousel-next, .pg-carousel-dots, .post-music-bar, .post-music-sound-btn, .pics-music-pill')) return true;
+    if (target.closest('.pg-carousel-prev, .pg-carousel-next, .pg-carousel-dots, .post-music-bar, .post-music-sound-btn, .pics-music-pill, .post-header-music-link, .pics-music-link, .caption-hashtag, .mention-link')) return true;
     if (!ignoreSel) return false;
     return Boolean(target.closest(ignoreSel));
   }
@@ -3016,6 +3018,7 @@ window.showAppConfirm = function(opts) {
   };
 
 ${renderLikeListScript(t)}
+${renderGifPickerScript(t)}
 
   window.updateUnreadMessagesBadge = function(count) {
     var n = Number(count) || 0;
@@ -4693,6 +4696,12 @@ ${trustedScriptOpen()}
     if (window.__pgStopChooseMusicPreview) {
       try { window.__pgStopChooseMusicPreview(); } catch (e) {}
     }
+    if (window.__pgStopExploreMusicAudio) {
+      try { window.__pgStopExploreMusicAudio(); } catch (e) {}
+    }
+    if (window.__pgCleanupExploreTag) {
+      try { window.__pgCleanupExploreTag(); } catch (e) {}
+    }
     var ids = [
       'viewPostModal',
       'picsModal',
@@ -4705,6 +4714,7 @@ ${trustedScriptOpen()}
       'appCommentsSheet',
       'accountSwitcherSheet',
       'appLikeListSheet',
+      'appGifPickerSheet',
       'appShareSheet',
       'dmPhotoLightbox',
       'dmVideoPlayerModal',
@@ -4720,7 +4730,7 @@ ${trustedScriptOpen()}
       if (!el) continue;
       el.classList.add('pg-no-transition');
       el.classList.remove('visible');
-      if (ids[i] === 'appCommentsSheet' || ids[i] === 'accountSwitcherSheet' || ids[i] === 'appLikeListSheet') {
+      if (ids[i] === 'appCommentsSheet' || ids[i] === 'accountSwitcherSheet' || ids[i] === 'appLikeListSheet' || ids[i] === 'appGifPickerSheet') {
         el.style.display = 'none';
       }
       if (ids[i] === 'dmVideoPlayerModal') {
@@ -4863,7 +4873,7 @@ ${trustedScriptOpen()}
     if (!nav) return;
     var activeHref = '';
     if (pathname === '/feed') activeHref = '/feed';
-    else if (pathname === '/explore') activeHref = '/explore';
+    else if (pathname === '/explore' || pathname === '/exploremusic' || pathname === '/exploretag' || pathname === '/hashtag') activeHref = '/explore';
     else if (pathname === '/publishpost') activeHref = '/publishpost';
     else if (pathname === '/messages' || pathname.startsWith('/messages/')) activeHref = '/messages';
     else if (pathname === '/profile' || pathname.startsWith('/u/') || pathname === '/settings' || pathname === '/activity') activeHref = '/profile';

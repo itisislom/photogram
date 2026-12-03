@@ -1,5 +1,11 @@
 import { Env } from './types';
-import { getSessionHashFromRequest, getUserFromRequest, verifyPassword } from './auth';
+import {
+  checkNewDeviceSessionCooldown,
+  getSessionHashFromRequest,
+  getUserFromRequest,
+  newDeviceCooldownResponse,
+  verifyPassword,
+} from './auth';
 import { detectLanguage, getTranslations } from './languages';
 import { consumeRateLimitAtomic, parsePositiveId, readJsonWithLimit } from './security';
 import { emitUserEvent, revokeUserRealtimeSessions } from './realtime';
@@ -1691,6 +1697,15 @@ export async function handleRecoverE2eeDevice(request: Request, env: Env): Promi
 
   const allowed = await consumeRateLimitAtomic(env, `e2ee:rec:${user.id}`, 5, 900);
   if (!allowed) return jsonError(t.messages.errRateLimit, 429);
+
+  const cooldown = await checkNewDeviceSessionCooldown(env, request, user.id);
+  if (!cooldown.allowed) {
+    return newDeviceCooldownResponse(
+      t.auth.errNewDeviceCooldown(cooldown.remainingMinutes),
+      cooldown.remainingSeconds,
+      cooldown.remainingMinutes,
+    );
+  }
 
   const parsed = await readJsonWithLimit<{
     password?: unknown;

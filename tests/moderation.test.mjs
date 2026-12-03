@@ -49,13 +49,16 @@ function makeEnv(aiRunImpl, opts = {}) {
               username: 'alice',
               display_name: 'Alice',
               bio: '',
-              avatar_key: null,
+              avatar_key: opts.sessionAvatarKey ?? null,
               is_verified: 0,
               is_admin: 0,
               link_previews_enabled: 0,
               expires_at: '2099-01-01 00:00:00',
-              created_at: '2026-01-01 00:00:00',
+              created_at: opts.sessionCreatedAt || '2026-01-01 00:00:00',
             };
+          }
+          if (sql.includes('SELECT COUNT(*) AS cnt FROM posts WHERE music_id = ?') && opts.musicPosts) {
+            return { cnt: opts.musicPosts.length };
           }
           if (sql.includes('FROM posts') && opts.mockOtherPost) {
             return opts.mockOtherPost;
@@ -72,6 +75,42 @@ function makeEnv(aiRunImpl, opts = {}) {
           return null;
         },
         async all() {
+          if (opts.recAllPosts) {
+            if (sql.includes('WITH candidate_posts AS') && sql.includes('author_affinity')) {
+              return { results: opts.recRankedCandidates || opts.recAllPosts };
+            }
+            if (sql.includes('FROM posts p') && sql.includes('LEFT JOIN user_interactions ui') && sql.includes('ORDER BY p.id DESC')) {
+              const lim = Number(this._args[this._args.length - 1]) || 80;
+              const beforeId = sql.includes('p.id <') ? Number(this._args[this._args.length - 2]) : Number.MAX_SAFE_INTEGER;
+              const filtered = opts.recAllPosts
+                .filter((p) => p.id < beforeId)
+                .sort((a, b) => b.id - a.id)
+                .slice(0, lim)
+                .map((p) => ({ id: p.id }));
+              return { results: filtered };
+            }
+            if (sql.includes('WITH target_posts AS')) {
+              const reqIds = (this._args || []).slice(1).map((x) => Number(x));
+              const idSet = new Set(reqIds);
+              return { results: opts.recAllPosts.filter((p) => idSet.has(p.id)) };
+            }
+          }
+          if (opts.hashtagPosts && sql.includes("ESCAPE '!'")) {
+            if (sql.includes('SELECT p.id, p.caption')) {
+              return { results: opts.hashtagPosts.map((p) => ({ id: p.id, caption: p.caption })) };
+            }
+            const hasCursor = sql.includes('AND p.id < ?4');
+            const cur = hasCursor ? Number(this._args[3]) : Number.MAX_SAFE_INTEGER;
+            const lim = Number(this._args[hasCursor ? 4 : 3]) || 80;
+            const list = opts.hashtagPosts
+              .filter((p) => p.id < cur)
+              .sort((a, b) => b.id - a.id)
+              .slice(0, lim);
+            return { results: list };
+          }
+          if (sql.includes('WHERE p.music_id = ?') && opts.musicPosts) {
+            return { results: opts.musicPosts };
+          }
           if (sql.includes('SELECT image_key FROM posts') && opts.userPostKeys) {
             return { results: opts.userPostKeys.map((k) => ({ image_key: k })) };
           }
@@ -81,6 +120,10 @@ function makeEnv(aiRunImpl, opts = {}) {
           if (sql.includes('DELETE FROM users WHERE id')) {
             dbDeletes.push(this._args);
             return { success: true, meta: { changes: 1 } };
+          }
+          if (sql.includes('INSERT INTO comments')) {
+            dbInserts.push(this._args);
+            return { success: true, meta: { last_row_id: 501, changes: 1 } };
           }
           if (sql.includes('INSERT INTO posts')) {
             dbInserts.push(this._args);
@@ -118,6 +161,7 @@ function makeEnv(aiRunImpl, opts = {}) {
     },
     AI: aiRunImpl ? { run: aiRunImpl } : undefined,
     ADMIN_PERMISSIONS: opts.adminPermissions || '',
+    KLIPY_API: opts.klipyApi || '',
   };
 
   return { env, r2Writes, r2Deletes, dbInserts, dbDeletes };
@@ -465,6 +509,598 @@ async function uploadAvatar(env, bytes) {
   assert.ok(ok.r2Deletes.includes('avatars/7_a.webp'));
   assert.ok(ok.r2Deletes.includes('posts/7_p.webp'));
   console.log('16. Delete account requires valid password (wrong 403, rate limit 429, valid 200 + DB/R2 cleanup) PASSED');
+}
+
+{
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.startsWith('https://itunes.apple.com/lookup?id=1440903439')) {
+      return new Response(
+        JSON.stringify({
+          resultCount: 1,
+          results: [
+            {
+              trackId: 1440903439,
+              trackName: 'Blinding Lights',
+              artistName: 'The Weeknd',
+              artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/aa/bb/cc/100x100bb.jpg',
+              previewUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/test.m4a',
+              trackViewUrl: 'https://music.apple.com/us/album/blinding-lights/1440903439?uo=4',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('Not Found', { status: 404 });
+  };
+
+  try {
+    const sampleMusicPosts = [
+      {
+        id: 201,
+        user_id: 7,
+        image_key: 'posts/7_m1.webp',
+        image_width: 800,
+        image_height: 800,
+        caption: 'First track post',
+        created_at: '2026-11-30 12:00:00',
+        edited_at: null,
+        music_id: '1440903439',
+        music_title: 'Blinding Lights',
+        music_artist: 'The Weeknd',
+        music_cover: '1440903439',
+        music_start: 0,
+        music_end: 15,
+        username: 'alice',
+        display_name: 'Alice',
+        avatar_key: '',
+        is_verified: 0,
+        likes_count: 12,
+        comments_count: 3,
+      },
+      {
+        id: 200,
+        user_id: 8,
+        image_key: 'posts/8_m2.webp',
+        image_width: 800,
+        image_height: 800,
+        caption: 'Second track post',
+        created_at: '2026-11-30 11:00:00',
+        edited_at: null,
+        music_id: '1440903439',
+        music_title: 'Blinding Lights',
+        music_artist: 'The Weeknd',
+        music_cover: '1440903439',
+        music_start: 5,
+        music_end: 20,
+        username: 'bob',
+        display_name: 'Bob',
+        avatar_key: '',
+        is_verified: 1,
+        likes_count: 4,
+        comments_count: 1,
+      },
+    ];
+    const { env } = makeEnv(null, { musicPosts: sampleMusicPosts });
+
+    const rBadPage = await worker.fetch(
+      new Request('https://photogram.local/exploremusic?trackId=bad!', {
+        headers: { Cookie: 'session=' + 'b'.repeat(64) },
+      }),
+      env,
+    );
+    assert.equal(rBadPage.status, 400);
+
+    for (const lang of ['ru', 'en', 'uz', 'kz']) {
+      const rPage = await worker.fetch(
+        new Request('https://photogram.local/exploremusic?trackId=1440903439', {
+          headers: { Cookie: `session=${'b'.repeat(64)}; lang=${lang}` },
+        }),
+        env,
+      );
+      assert.equal(rPage.status, 200);
+      const htmlText = await rPage.text();
+      assert.ok(htmlText.includes('Blinding Lights'), `Missing track title for ${lang}`);
+      assert.ok(htmlText.includes('The Weeknd'), `Missing artist for ${lang}`);
+      assert.ok(htmlText.includes('Download on iTunes'), `Missing iTunes CTA for ${lang}`);
+      assert.ok(htmlText.includes('Provided courtesy of iTunes'), `Missing iTunes attribution for ${lang}`);
+      assert.ok(htmlText.includes('https://music.apple.com/us/album/blinding-lights/1440903439?uo=4'), `Missing direct trackViewUrl for ${lang}`);
+      assert.ok(htmlText.includes('<audio id="exploreMusicAudio" preload="none"'), `Missing streaming audio tag for ${lang}`);
+      assert.ok(htmlText.includes('/u/alice?post=201'), `Missing post tile link for ${lang}`);
+      const pageScriptMatch = htmlText.match(/<script[^>]*id="appPageScript"[^>]*>([\s\S]*?)<\/script>/);
+      assert.ok(pageScriptMatch, `Missing page script for ${lang}`);
+      assert.ok(!pageScriptMatch[1].includes('createObjectURL'), `Audio blob download forbidden for ${lang}`);
+      new Function(pageScriptMatch[1]);
+    }
+
+    const rApiUnauth = await worker.fetch(
+      new Request('https://photogram.local/api/exploremusic?trackId=1440903439'),
+      env,
+    );
+    assert.equal(rApiUnauth.status, 401);
+
+    const rApiBad = await worker.fetch(
+      new Request('https://photogram.local/api/exploremusic?trackId=invalid!', {
+        headers: { Cookie: 'session=' + 'b'.repeat(64) },
+      }),
+      env,
+    );
+    assert.equal(rApiBad.status, 400);
+
+    const rApiOk = await worker.fetch(
+      new Request('https://photogram.local/api/exploremusic?trackId=1440903439', {
+        headers: { Cookie: 'session=' + 'b'.repeat(64) },
+      }),
+      env,
+    );
+    assert.equal(rApiOk.status, 200);
+    const apiBody = await rApiOk.json();
+    assert.equal(apiBody.total_count, 2);
+    assert.equal(apiBody.posts.length, 2);
+    assert.equal(apiBody.has_more, false);
+    console.log('17. ExploreMusic SSR (4 langs + script syntax + streaming-only) & paginated API PASSED');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+{
+  const recAllPosts = [];
+  for (let i = 1; i <= 15; i++) {
+    recAllPosts.push({
+      id: i,
+      user_id: i <= 10 ? 10 : 11,
+      image_key: `posts/u_${i}.webp`,
+      image_width: 800,
+      image_height: 800,
+      caption: `post ${i}`,
+      created_at: `2026-10-${String(i).padStart(2, '0')} 12:00:00`,
+      edited_at: null,
+      username: i <= 10 ? 'prolific_author' : 'second_author',
+      display_name: i <= 10 ? 'Prolific' : 'Second',
+      avatar_key: '',
+      author_avatar_key: '',
+      is_verified: 0,
+      likes_count: i >= 12 ? 50 : 0,
+      comments_count: 0,
+      shares_count: 0,
+      is_liked: 0,
+      is_followed_author: 0,
+      total_impressions: 0,
+      recent_impressions: 0,
+      recent_opened: 0,
+      recent_skips: 0,
+      author_affinity: 0,
+      tag_score: 0,
+      collab_score: 0,
+      age_hours: (20 - i) * 48,
+    });
+  }
+  const recRankedCandidates = recAllPosts.filter((p) => p.id >= 6);
+  const { env } = makeEnv(null, { recAllPosts, recRankedCandidates });
+
+  const seen = [];
+  let cursor = null;
+  let pages = 0;
+  do {
+    pages++;
+    const u = cursor
+      ? `https://photogram.local/api/recommendations/explore?tag=all&limit=5&cursor=${encodeURIComponent(cursor)}`
+      : 'https://photogram.local/api/recommendations/explore?tag=all&limit=5';
+    const r = await worker.fetch(
+      new Request(u, { headers: { Cookie: 'session=' + 'b'.repeat(64) } }),
+      env,
+    );
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    for (const p of body.posts || []) {
+      seen.push(Number(p.id));
+    }
+    cursor = body.has_more ? body.next_cursor : null;
+  } while (cursor && pages < 10);
+
+  const uniqueSeen = new Set(seen);
+  assert.equal(seen.length, uniqueSeen.size, 'No duplicate posts across ranked + archive pages');
+  assert.equal(uniqueSeen.size, 15, 'All 15 posts including >2 per author and older archive posts must be returned');
+  for (let i = 1; i <= 15; i++) {
+    assert.ok(uniqueSeen.has(i), `Missing post id ${i}`);
+  }
+  console.log('18. Recommendations return all author posts (>2/author) + older archive posts with zero duplicates PASSED');
+}
+
+{
+  const unauthEnv = makeEnv(null, { sessionAvatarKey: 'avatars/7_old.webp' });
+  const rUnauth = await worker.fetch(
+    new Request('https://photogram.local/api/profile/avatar/delete', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://photogram.local',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    }),
+    unauthEnv.env,
+  );
+  assert.equal(rUnauth.status, 401);
+
+  const ok = makeEnv(null, { sessionAvatarKey: 'avatars/7_old.webp' });
+  const rDel = await worker.fetch(
+    new Request('https://photogram.local/api/profile/avatar/delete', {
+      method: 'POST',
+      headers: {
+        Cookie: 'session=' + 'b'.repeat(64),
+        Origin: 'https://photogram.local',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    }),
+    ok.env,
+  );
+  assert.equal(rDel.status, 200);
+  const delBody = await rDel.json();
+  assert.equal(delBody.success, true);
+  assert.equal(delBody.avatar_key, '');
+  assert.equal(ok.dbInserts.length, 1);
+  assert.ok(ok.r2Deletes.includes('avatars/7_old.webp'));
+
+  const rEdit = await worker.fetch(
+    new Request('https://photogram.local/u/alice/editprofile', {
+      headers: { Cookie: 'session=' + 'b'.repeat(64) },
+    }),
+    ok.env,
+  );
+  assert.equal(rEdit.status, 200);
+  const editHtml = await rEdit.text();
+  assert.ok(editHtml.includes('id="deleteAvatarBtn"'));
+  assert.ok(editHtml.includes('editprofile-avatar-delete-badge'));
+  assert.ok(editHtml.includes('<label for="avatarFileInput" class="profile-avatar editprofile-avatar-trigger" id="editAvatarBox"'));
+  assert.ok(!editHtml.includes('editprofile-change-photo-btn'));
+  const editScript = editHtml.match(/<script[^>]*id="appPageScript"[^>]*>([\s\S]*?)<\/script>/);
+  assert.ok(editScript);
+  assert.ok(editScript[1].includes('showAppConfirm'));
+  new Function(editScript[1]);
+  console.log('19. Delete profile avatar (unauth 401, auth 200 + DB/R2 cleanup + editprofile trash button) PASSED');
+}
+
+{
+  const hashtagPosts = [
+    {
+      id: 302,
+      user_id: 7,
+      image_key: 'posts/7_h1.webp',
+      image_width: 800,
+      image_height: 800,
+      caption: 'Sunset drive #car vibes',
+      created_at: '2026-12-03 12:00:00',
+      edited_at: null,
+      music_id: null,
+      music_title: null,
+      music_artist: null,
+      music_cover: null,
+      music_start: null,
+      music_end: null,
+      username: 'alice',
+      display_name: 'Alice',
+      avatar_key: '',
+      is_verified: 0,
+      likes_count: 9,
+      comments_count: 2,
+    },
+    {
+      id: 301,
+      user_id: 8,
+      image_key: 'posts/8_h2.webp',
+      image_width: 800,
+      image_height: 800,
+      caption: 'Fast #cars only',
+      created_at: '2026-12-03 11:00:00',
+      edited_at: null,
+      music_id: null,
+      music_title: null,
+      music_artist: null,
+      music_cover: null,
+      music_start: null,
+      music_end: null,
+      username: 'bob',
+      display_name: 'Bob',
+      avatar_key: '',
+      is_verified: 0,
+      likes_count: 3,
+      comments_count: 0,
+    },
+    {
+      id: 300,
+      user_id: 8,
+      image_key: 'posts/8_h3.webp',
+      image_width: 800,
+      image_height: 800,
+      caption: 'Classic #Car!',
+      created_at: '2026-12-03 10:00:00',
+      edited_at: null,
+      music_id: null,
+      music_title: null,
+      music_artist: null,
+      music_cover: null,
+      music_start: null,
+      music_end: null,
+      username: 'bob',
+      display_name: 'Bob',
+      avatar_key: '',
+      is_verified: 1,
+      likes_count: 5,
+      comments_count: 1,
+    },
+  ];
+  const { env } = makeEnv(null, { hashtagPosts });
+
+  const rBad1 = await worker.fetch(
+    new Request('https://photogram.local/exploretag?tag=bad!', {
+      headers: { Cookie: 'session=' + 'b'.repeat(64) },
+    }),
+    env,
+  );
+  assert.equal(rBad1.status, 400);
+
+  const rBad2 = await worker.fetch(
+    new Request('https://photogram.local/exploretag?tag=1234', {
+      headers: { Cookie: 'session=' + 'b'.repeat(64) },
+    }),
+    env,
+  );
+  assert.equal(rBad2.status, 400);
+
+  for (const lang of ['ru', 'en', 'uz', 'kz']) {
+    const rPage = await worker.fetch(
+      new Request('https://photogram.local/exploretag?tag=Car', {
+        headers: { Cookie: `session=${'b'.repeat(64)}; lang=${lang}` },
+      }),
+      env,
+    );
+    assert.equal(rPage.status, 200);
+    const htmlText = await rPage.text();
+    assert.ok(htmlText.includes('#car'), `Missing #car for ${lang}`);
+    assert.ok(htmlText.includes('/u/alice?post=302'), `Missing post 302 for ${lang}`);
+    assert.ok(htmlText.includes('/u/bob?post=300'), `Missing post 300 for ${lang}`);
+    assert.ok(!htmlText.includes('/u/bob?post=301'), `Prefix hashtag #cars must not match #car for ${lang}`);
+    const pageScript = htmlText.match(/<script[^>]*id="appPageScript"[^>]*>([\s\S]*?)<\/script>/);
+    assert.ok(pageScript, `Missing page script for ${lang}`);
+    new Function(pageScript[1]);
+  }
+
+  const rApiUnauth = await worker.fetch(
+    new Request('https://photogram.local/api/exploretag?tag=car'),
+    env,
+  );
+  assert.equal(rApiUnauth.status, 401);
+
+  const rApiBad = await worker.fetch(
+    new Request('https://photogram.local/api/exploretag?tag=!!', {
+      headers: { Cookie: 'session=' + 'b'.repeat(64) },
+    }),
+    env,
+  );
+  assert.equal(rApiBad.status, 400);
+
+  const rApiOk = await worker.fetch(
+    new Request('https://photogram.local/api/exploretag?tag=car', {
+      headers: { Cookie: 'session=' + 'b'.repeat(64) },
+    }),
+    env,
+  );
+  assert.equal(rApiOk.status, 200);
+  const apiBody = await rApiOk.json();
+  assert.equal(apiBody.tag, 'car');
+  assert.equal(apiBody.total_count, 2);
+  assert.deepEqual(apiBody.posts.map((p) => p.id), [302, 300]);
+  assert.equal(apiBody.has_more, false);
+  console.log('20. ExploreTag SSR (4 langs + exact hashtag match + script syntax) & paginated API PASSED');
+}
+
+{
+  const fakeKey = 'TEST_KLIPY_KEY_VALUE_DO_NOT_LEAK';
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.includes(`/api/v1/${fakeKey}/gifs/trending`) || s.includes(`/api/v1/${fakeKey}/gifs/search`)) {
+      return new Response(
+        JSON.stringify({
+          result: true,
+          data: {
+            data: [
+              {
+                id: 'g_1',
+                title: 'Happy Cat',
+                file: {
+                  sm: { webp: { url: 'https://static.klipy.com/ii/a/cat_sm.webp', width: 220, height: 180 } },
+                  md: { webp: { url: 'https://static.klipy.com/ii/a/cat_md.webp', width: 440, height: 360 } },
+                },
+              },
+              {
+                id: 'g_bad',
+                title: 'Bad Host',
+                file: {
+                  sm: { webp: { url: 'https://evil.example/bad.webp', width: 200, height: 200 } },
+                  md: { webp: { url: 'https://evil.example/bad.webp', width: 400, height: 400 } },
+                },
+              },
+            ],
+            has_next: true,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('Not Found', { status: 404 });
+  };
+
+  try {
+    const noKey = makeEnv(null, {});
+    const rUnauth = await worker.fetch(new Request('https://photogram.local/api/klipy/trending'), noKey.env);
+    assert.equal(rUnauth.status, 401);
+
+    const rNoKey = await worker.fetch(
+      new Request('https://photogram.local/api/klipy/trending', {
+        headers: { Cookie: 'session=' + 'b'.repeat(64) },
+      }),
+      noKey.env,
+    );
+    assert.equal(rNoKey.status, 503);
+
+    const ok = makeEnv(null, { klipyApi: fakeKey, mockOtherPost: { id: 55, user_id: 99 } });
+    const rTrend = await worker.fetch(
+      new Request('https://photogram.local/api/klipy/trending?page=1', {
+        headers: { Cookie: 'session=' + 'b'.repeat(64) },
+      }),
+      ok.env,
+    );
+    assert.equal(rTrend.status, 200);
+    const trendText = await rTrend.text();
+    assert.ok(!trendText.includes(fakeKey), 'KLIPY_API secret must never leak to client');
+    const trendBody = JSON.parse(trendText);
+    assert.equal(trendBody.items.length, 1);
+    assert.equal(trendBody.items[0].url, 'https://static.klipy.com/ii/a/cat_md.webp');
+    assert.equal(trendBody.has_next, true);
+
+    const rSearch = await worker.fetch(
+      new Request('https://photogram.local/api/klipy/search?q=cat&page=1', {
+        headers: { Cookie: 'session=' + 'b'.repeat(64) },
+      }),
+      ok.env,
+    );
+    assert.equal(rSearch.status, 200);
+    const searchBody = await rSearch.json();
+    assert.equal(searchBody.items.length, 1);
+
+    const makeCommentReq = (payload) =>
+      new Request('https://photogram.local/api/posts/comment', {
+        method: 'POST',
+        headers: {
+          Cookie: 'session=' + 'b'.repeat(64),
+          Origin: 'https://photogram.local',
+          'Sec-Fetch-Site': 'same-origin',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+
+    const rBadGif1 = await worker.fetch(
+      makeCommentReq({ post_id: 55, gif_url: 'https://evil.example/track.gif' }),
+      ok.env,
+    );
+    assert.equal(rBadGif1.status, 400);
+    assert.equal(ok.dbInserts.length, 0);
+
+    const rBadGif2 = await worker.fetch(
+      makeCommentReq({ post_id: 55, content: '[gif:https://evil.example/track.gif]' }),
+      ok.env,
+    );
+    assert.equal(rBadGif2.status, 400);
+    assert.equal(ok.dbInserts.length, 0);
+
+    const rGoodGif = await worker.fetch(
+      makeCommentReq({ post_id: 55, gif_url: 'https://static.klipy.com/ii/a/cat_md.webp' }),
+      ok.env,
+    );
+    assert.equal(rGoodGif.status, 201);
+    const goodBody = await rGoodGif.json();
+    assert.equal(goodBody.comment.content, '[gif:https://static.klipy.com/ii/a/cat_md.webp]');
+    assert.equal(ok.dbInserts.length, 1);
+
+    const rFeed = await worker.fetch(
+      new Request('https://photogram.local/feed', {
+        headers: { Cookie: 'session=' + 'b'.repeat(64) },
+      }),
+      ok.env,
+    );
+    assert.equal(rFeed.status, 200);
+    const csp = rFeed.headers.get('Content-Security-Policy') || '';
+    assert.ok(csp.includes('https://static.klipy.com'), 'CSP img-src must allow static.klipy.com');
+    const feedHtml = await rFeed.text();
+    assert.ok(feedHtml.includes('id="appGifPickerSheet"'));
+    assert.ok(feedHtml.includes('id="appCommentsSheetGifBtn"'));
+    console.log('21. KLIPY GIF proxy, secret isolation, comment gif_url validation & CSP PASSED');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+{
+  const salt = crypto.randomBytes(16);
+  const derived = crypto.pbkdf2Sync('CorrectPass123!', salt, 100000, 32, 'sha256');
+  const storedHash = `100000:${salt.toString('hex')}:${derived.toString('hex')}`;
+  const fresh = makeEnv(null, {
+    passwordHash: storedHash,
+    sessionCreatedAt: new Date().toISOString(),
+  });
+  const baseHeaders = {
+    Cookie: 'session=' + 'b'.repeat(64),
+    Origin: 'https://photogram.local',
+    'Sec-Fetch-Site': 'same-origin',
+    'Content-Type': 'application/json',
+  };
+
+  const rPw = await worker.fetch(
+    new Request('https://photogram.local/api/auth/change-password', {
+      method: 'POST',
+      headers: baseHeaders,
+      body: JSON.stringify({
+        current_password: 'CorrectPass123!',
+        new_password: 'NewStrongPass456!',
+        confirm_password: 'NewStrongPass456!',
+      }),
+    }),
+    fresh.env,
+  );
+  assert.equal(rPw.status, 403);
+  const bPw = await rPw.json();
+  assert.equal(bPw.code, 'NEW_DEVICE_COOLDOWN');
+  assert.ok(Number(rPw.headers.get('Retry-After')) > 3500);
+  assert.ok(bPw.remaining_minutes >= 59 && bPw.remaining_minutes <= 60);
+
+  const rDel = await worker.fetch(
+    new Request('https://photogram.local/api/auth/delete-account', {
+      method: 'POST',
+      headers: baseHeaders,
+      body: JSON.stringify({ password: 'CorrectPass123!' }),
+    }),
+    fresh.env,
+  );
+  assert.equal(rDel.status, 403);
+  assert.equal((await rDel.json()).code, 'NEW_DEVICE_COOLDOWN');
+  assert.equal(fresh.dbDeletes.length, 0);
+
+  const rRec = await worker.fetch(
+    new Request('https://photogram.local/api/e2ee/devices/recover', {
+      method: 'POST',
+      headers: baseHeaders,
+      body: JSON.stringify({ password: 'CorrectPass123!', device_id: 2 }),
+    }),
+    fresh.env,
+  );
+  assert.equal(rRec.status, 403);
+  assert.equal((await rRec.json()).code, 'NEW_DEVICE_COOLDOWN');
+
+  const rBak = await worker.fetch(
+    new Request('https://photogram.local/api/e2ee/backup/delete', {
+      method: 'POST',
+      headers: baseHeaders,
+      body: JSON.stringify({ password: 'CorrectPass123!' }),
+    }),
+    fresh.env,
+  );
+  assert.equal(rBak.status, 403);
+  assert.equal((await rBak.json()).code, 'NEW_DEVICE_COOLDOWN');
+
+  const rMusic = await worker.fetch(
+    new Request('https://photogram.local/exploremusic?trackId=1440903439', {
+      headers: { Cookie: 'session=' + 'b'.repeat(64) },
+    }),
+    fresh.env,
+  );
+  assert.ok(rMusic.status === 200 || rMusic.status === 404);
+  const musicHtml = await rMusic.text();
+  assert.ok(musicHtml.includes('exploremusic-bordered'));
+  console.log('22. 1-hour server new-device cooldown (change-password, delete-account, recover, backup/delete) & exploremusic borders PASSED');
 }
 
 console.log('ALL_MODERATION_TESTS_PASSED');

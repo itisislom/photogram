@@ -1,4 +1,4 @@
-import { layout, esc, safeJsonForScript, renderVerifiedBadge } from './layout';
+import { layout, esc, safeJsonForScript, renderVerifiedBadge, TRASH_POST_ICON } from './layout';
 import { renderBottomNav } from './nav';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
@@ -37,7 +37,11 @@ export function editProfilePage(
   const clientI18n = safeJsonForScript({
     networkError: t.common.networkError,
     limitWarningTpl: t.profile.usernameLimitWarning(3, 14),
-    limitNormal: t.profile.usernameLimitNormal
+    limitNormal: t.profile.usernameLimitNormal,
+    removePhotoTitle: t.profile.removePhoto,
+    removePhotoConfirm: t.profile.removePhotoConfirm,
+    deleteBtn: t.common.delete,
+    cancelBtn: t.common.cancel
   });
 
   const body = `
@@ -54,13 +58,13 @@ export function editProfilePage(
 <main class="editprofile-container">
   <div class="editprofile-avatar-section">
     <div class="editprofile-avatar-wrap">
-      <div class="profile-avatar" id="editAvatarBox">
+      <label for="avatarFileInput" class="profile-avatar editprofile-avatar-trigger" id="editAvatarBox" aria-label="${esc(t.profile.changePhoto)}" title="${esc(t.profile.changePhoto)}">
         ${avatarHtml}
-      </div>
+      </label>
+      <button type="button" id="deleteAvatarBtn" class="editprofile-avatar-delete-badge" aria-label="${esc(t.profile.removePhoto)}" title="${esc(t.profile.removePhoto)}"${user.avatar_key ? '' : ' style="display: none;"'}>
+        ${TRASH_POST_ICON}
+      </button>
     </div>
-    <label for="avatarFileInput" class="editprofile-change-photo-btn">
-      ${esc(t.profile.changePhoto)}
-    </label>
     <input type="file" id="avatarFileInput" style="display: none;">
   </div>
 
@@ -108,6 +112,8 @@ export function editProfilePage(
   var bioCounter = document.getElementById('bioCharCounter');
   var avatarInput = document.getElementById('avatarFileInput');
   var avatarBox = document.getElementById('editAvatarBox');
+  var deleteAvatarBtn = document.getElementById('deleteAvatarBtn');
+  var isDeletingAvatar = false;
 
   var initialUsername = usernameInput ? usernameInput.value.trim().toLowerCase() : '';
   var initialDisplayName = displayNameInput ? displayNameInput.value.trim() : '';
@@ -155,7 +161,16 @@ export function editProfilePage(
         window.openAvatarCropModal(file, {
           onUploaded: function(avatarUrl) {
             if (avatarBox) {
-              avatarBox.innerHTML = '<img id="editAvatarImg" src="' + avatarUrl + '" alt="Avatar">';
+              avatarBox.textContent = '';
+              var img = document.createElement('img');
+              img.id = 'editAvatarImg';
+              img.src = avatarUrl;
+              img.alt = 'Avatar';
+              avatarBox.appendChild(img);
+            }
+            if (deleteAvatarBtn) {
+              deleteAvatarBtn.style.display = 'inline-flex';
+              deleteAvatarBtn.disabled = false;
             }
           }
         });
@@ -163,8 +178,68 @@ export function editProfilePage(
     });
   }
 
-  if (window.pgBindAvatarZoomPreview) {
-    window.pgBindAvatarZoomPreview(avatarBox);
+  if (deleteAvatarBtn) {
+    async function executeDeleteAvatar() {
+      if (isDeletingAvatar) return;
+      isDeletingAvatar = true;
+      deleteAvatarBtn.disabled = true;
+      if (errorEl) errorEl.classList.remove('visible');
+
+      try {
+        var res = await fetch('/api/profile/avatar/delete', {
+          method: 'POST'
+        });
+        var data = {};
+        try { data = await res.json(); } catch (pe) {}
+        if (res.ok && data && data.success) {
+          if (avatarBox) {
+            var nameForInit = (displayNameInput && displayNameInput.value.trim()) ||
+              (usernameInput && usernameInput.value.trim()) ||
+              ${safeJsonForScript(user.display_name || user.username)} ||
+              '?';
+            avatarBox.textContent = '';
+            var span = document.createElement('span');
+            span.id = 'editAvatarInitial';
+            span.textContent = nameForInit.charAt(0).toUpperCase();
+            avatarBox.appendChild(span);
+          }
+          deleteAvatarBtn.style.display = 'none';
+        } else {
+          if (errorEl) {
+            errorEl.textContent = (data && data.error) || i18n.networkError;
+            errorEl.classList.add('visible');
+          }
+          deleteAvatarBtn.disabled = false;
+        }
+      } catch (err) {
+        if (errorEl) {
+          errorEl.textContent = i18n.networkError;
+          errorEl.classList.add('visible');
+        }
+        deleteAvatarBtn.disabled = false;
+      } finally {
+        isDeletingAvatar = false;
+      }
+    }
+
+    deleteAvatarBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isDeletingAvatar) return;
+      if (window.showAppConfirm) {
+        window.showAppConfirm({
+          type: 'error',
+          title: i18n.removePhotoTitle,
+          message: i18n.removePhotoConfirm,
+          okText: i18n.deleteBtn,
+          cancelText: i18n.cancelBtn,
+          danger: true,
+          onOk: executeDeleteAvatar
+        });
+      } else {
+        executeDeleteAvatar();
+      }
+    });
   }
 
   if (form) {

@@ -3,6 +3,7 @@ import { ALLOWED_DM_REACTIONS } from '../messages';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { SEND_COMMENT_ICON, REPLY_ARROW_ICON } from './commentsModal';
+import { GIF_BUTTON_ICON } from './gifPicker';
 import { Translations, LangCode, ru, formatLocalizedShortDate, formatLocalizedTime, getClientDateFormat, formatCompactCount, getCompactCountUnits } from '../languages';
 
 const BACK_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>`;
@@ -355,6 +356,7 @@ export function messagesPage(
       <input type="file" id="dmImageInput" style="display:none;">
       <button type="button" class="dm-attach-btn" id="dmAttachBtn" aria-label="${escapeHtml(t.messages.photoLabel)}" title="${escapeHtml(t.messages.photoLabel)}">${PHOTO_ICON}</button>
       <div class="dm-input pg-ce-input" id="dmMessageInput" contenteditable="plaintext-only" role="textbox" aria-multiline="true" inputmode="text" enterkeyhint="send" data-placeholder="${escapeHtml(t.messages.inputPlaceholder)}" data-maxlength="2000" aria-label="${escapeHtml(t.messages.inputPlaceholder)}"></div>
+      <button type="button" class="dm-gif-btn" id="dmGifBtn" aria-label="${escapeHtml(t.gif.buttonLabel)}" title="${escapeHtml(t.gif.buttonLabel)}">${GIF_BUTTON_ICON}</button>
       <div class="dm-voice-rec-bar" id="dmVoiceRecBar" aria-live="polite">
         <button type="button" class="dm-voice-cancel-btn" id="dmVoiceCancelBtn" aria-label="${escapeHtml(t.common.cancel)}" title="${escapeHtml(t.common.cancel)}">${TRASH_SM_ICON}</button>
         <span class="dm-voice-rec-dot"></span>
@@ -439,6 +441,7 @@ export function messagesPage(
       <input type="file" id="dmImageInput" style="display:none;">
       <button type="button" class="dm-attach-btn" id="dmAttachBtn" aria-label="${escapeHtml(t.messages.photoLabel)}" title="${escapeHtml(t.messages.photoLabel)}">${PHOTO_ICON}</button>
       <div class="dm-input pg-ce-input" id="dmMessageInput" contenteditable="plaintext-only" role="textbox" aria-multiline="true" inputmode="text" enterkeyhint="send" data-placeholder="${escapeHtml(t.messages.inputPlaceholder)}" data-maxlength="2000" aria-label="${escapeHtml(t.messages.inputPlaceholder)}"></div>
+      <button type="button" class="dm-gif-btn" id="dmGifBtn" aria-label="${escapeHtml(t.gif.buttonLabel)}" title="${escapeHtml(t.gif.buttonLabel)}">${GIF_BUTTON_ICON}</button>
       <div class="dm-voice-rec-bar" id="dmVoiceRecBar" aria-live="polite">
         <button type="button" class="dm-voice-cancel-btn" id="dmVoiceCancelBtn" aria-label="${escapeHtml(t.common.cancel)}" title="${escapeHtml(t.common.cancel)}">${TRASH_SM_ICON}</button>
         <span class="dm-voice-rec-dot"></span>
@@ -653,6 +656,7 @@ export function messagesPage(
     networkError: t.common.networkError,
     photoLabel: t.messages.photoLabel,
     voiceLabel: t.messages.voiceLabel,
+    gifLabel: t.gif.label,
     sharedPostPreview: t.share.sharedPostPreview,
     sharedPostLabel: t.share.sharedPostLabel,
     playVideoLabel: t.messages.playVideo,
@@ -936,6 +940,7 @@ export function messagesPage(
   var closeMicBlockedBtn = document.getElementById('closeDmMicBlockedBtn');
   var okMicBlockedBtn = document.getElementById('okDmMicBlockedBtn');
   var attachBtn = document.getElementById('dmAttachBtn');
+  var gifBtn = document.getElementById('dmGifBtn');
   var fileInput = document.getElementById('dmImageInput');
   var attachPreview = document.getElementById('dmAttachPreview');
   var attachThumb = document.getElementById('dmAttachThumb');
@@ -1578,6 +1583,9 @@ export function messagesPage(
     if (row.getAttribute('data-msg-kind') === 'voice') {
       kind = 'voice';
       preview = state.voiceLabel;
+    } else if (row.getAttribute('data-msg-kind') === 'gif') {
+      kind = 'gif';
+      preview = state.gifLabel;
     } else if (row.getAttribute('data-msg-kind') === 'post') {
       kind = 'post';
       var spAuthor = row.getAttribute('data-shared-author') || '';
@@ -1658,9 +1666,11 @@ export function messagesPage(
     previewEl.className = 'dm-reply-quote-text';
     var fallbackLabel = replyMeta.kind === 'voice'
       ? state.voiceLabel
-      : (replyMeta.kind === 'post'
-        ? state.sharedPostPreview
-        : (replyMeta.kind === 'image' ? state.photoLabel : ''));
+      : (replyMeta.kind === 'gif'
+        ? state.gifLabel
+        : (replyMeta.kind === 'post'
+          ? state.sharedPostPreview
+          : (replyMeta.kind === 'image' ? state.photoLabel : '')));
     previewEl.textContent = replyMeta.preview || fallbackLabel;
     if (authorLabel) btn.appendChild(authorEl);
     btn.appendChild(previewEl);
@@ -2340,7 +2350,11 @@ export function messagesPage(
     while (bubble.firstChild) bubble.removeChild(bubble.firstChild);
     var isVoice = Boolean(payload && payload.media && payload.media.kind === 'voice' && (imageKey || localMediaUrl));
     var hasSharedPost = !isVoice && Boolean(payload && payload.sharedPost && payload.sharedPost.postId && payload.sharedPost.imageKey);
-    var hasImg = !isVoice && !hasSharedPost && Boolean((payload && payload.media && imageKey) || localMediaUrl);
+    var gifUrl = (!isVoice && !hasSharedPost && payload && payload.gif && payload.gif.url && window.pgIsValidKlipyUrl && window.pgIsValidKlipyUrl(payload.gif.url))
+      ? payload.gif.url
+      : '';
+    var hasGif = Boolean(gifUrl);
+    var hasImg = !isVoice && !hasSharedPost && !hasGif && Boolean((payload && payload.media && imageKey) || localMediaUrl);
     var hasText = Boolean(payload && payload.text);
     var replyQuoteEl = (payload && payload.reply) ? buildReplyQuoteEl(payload.reply) : null;
     var parentRow = bubble.closest ? bubble.closest('.dm-msg-row') : null;
@@ -2373,6 +2387,9 @@ export function messagesPage(
       }
       if (isVoice) {
         parentRow.setAttribute('data-msg-kind', 'voice');
+        parentRow.removeAttribute('data-shared-author');
+      } else if (hasGif) {
+        parentRow.setAttribute('data-msg-kind', 'gif');
         parentRow.removeAttribute('data-shared-author');
       } else if (hasSharedPost) {
         parentRow.setAttribute('data-msg-kind', 'post');
@@ -2413,9 +2430,27 @@ export function messagesPage(
       return;
     }
     bubble.classList.remove('shared-post-bubble');
-    if (hasImg && !hasText && !replyQuoteEl) bubble.classList.add('img-only');
+    if ((hasImg || hasGif) && !hasText && !replyQuoteEl) bubble.classList.add('img-only');
     else bubble.classList.remove('img-only');
     if (replyQuoteEl) bubble.appendChild(replyQuoteEl);
+
+    if (hasGif) {
+      var gifWrap = document.createElement('div');
+      gifWrap.className = 'dm-msg-gif-wrap';
+      var gifImg = document.createElement('img');
+      gifImg.className = 'dm-msg-gif';
+      gifImg.src = gifUrl;
+      gifImg.alt = (payload && payload.gif && payload.gif.title) ? String(payload.gif.title) : state.gifLabel;
+      gifImg.loading = 'lazy';
+      gifImg.decoding = 'async';
+      gifImg.addEventListener('load', function() {
+        if (isPinnedToBottom || Date.now() < kbOpeningUntil) {
+          pinScrollBottomNow();
+        }
+      });
+      gifWrap.appendChild(gifImg);
+      bubble.appendChild(gifWrap);
+    }
 
     if (hasImg) {
       var imgBtn = document.createElement('button');
@@ -2639,10 +2674,11 @@ export function messagesPage(
             var txtEl = lastRow.querySelector('.dm-msg-text');
             var txt = txtEl ? (txtEl.textContent || '') : '';
             var isVoiceRow = lastRow.getAttribute('data-msg-kind') === 'voice';
+            var isGifRow = lastRow.getAttribute('data-msg-kind') === 'gif';
             var isPostRow = lastRow.getAttribute('data-msg-kind') === 'post';
-            var hasImg = !isVoiceRow && !isPostRow && Boolean(lastRow.querySelector('.dm-msg-img') || lastRow.getAttribute('data-image-key'));
+            var hasImg = !isVoiceRow && !isGifRow && !isPostRow && Boolean(lastRow.querySelector('.dm-msg-img') || lastRow.getAttribute('data-image-key'));
             var isEnc = lastRow.getAttribute('data-encrypted') === '1';
-            previewEl.textContent = txt ? (prefix + txt) : (isVoiceRow ? (prefix + state.voiceLabel) : (isPostRow ? (prefix + state.sharedPostPreview) : (hasImg ? (prefix + state.photoLabel) : (isEnc ? (prefix + state.encryptedPreview) : ''))));
+            previewEl.textContent = txt ? (prefix + txt) : (isVoiceRow ? (prefix + state.voiceLabel) : (isGifRow ? (prefix + state.gifLabel) : (isPostRow ? (prefix + state.sharedPostPreview) : (hasImg ? (prefix + state.photoLabel) : (isEnc ? (prefix + state.encryptedPreview) : '')))));
           }
           var lastRowId = parseInt(lastRow.getAttribute('data-msg-id') || '0', 10);
           var lastRowMine = lastRow.classList.contains('mine');
@@ -2678,7 +2714,9 @@ export function messagesPage(
     if (previewEl) {
       var mediaLabel = mediaKind === 'voice'
         ? state.voiceLabel
-        : (mediaKind === 'post' ? state.sharedPostPreview : state.photoLabel);
+        : (mediaKind === 'gif'
+          ? state.gifLabel
+          : (mediaKind === 'post' ? state.sharedPostPreview : state.photoLabel));
       previewEl.textContent = plainText ? (prefix + plainText) : (hasImg ? (prefix + mediaLabel) : (prefix + state.encryptedPreview));
     }
     if (timeEl) timeEl.textContent = state.justNow;
@@ -2767,10 +2805,12 @@ export function messagesPage(
           var cleanTxt = cleanPreviewText(payload.text);
           var mediaLabel = (payload.media && payload.media.kind === 'voice')
             ? state.voiceLabel
-            : (payload.sharedPost ? state.sharedPostPreview : state.photoLabel);
+            : (payload.gif
+              ? state.gifLabel
+              : (payload.sharedPost ? state.sharedPostPreview : state.photoLabel));
           previewEl.textContent = cleanTxt
             ? (prefix + cleanTxt)
-            : ((payload.media || payload.sharedPost) ? (prefix + mediaLabel) : (prefix + state.encryptedPreview));
+            : ((payload.media || payload.sharedPost || payload.gif) ? (prefix + mediaLabel) : (prefix + state.encryptedPreview));
           item.setAttribute('data-preview-hydrated', verKey);
         }
       } while (needSidebarRehydrate);
@@ -3801,6 +3841,99 @@ export function messagesPage(
         isSending = false;
         syncSendState();
       }
+  }
+
+  async function sendDmGif(gif) {
+    if (!gif || !gif.url || isSending || !state.activePartnerId) return;
+    if (!window.pgIsValidKlipyUrl || !window.pgIsValidKlipyUrl(gif.url)) return;
+    if (editingMsg) cancelEditMode(false);
+    isSending = true;
+    syncSendState();
+    try {
+      var c = await ensureE2eeReady();
+      if (!c) {
+        if (window.showAppToast) window.showAppToast(state.networkError);
+        return;
+      }
+      var replySnap = replyingMsg ? Object.assign({}, replyingMsg) : null;
+      var enc;
+      try {
+        enc = await c.encryptMessage({
+          partnerUserId: state.activePartnerId,
+          text: '',
+          reply: replySnap,
+          gif: {
+            url: gif.url,
+            previewUrl: gif.previewUrl || gif.url,
+            width: Number(gif.width) || 240,
+            height: Number(gif.height) || 200,
+            title: String(gif.title || '').slice(0, 120)
+          }
+        });
+      } catch (encErr) {
+        if (encErr && encErr.code === 'PARTNER_NOT_READY') {
+          if (window.showAppToast) window.showAppToast(state.e2eePartnerNotReady);
+          return;
+        }
+        if (encErr && encErr.code === 'DEVICE_PENDING') {
+          showPendingDeviceBanner(encErr.verificationCode || '');
+          return;
+        }
+        if (encErr && encErr.code === 'KEY_CHANGED') {
+          showKeyChangedBanner({
+            userId: encErr.userId,
+            deviceId: encErr.deviceId,
+            identityKey: encErr.identityKey,
+            devices: encErr.changes || encErr.devices,
+            nextListVersion: encErr.nextListVersion || 0,
+            rollbackDetected: Boolean(encErr.rollbackDetected),
+            retryAction: 'send'
+          });
+          return;
+        }
+        if (window.showAppToast) window.showAppToast(state.networkError);
+        return;
+      }
+      var payloadBody = {
+        sender_device_id: enc.senderDeviceId,
+        envelopes: enc.envelopes
+      };
+      if (state.activeConversationId > 0) payloadBody.conversation_id = state.activeConversationId;
+      else if (state.activePartnerId > 0) payloadBody.target_user_id = state.activePartnerId;
+      var res = await fetch('/api/messages/send', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadBody)
+      });
+      var data = await res.json();
+      if (res.ok && data && data.success && data.message) {
+        hideBanner();
+        if (data.conversation_id) state.activeConversationId = Number(data.conversation_id);
+        await c.cacheSentMessage(Number(data.message.id), enc.payload);
+        cancelReplyMode();
+        appendMessageIfNew(data.message, true, enc.payload, '');
+        updateSidebarPreview(state.activeConversationId, state.currentUserId, '', true, 'gif');
+      } else if (window.showAppToast) {
+        window.showAppToast((data && data.error) || state.networkError);
+      }
+    } catch (err) {
+      if (window.showAppToast) window.showAppToast(state.networkError);
+    } finally {
+      isSending = false;
+      syncSendState();
+    }
+  }
+
+  if (gifBtn) {
+    gifBtn.addEventListener('click', function() {
+      if (isSending || !state.activePartnerId || !window.openGifPicker) return;
+      window.openGifPicker({
+        onSelect: function(gif) {
+          sendDmGif(gif);
+        }
+      });
+    });
   }
 
   if (sendBtn) {
@@ -6018,8 +6151,8 @@ export function messagesPage(
               state.activeConversationId,
               m.sender_id,
               dec ? dec.text : (m.is_encrypted ? '' : m.body),
-              dec ? Boolean(dec.media || dec.sharedPost) : Boolean(m.image_key),
-              dec && dec.sharedPost ? 'post' : (dec && dec.media && dec.media.kind ? dec.media.kind : '')
+              dec ? Boolean(dec.media || dec.sharedPost || dec.gif) : Boolean(m.image_key),
+              dec && dec.gif ? 'gif' : (dec && dec.sharedPost ? 'post' : (dec && dec.media && dec.media.kind ? dec.media.kind : ''))
             );
           }
         }
@@ -6710,8 +6843,8 @@ export function messagesPage(
             };
           }
           var cleanTxt = cleanPreviewText(dec ? dec.text : (m.is_encrypted ? '' : (m.body || '')));
-          var hasImg = dec ? Boolean(dec.media || dec.sharedPost) : Boolean(m.image_key);
-          var mKind = (dec && dec.sharedPost) ? 'post' : ((dec && dec.media && dec.media.kind) ? dec.media.kind : '');
+          var hasImg = dec ? Boolean(dec.media || dec.sharedPost || dec.gif) : Boolean(m.image_key);
+          var mKind = (dec && dec.gif) ? 'gif' : ((dec && dec.sharedPost) ? 'post' : ((dec && dec.media && dec.media.kind) ? dec.media.kind : ''));
           updateSidebarPreview(mConvId, m.sender_id, cleanTxt, hasImg, mKind);
           if (dec || !m.is_encrypted) {
             item.setAttribute('data-preview-hydrated', Number(m.id) + ':' + Number(m.edit_version || 0));

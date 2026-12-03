@@ -51,7 +51,7 @@
 ## Key Features & Subsystems
 
 ### 1. Seamless End-to-End Encrypted Messenger
-- **Signal Protocol (`src/client/e2ee.ts`, `src/e2ee.ts`)**: X3DH + Double Ratchet encryption for text, photos, voice notes, replies, message edits, and shared posts. Private keys and plaintext never leave the client device.
+- **Signal Protocol (`src/client/e2ee.ts`, `src/e2ee.ts`)**: X3DH + Double Ratchet encryption for text, photos, voice notes, KLIPY GIFs, replies, message edits, and shared posts. Private keys and plaintext never leave the client device.
 - **Strict TOFU & Account Isolation**: `isTrustedIdentity` enforces Trust On First Use without silent key overwrites; per-account IndexedDB databases (`pg_signal_e2ee_u_<userId>`) isolate keys across saved accounts.
 - **Cryptographic Multi-Device Approval & Signed Device Lists**:
   - Atomic primary first-device registration enforced by partial unique index (`idx_e2ee_devices_one_primary`).
@@ -60,7 +60,7 @@
   - Server-side `approval_status = 'approved'` enforcement on `/api/messages/send` and `/api/messages/edit` (`403 DEVICE_PENDING`) plus ECDSA P-256 proof-of-possession on `/api/e2ee/keys/unregister`.
   - Existing legacy devices are preserved in-place (`trust_origin = 'legacy'`) without wiping keys or falsely marking them code-verified, while UI honestly distinguishes pre-device messages (`NOT_FOR_THIS_DEVICE`, `SENT_FROM_OTHER_DEVICE`), `KEY_CHANGED`, and `DECRYPT_ERROR`.
 - **Safe Session Recovery & PreKey Auto-Refill**: PreKeys replenish automatically on startup and after `PreKeyWhisperMessage` decryption. A single `Bad MAC` or duplicate delivery never destroys working Double Ratchet keys; X3DH rebuild triggers only after repeated distinct failures from an unchanged trusted identity key.
-- **Lost-Device Recovery**: Requires password re-authentication (`verifyPassword`), atomically revokes all other devices, PreKeys, auth sessions, and WebSocket connections, notifies active sessions, and exposes the key change to contacts (`KEY_CHANGED`, with strict monotonic anti-rollback protection).
+- **Lost-Device Recovery**: Requires password re-authentication (`verifyPassword`) and a server-enforced 1-hour new-device session cooldown (`NEW_DEVICE_COOLDOWN`, `403`), atomically revokes all other devices, PreKeys, auth sessions, and WebSocket connections, notifies active sessions, and exposes the key change to contacts (`KEY_CHANGED`, with strict monotonic anti-rollback protection).
 - **Optional Safety Number & QR Verification**: Uses `FingerprintGenerator(5200)` over the canonical sorted set of approved account identity keys (producing identical 60-digit Signal Safety Numbers and SVG QR codes via `qrcode-generator` across all approved devices of both accounts) with optional `BarcodeDetector` camera scanning.
 - **Cross-Tab Mutual Exclusion**: Uses strict Web Locks API (`navigator.locks` with timeout `LOCK_TIMEOUT` and fail-closed `LOCK_UNAVAILABLE` in browsers without Web Locks) with a unified per-partner lock for both encryption and decryption; `BroadcastChannel` is used strictly for cross-tab cache and UI synchronization.
 - **Zero-Knowledge Cloud Chat History Sync (`src/historySync.ts`, `src/client/e2ee.ts`)**:
@@ -74,7 +74,7 @@
   - Transfers available encrypted message cache (never active Signal sessions, PreKeys, or Identity KeyPair) between approved devices using ephemeral ECDH P-256 + `HKDF-SHA-256` + `AES-256-GCM` authenticated with both devices' ECDSA P-256 keys, `transferId`, QR payload (`PGX1:...`), and 6-digit verification code.
   - Verifies device membership against signed `e2ee_device_lists`, enforces single-use completion, and removes expired R2 transfer blobs (`cleanupExpiredTransfers`).
 - **Opt-In Link Previews**: Disabled by default for new users (`users.link_previews_enabled = 0`) with explicit Settings disclosure that enabled previews send URLs to the Photogram server. When disabled, neither outgoing URL lookups nor incoming preview image fetches are made (enforced with HTTP `403` on the server).
-- **Rich Chat UX**: Voice messages with tap-to-record, waveform rendering, and listened indicators; emoji reactions; replies; photo editing/replacement; Telegram-style conversation history clearing (`POST /api/messages/conversation/clear`, self or both while keeping the chat in the list); read receipts (single/double checkmarks); real-time activity indicators (`typing`, `recording voice`, `choosing a photo`) and live `Online` / `Offline` partner presence; YouTube embed modal with clickable timecodes; shared posts that return directly to the originating chat and exact scroll position (including auto-loading older pages) on close or Back.
+- **Rich Chat UX**: Voice messages with tap-to-record, waveform rendering, and listened indicators; KLIPY GIF picker (`#appGifPickerSheet`) with encrypted GIF sending and previews; emoji reactions; replies; photo editing/replacement; Telegram-style conversation history clearing (`POST /api/messages/conversation/clear`, self or both while keeping the chat in the list); read receipts (single/double checkmarks); real-time activity indicators (`typing`, `recording voice`, `choosing a photo`) and live `Online` / `Offline` partner presence; YouTube embed modal with clickable timecodes; shared posts that return directly to the originating chat and exact scroll position (including auto-loading older pages) on close or Back.
 
 ### 2. Real-Time Messaging via Durable Objects WebSocket Hibernation
 - Dedicated worker (`workers/realtime`) hosting per-user `UserHub` Durable Objects using the Cloudflare WebSocket Hibernation API.
@@ -82,24 +82,26 @@
 
 ### 3. Personalized Recommendation Engine
 - Dual-factor affinity graph (`user_affinity` + `user_tag_affinity`) with multilingual Latin/Cyrillic tokenization (`src/recommendations.ts`).
-- Time-decay scoring across Feed, Explore, Related Posts, Similar Accounts, and Who to Follow, backed by batched client `IntersectionObserver` telemetry (`POST /api/telemetry`).
+- Time-decay scoring with seamless archive tail pagination across Feed, Explore (`all`, `recent`, `popular`, tag filters), Related Posts, Similar Accounts, and Who to Follow, backed by batched client `IntersectionObserver` telemetry (`POST /api/telemetry`).
 
 ### 4. Social Feed, Profiles, Comments & Media
 - Mobile-first Instagram-grade UI in Light and Dark themes.
 - Double-tap heart reaction on posts, mobile two-finger pinch-to-zoom with snap-back animation, long-press circular profile avatar zoom preview (`#avatarZoomOverlay`), and fullscreen vertical Pics Mode.
-- Threaded comments with replies, author likes, pinning, unified context-menu actions (long-press on mobile / right-click on desktop), Instagram-style `@username` mention autocomplete across comments, messenger chats, and post captions, and responsive like lists (`src/pages/likelist.ts` — centered desktop modal and mobile bottom sheet with tap/swipe-down grabber across Feed, Profile, Explore Pics Mode, and Comments).
-- Client-side image compression/cropping to WebP with full + thumbnail variants stored in R2, adaptive aspect ratios (`Original`, `1:1`, `4:5`, `3:4`, `9:16`, `16:9` up to `1.91:1`), multi-photo Instagram/TikTok carousels (up to 10 photos per post in `post_media`, locked to slide 1's aspect ratio with per-slide zoom/pan and touch + mouse swipe across Feed, Profile modal, and Pics Mode), and full post editing (`/editpost/:id`, `POST /api/posts/update`) for both captions and photos with an `Edited` (`edited_at`) badge.
-- Deezer music integration (`src/functions/deezer/index.ts`, `src/pages/choosemusic.ts`): trending charts by default, live track search, interactive 44-bar waveform clip trimmer (`5–30 s`, saved as `music_start`/`music_end`), swipe-down sheet dismiss, Instagram-style track subtitle directly under the post author's username, and a Web Audio API (`GainNode`) post player with smooth fade-in/fade-out infinite looping, instant volume-key/button mute, and same-origin SSRF-hardened audio & cover proxies.
+- Threaded comments with replies, author likes, pinning, unified context-menu actions (long-press on mobile / right-click on desktop), Instagram-style `@username` mention autocomplete across comments, messenger chats, and post captions, KLIPY GIF comments (`src/functions/klipy/index.ts`, `src/pages/gifPicker.ts`) via server-proxied trending/search bottom sheet (`GET /api/klipy/trending`, `GET /api/klipy/search`) with touch + mouse swipe-down dismiss, and responsive like lists (`src/pages/likelist.ts` — centered desktop modal and mobile bottom sheet with tap/swipe-down grabber across Feed, Profile, Explore Pics Mode, and Comments).
+- Hashtag discovery (`src/pages/exploretag.ts`): clickable `#hashtags` across Latin, Cyrillic, and Kazakh scripts in Feed, Profile, and Explore Pics Mode opening `/exploretag?tag=<tag>` (`/hashtag`, `GET /api/exploretag`) with exact tag matching, cover preview, post count, and paginated 3-column grid.
+- Client-side image compression/cropping to WebP stored in R2, adaptive aspect ratios (`Original`, `1:1`, `4:5`, `3:4`, `9:16`, `16:9` up to `1.91:1`), multi-photo Instagram/TikTok carousels (up to 10 photos per post in `post_media`, locked to slide 1's aspect ratio with per-slide zoom/pan and touch + mouse swipe across Feed, Profile modal, and Pics Mode), and full post editing (`/editpost/:id`, `POST /api/posts/update`) for both captions and photos with an `Edited` (`edited_at`) badge and `ADMIN_PERMISSIONS` support.
+- Server-side 18+ image moderation (`src/functions/moderation/index.ts`) via Cloudflare Workers AI (`@cf/mistralai/mistral-small-3.1-24b-instruct` + `@cf/meta/llama-4-scout-17b-16e-instruct`) for post creation, post edits, and avatar uploads with 4-language localized rejections, rate limits, and SHA-256 Edge verdict caching.
+- iTunes music integration (`src/functions/itunes/index.ts`, `src/pages/choosemusic.ts`, `src/pages/exploremusic.ts`): trending charts by default, live track search, interactive 44-bar waveform clip trimmer (`5–30 s`, saved as `music_start`/`music_end`), swipe-down sheet dismiss, clickable Instagram-style track subtitle under post headers opening `/exploremusic?trackId=<id>` (streaming preview player, `Download on iTunes`, `Provided courtesy of iTunes`, and paginated grid of posts using the track), and direct Apple CDN media playback with same-origin fallback proxies.
 - Mobile-only fullscreen in-browser camera (`src/pages/publishmenu.ts`, `/publishmenu`) with live format switching (`9:16` default, persisted in `localStorage`), rear-camera torch probing + screen-flash fallback, WYSIWYG capture crop, instant IndexedDB handoff into `/publishpost`, and in-session Camera/Gallery append modal for multi-photo shoots.
-- Circular avatar crop modal (`#avatarCropModal`) across profile and edit-profile screens with pinch-to-zoom on mobile and wheel/middle-button/slider zoom on desktop.
-- Multi-account switcher (`/accountlist`), Activity center (`/activity`), instant in-place 4-language switching in `/settings`, PWA App Permissions panel in `/settings` (Camera, Microphone, Media & persistent storage), and Instagram-style Web Push notifications (VAPID, `src/push.ts`, adaptive monochrome camera badge `/push-badge.svg`, actor avatars, post thumbnails, deep links to exact chats/posts/profiles, and zero duplicate app logos).
+- Circular avatar crop modal (`#avatarCropModal`) across profile and edit-profile screens with pinch-to-zoom on mobile, wheel/middle-button/slider zoom on desktop, tap-on-avatar photo change, and confirmation-guarded avatar deletion (`POST /api/profile/avatar/delete`).
+- Instagram-style profile account switcher bottom sheet (`#accountSwitcherSheet`), dedicated `/accountlist`, 2-step password-verified account deletion (`POST /api/auth/delete-account`), Activity center (`/activity`), instant in-place 4-language switching in `/settings`, PWA App Permissions panel in `/settings` (Camera, Microphone, Media & persistent storage), and Instagram-style Web Push notifications (VAPID, `src/push.ts`, adaptive monochrome camera badge `/push-badge.svg`, actor avatars, post thumbnails, deep links to exact chats/posts/profiles, and zero duplicate app logos).
 
 ### 5. Progressive Web App (PWA) & 4-Language i18n
 - Installable PWA (`public/manifest.webmanifest`, `public/sw.js`) with offline fallback (`/offline`) and versioned cache invalidation.
 - Full localization across **Russian (`ru`)**, **English (`en`)**, **Uzbek (`uz`)**, and **Kazakh (`kz`)**.
 
 ### 6. Security Controls
-- **Passwords & Sessions**: PBKDF2-SHA256 salted password hashes with timing-safe verification; `HttpOnly`, `Secure`, `SameSite=Lax` session cookies; session revocation on password change and lost-device recovery.
+- **Passwords & Sessions**: PBKDF2-SHA256 salted password hashes with timing-safe verification; `HttpOnly`, `Secure`, `SameSite=Lax` session cookies; session revocation on password change and lost-device recovery; server-enforced 1-hour new-device session cooldown (`NEW_DEVICE_COOLDOWN`, `403` + `Retry-After`) computed from `sessions.created_at` blocking password change, account deletion, E2EE lost-device recovery, and password-based backup deletion from fresh logins while preserving immediate control on older trusted sessions.
 - **Request & Media Hardening**: Atomic rate limiting (`auth_rate_limits`), CSRF checks (`Origin` / `Sec-Fetch-Site`), strict allowlisted R2 `/media/*` access control with DM attachment membership verification, SSRF-hardened Link Preview proxy with raster magic-byte verification, and security headers (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, and strict per-request trusted-only cryptographic nonce CSP with zero `'unsafe-inline'` in `script-src`).
 - **Known Security Trade-offs & Threat Model**: Key Transparency is not implemented (first-contact verification relies on TOFU + optional Safety Number/QR comparison). Compromising the Neon DB or R2 storage alone yields only encrypted ciphertext and metadata, whereas compromising the web server delivering application JS executes within the web origin; leaking a Recovery Key exposes backed-up history but not active Double Ratchet session keys.
 
@@ -145,19 +147,23 @@ Photogram/
 │   │   │   ├── 2026-11-29_post_music.sql
 │   │   │   └── 2026-11-29_post_music_trim.sql
 │   ├── functions/
-│   │   └── deezer/
-│   │       └── index.ts                # Deezer chart/search/audio-stream/cover proxy handlers
+│   │   ├── itunes/
+│   │   │   └── index.ts                # iTunes chart/search/lookup/stream/cover handlers
+│   │   ├── klipy/
+│   │   │   └── index.ts                # KLIPY GIF trending/search proxy, caching, rate limits & CDN allow-list
+│   │   └── moderation/
+│   │       └── index.ts                # Workers AI 18+ image moderation, Edge cache & limits
 │   ├── languages/
 │   │   ├── types.ts                    # Strongly-typed i18n dictionary contract
 │   │   ├── ru.ts / en.ts / uz.ts / kz.ts
 │   │   └── index.ts                    # Locale detection & date/number formatting
 │   ├── pages/
 │   │   ├── layout.ts                   # App shell, SPA router, realtime WS client, @mention autocomplete, post music player, avatar zoom/cropper, carousel & telemetry
-│   │   ├── feed.ts / explore.ts / profile.ts
-│   │   ├── messages.ts                 # E2EE messenger UI, voice recorder, Safety Number/QR
-│   │   ├── settings.ts                 # Theme, language, notifications, App Permissions, Link Previews, Devices & Backup
+│   │   ├── feed.ts / explore.ts / exploremusic.ts / exploretag.ts / profile.ts
+│   │   ├── messages.ts                 # E2EE messenger UI, voice recorder, GIF picker, Safety Number/QR
+│   │   ├── settings.ts                 # Theme, language, notifications, App Permissions, Link Previews, Devices, Backup & Delete Account
 │   │   ├── activity.ts / accountlist.ts / notifications.ts
-│   │   ├── choosemusic.ts / commentsModal.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
+│   │   ├── choosemusic.ts / commentsModal.ts / gifPicker.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
 │   │   ├── sublist.ts / subslist.ts / nav.ts / login.ts / register.ts / useraccept.ts / error.ts
 │   ├── activity.ts / auth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts
 │   ├── index.ts                        # Main Cloudflare Pages Worker router
@@ -169,7 +175,8 @@ Photogram/
 │   ├── e2ee.test.mjs                   # End-to-end E2EE, compatibility, transaction & CSP test suite
 │   ├── backup.test.mjs                 # Encrypted backup, conflict merge, Device Transfer & SQL parity suite
 │   ├── push.test.mjs                   # Web Push RFC 8291 encryption, adaptive badge SVG & Service Worker suite
-│   └── historySync.test.mjs            # Zero-knowledge cloud history sync, multi-device & hacker security suite
+│   ├── historySync.test.mjs            # Zero-knowledge cloud history sync, multi-device & hacker security suite
+│   └── moderation.test.mjs             # Workers AI moderation, ADMIN_PERMISSIONS, account deletion, exploremusic, exploretag, KLIPY GIF, cooldown & recommendations suite
 ├── workers/
 │   └── realtime/
 │       ├── src/index.ts                # Durable Object UserHub (WebSocket Hibernation)
@@ -199,7 +206,7 @@ npm install
 ```
 
 ### 2. Configure Environment & Bindings
-Copy `wrangler.toml.example` to `wrangler.toml` and configure your Cloudflare R2 bucket, service binding to `photogram-realtime`, and secrets (`DATABASE_URL` for Neon PostgreSQL, VAPID keys for Web Push) in `.dev.vars` locally or in Cloudflare Pages project settings.
+Copy `wrangler.toml.example` to `wrangler.toml` and configure your Cloudflare R2 bucket, service binding to `photogram-realtime`, and secrets (`DATABASE_URL` for Neon PostgreSQL, VAPID keys for Web Push, `KLIPY_API` for GIF search/trending) in `.dev.vars` locally or in Cloudflare Pages project settings.
 
 ### 3. Build, Test & Run Locally
 Build the client E2EE bundle + Pages worker and run the automated E2EE & security test suite:

@@ -19,6 +19,20 @@ interface CachedTrackMedia {
   artworkUrl: string;
 }
 
+export interface ItunesTrackMeta {
+  id: string;
+  title: string;
+  artist: string;
+  artworkUrl: string;
+  previewUrl: string;
+  trackViewUrl: string;
+}
+
+interface CachedTrackMeta {
+  ts: number;
+  meta: ItunesTrackMeta;
+}
+
 const ITUNES_API_BASE = 'https://itunes.apple.com';
 const TRACK_ID_RE = /^[0-9]{1,18}$/;
 const RANGE_HEADER_RE = /^bytes=\d*-\d*$/;
@@ -74,6 +88,7 @@ async function edgeJsonSet(cacheKey: string, payload: unknown, ttlSec: number): 
 let chartCache: { ts: number; tracks: ItunesTrackItem[] } | null = null;
 const searchCache = new Map<string, { ts: number; tracks: ItunesTrackItem[] }>();
 const mediaCache = new Map<string, CachedTrackMedia>();
+const trackMetaCache = new Map<string, CachedTrackMeta>();
 
 function jsonRes(body: Record<string, unknown>, status: number, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
@@ -309,6 +324,100 @@ async function fetchChartTracks(): Promise<{ tracks: ItunesTrackItem[]; upstream
     await edgeJsonSet(edgeKey, tracks, 900);
   }
   return { tracks, upstreamError: false };
+}
+
+function normalizeTrackViewUrl(rawUrl: unknown, trackId: string): string {
+  const fallback = `https://music.apple.com/us/song/${encodeURIComponent(trackId)}`;
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return fallback;
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== 'https:') return fallback;
+    if (u.username || u.password) return fallback;
+    const host = u.hostname.toLowerCase();
+    if (host !== 'music.apple.com' && host !== 'itunes.apple.com') return fallback;
+    return u.toString();
+  } catch {
+    return fallback;
+  }
+}
+
+function normalizeLookupTrackMeta(raw: unknown, fallbackId: string): ItunesTrackMeta | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const idStr = obj.trackId !== undefined && obj.trackId !== null ? String(obj.trackId).trim() : '';
+  const finalId = TRACK_ID_RE.test(idStr) ? idStr : (TRACK_ID_RE.test(fallbackId) ? fallbackId : '');
+  if (!finalId) return null;
+  const title = typeof obj.trackName === 'string' ? obj.trackName.trim().slice(0, 120) : '';
+  const artist = typeof obj.artistName === 'string' ? obj.artistName.trim().slice(0, 100) : '';
+  if (!title && !artist) return null;
+  const rawPreview = typeof obj.previewUrl === 'string' ? obj.previewUrl.trim() : '';
+  const previewUrl = isAllowedItunesPreviewUrl(rawPreview) ? rawPreview : '';
+  const artworkUrl =
+    normalizeArtworkUrl(obj.artworkUrl100) ||
+    normalizeArtworkUrl(obj.artworkUrl60) ||
+    normalizeArtworkUrl(obj.artworkUrl30);
+  const trackViewUrl = normalizeTrackViewUrl(obj.trackViewUrl, finalId);
+  return {
+    id: finalId,
+    title,
+    artist,
+    artworkUrl,
+    previewUrl,
+    trackViewUrl,
+  };
+}
+
+export async function lookupItunesTrackMeta(trackId: string): Promise<ItunesTrackMeta | null> {
+  const cleanId = (trackId || '').trim();
+  if (!TRACK_ID_RE.test(cleanId)) return null;
+
+  const now = Date.now();
+  const cached = trackMetaCache.get(cleanId);
+  if (cached && now - cached.ts < MEDIA_TTL_MS) {
+    return cached.meta;
+  }
+
+  const edgeKey = `https://media-cache.photogram.internal/itunes-meta/v1/${encodeURIComponent(cleanId)}`;
+  const edgeHit = await edgeJsonGet<ItunesTrackMeta>(edgeKey);
+  if (edgeHit && typeof edgeHit.id === 'string' && TRACK_ID_RE.test(edgeHit.id)) {
+    const safeMeta: ItunesTrackMeta = {
+      id: edgeHit.id,
+      title: typeof edgeHit.title === 'string' ? edgeHit.title.slice(0, 120) : '',
+      artist: typeof edgeHit.artist === 'string' ? edgeHit.artist.slice(0, 100) : '',
+      artworkUrl: normalizeArtworkUrl(edgeHit.artworkUrl),
+      previewUrl: isAllowedItunesPreviewUrl(edgeHit.previewUrl) ? edgeHit.previewUrl : '',
+      trackViewUrl: normalizeTrackViewUrl(edgeHit.trackViewUrl, edgeHit.id),
+    };
+    setBoundedCache(trackMetaCache, cleanId, { ts: now, meta: safeMeta }, MAX_MEDIA_CACHE);
+    return safeMeta;
+  }
+
+  const data = await fetchJsonWithTimeout(`${ITUNES_API_BASE}/lookup?id=${encodeURIComponent(cleanId)}`, 6500) as {
+    results?: unknown[];
+  } | null;
+  const results = data && Array.isArray(data.results) ? data.results : [];
+  let matched: ItunesTrackMeta | null = null;
+  for (const row of results) {
+    const parsed = normalizeLookupTrackMeta(row, cleanId);
+    if (!parsed) continue;
+    if (!matched || parsed.id === cleanId) {
+      matched = parsed;
+      if (parsed.id === cleanId) break;
+    }
+  }
+  if (!matched) return null;
+
+  setBoundedCache(trackMetaCache, cleanId, { ts: now, meta: matched }, MAX_MEDIA_CACHE);
+  if (matched.previewUrl) {
+    setBoundedCache(
+      mediaCache,
+      cleanId,
+      { ts: now, previewUrl: matched.previewUrl, artworkUrl: matched.artworkUrl },
+      MAX_MEDIA_CACHE,
+    );
+  }
+  await edgeJsonSet(edgeKey, matched, 1800);
+  return matched;
 }
 
 async function resolveTrackMedia(trackId: string, forceFresh: boolean = false): Promise<CachedTrackMedia | null> {

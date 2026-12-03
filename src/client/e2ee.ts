@@ -67,8 +67,16 @@ export interface DecryptedReplyMeta {
   senderId: number;
   senderName: string;
   preview: string;
-  kind?: 'text' | 'image' | 'voice' | 'post';
+  kind?: 'text' | 'image' | 'voice' | 'post' | 'gif';
   videoId?: string;
+}
+
+export interface DecryptedGifMeta {
+  url: string;
+  previewUrl?: string;
+  width?: number;
+  height?: number;
+  title?: string;
 }
 
 export interface DecryptedSharedPostMeta {
@@ -238,6 +246,39 @@ export function sanitizeSharedPostMeta(raw: unknown): DecryptedSharedPostMeta | 
   return out;
 }
 
+function isSafeKlipyGifUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const s = raw.trim();
+  if (!s || s.length > 460) return false;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'https:' || u.username || u.password) return false;
+    const h = u.hostname.toLowerCase();
+    if (h !== 'static.klipy.com' && h !== 'static2.klipy.com' && h !== 'media.klipy.com') return false;
+    const lp = u.pathname.toLowerCase();
+    return lp.endsWith('.webp') || lp.endsWith('.gif') || lp.endsWith('.jpg') || lp.endsWith('.jpeg') || lp.endsWith('.png');
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeGifMeta(raw: unknown): DecryptedGifMeta | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  if (!isSafeKlipyGifUrl(r.url)) return undefined;
+  const out: DecryptedGifMeta = { url: r.url.trim() };
+  if (isSafeKlipyGifUrl(r.previewUrl)) out.previewUrl = r.previewUrl.trim();
+  const w = Number(r.width);
+  const h = Number(r.height);
+  if (Number.isFinite(w) && w > 0) out.width = Math.min(2000, Math.round(w));
+  if (Number.isFinite(h) && h > 0) out.height = Math.min(2000, Math.round(h));
+  if (typeof r.title === 'string') {
+    const cleanTitle = r.title.replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (cleanTitle) out.title = cleanTitle;
+  }
+  return out;
+}
+
 function sanitizeReplyMeta(raw: unknown): DecryptedReplyMeta | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
@@ -247,7 +288,7 @@ function sanitizeReplyMeta(raw: unknown): DecryptedReplyMeta | undefined {
   const senderName = typeof r.senderName === 'string' ? r.senderName.trim().slice(0, MAX_REPLY_NAME_LEN) : '';
   const preview =
     typeof r.preview === 'string' ? r.preview.replace(/\s+/g, ' ').trim().slice(0, MAX_REPLY_PREVIEW_LEN) : '';
-  const rawKind = r.kind === 'image' || r.kind === 'voice' || r.kind === 'post' ? r.kind : 'text';
+  const rawKind = r.kind === 'image' || r.kind === 'voice' || r.kind === 'post' || r.kind === 'gif' ? r.kind : 'text';
   if (!senderName && !preview) return undefined;
   const out: DecryptedReplyMeta = {
     id,
@@ -268,6 +309,7 @@ export interface DecryptedPayload {
   media?: DecryptedMediaMeta | null;
   reply?: DecryptedReplyMeta | null;
   sharedPost?: DecryptedSharedPostMeta | null;
+  gif?: DecryptedGifMeta | null;
   linkPreview?: DecryptedLinkPreviewMeta | null;
   editOf?: number;
   editVersion?: number;
@@ -748,6 +790,7 @@ function sanitizeDecryptedPayload(parsed: Partial<DecryptedPayload> | null | und
   }
   const safeReply = sanitizeReplyMeta(parsed?.reply) || null;
   const safeSharedPost = sanitizeSharedPostMeta(parsed?.sharedPost) || null;
+  const safeGif = sanitizeGifMeta(parsed?.gif) || null;
   const safeLinkPreview = sanitizeLinkPreviewMeta(parsed?.linkPreview) || null;
   return {
     v: Number(parsed?.v || 1),
@@ -755,6 +798,7 @@ function sanitizeDecryptedPayload(parsed: Partial<DecryptedPayload> | null | und
     media: safeMedia,
     reply: safeReply,
     sharedPost: safeSharedPost,
+    gif: safeGif,
     linkPreview: safeLinkPreview,
     editVersion: Math.max(0, Number(expectedVersion || 0)),
   };
@@ -2519,6 +2563,7 @@ export class E2eeClient {
     existingMedia?: DecryptedMediaMeta | null;
     reply?: DecryptedReplyMeta | null;
     sharedPost?: DecryptedSharedPostMeta | null;
+    gif?: DecryptedGifMeta | null;
     linkPreview?: DecryptedLinkPreviewMeta | null;
     editOf?: number;
   }): Promise<{
@@ -2542,8 +2587,9 @@ export class E2eeClient {
 
       const cleanText = (opts.text || '').trim();
       const cleanSharedPost = sanitizeSharedPostMeta(opts.sharedPost);
+      const cleanGif = sanitizeGifMeta(opts.gif);
       const cleanLinkPreview = sanitizeLinkPreviewMeta(opts.linkPreview);
-      if (!cleanText && !opts.fileBytes && !opts.existingMedia && !cleanSharedPost) {
+      if (!cleanText && !opts.fileBytes && !opts.existingMedia && !cleanSharedPost && !cleanGif) {
         throw Object.assign(new Error('Empty message'), { code: 'EMPTY' });
       }
       if (cleanText.length > MAX_PLAIN_TEXT_LEN) {
@@ -2576,6 +2622,7 @@ export class E2eeClient {
       const cleanReply = sanitizeReplyMeta(opts.reply);
       if (cleanReply) payload.reply = cleanReply;
       if (cleanSharedPost) payload.sharedPost = cleanSharedPost;
+      if (cleanGif) payload.gif = cleanGif;
       if (cleanLinkPreview) payload.linkPreview = cleanLinkPreview;
       if (opts.editOf && Number(opts.editOf) > 0) payload.editOf = Number(opts.editOf);
 
@@ -3427,6 +3474,7 @@ export class E2eeClient {
       }
       const safeReply = sanitizeReplyMeta(parsed?.reply) || null;
       const safeSharedPost = sanitizeSharedPostMeta(parsed?.sharedPost) || null;
+      const safeGif = sanitizeGifMeta(parsed?.gif) || null;
       const safeLinkPreview = sanitizeLinkPreviewMeta(parsed?.linkPreview) || null;
       const payload: DecryptedPayload = {
         v: Number(parsed?.v || 1),
@@ -3434,6 +3482,7 @@ export class E2eeClient {
         media: safeMedia,
         reply: safeReply,
         sharedPost: safeSharedPost,
+        gif: safeGif,
         linkPreview: safeLinkPreview,
         editVersion: expectedVersion,
       };

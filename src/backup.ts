@@ -1,5 +1,5 @@
 import { Env } from './types';
-import { getUserFromRequest, verifyPassword } from './auth';
+import { checkNewDeviceSessionCooldown, getUserFromRequest, newDeviceCooldownResponse, verifyPassword } from './auth';
 import { detectLanguage, getTranslations } from './languages';
 import { checkContentLength, consumeRateLimitAtomic, parsePositiveId, readJsonWithLimit } from './security';
 import { emitUserEvent } from './realtime';
@@ -1057,6 +1057,14 @@ export async function handleDeleteBackup(request: Request, env: Env): Promise<Re
       authorized = await verifyEcdsaP256(dev.signing_key_pub, msg, signature);
     }
   } else if (password && password.length <= 256) {
+    const cooldown = await checkNewDeviceSessionCooldown(env, request, user.id);
+    if (!cooldown.allowed) {
+      return newDeviceCooldownResponse(
+        t.auth.errNewDeviceCooldown(cooldown.remainingMinutes),
+        cooldown.remainingSeconds,
+        cooldown.remainingMinutes,
+      );
+    }
     const uRow = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?')
       .bind(user.id)
       .first<{ password_hash: string }>();

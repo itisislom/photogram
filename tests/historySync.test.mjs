@@ -375,6 +375,22 @@ await aliceDev1.flushHistoryCopyUploads();
 console.log('3. Legacy IndexedDB one-time cloud backfill PASSED');
 
 const newAlicePass = 'AliceNewSuperPass456!';
+const chPwBlocked = await apiCall(alice.cookie, '/api/auth/change-password', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    current_password: alice.password,
+    new_password: newAlicePass,
+    confirm_password: newAlicePass,
+  }),
+});
+assert.strictEqual(chPwBlocked.status, 403, 'Fresh session (<1h) MUST be blocked from changing password');
+const chPwBlockedBody = await chPwBlocked.json();
+assert.strictEqual(chPwBlockedBody.code, 'NEW_DEVICE_COOLDOWN');
+assert.ok(Number(chPwBlocked.headers.get('Retry-After')) > 0);
+
+sqlite.prepare("UPDATE sessions SET created_at = datetime('now', '-61 minutes') WHERE user_id = ?").run(alice.id);
+
 const chPwRes = await apiCall(alice.cookie, '/api/auth/change-password', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },

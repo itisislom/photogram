@@ -108,6 +108,7 @@ export interface Translations {
     deleteAccountBtn: string;
     deleteAccountDeleting: string;
     errDeleteAccountRateLimit: string;
+    errNewDeviceCooldown: (mins: number) => string;
   };
 
   feed: {
@@ -138,6 +139,7 @@ export interface Translations {
     changePhoto: string;
     uploadPhoto: string;
     removePhoto: string;
+    removePhotoConfirm: string;
     noPosts: string;
     postsTab: string;
     savedTab: string;
@@ -604,5 +606,38 @@ export interface Translations {
     dailyLimit: string;
     globalLimit: string;
     unavailable: string;
+  };
+  exploreMusic: {
+    pageTitle: string;
+    unknownTrack: string;
+    unknownArtist: string;
+    postsCount: (n: number) => string;
+    playPreview: string;
+    pausePreview: string;
+    previewUnavailable: string;
+    downloadOnItunes: string;
+    providedByItunes: string;
+    noPostsYet: string;
+    loadingMore: string;
+    notFound: string;
+    back: string;
+  };
+  exploreTag: {
+    pageTitle: string;
+    postsCount: (n: number) => string;
+    noPostsYet: string;
+    loadingMore: string;
+    notFound: string;
+    back: string;
+  };
+  gif: {
+    buttonLabel: string;
+    title: string;
+    searchPlaceholder: string;
+    trendingLabel: string;
+    emptyResults: string;
+    loadError: string;
+    loading: string;
+    label: string;
   };
 }

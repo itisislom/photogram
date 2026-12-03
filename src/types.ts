@@ -15,6 +15,7 @@ export interface Env {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   ADMIN_PERMISSIONS?: string;
+  KLIPY_API?: string;
 }
 
 export interface User {

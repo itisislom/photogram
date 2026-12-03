@@ -3,6 +3,7 @@ import { getUserFromRequest } from './auth';
 import { savePostTags, adjustAffinity, adjustTagAffinity, adjustPostEngagementBatch, invalidateRecommendationCaches } from './recommendations';
 import { createNotification, extractMentionUsernames, notifyMentionedUsers, removeNotification } from './notifications';
 import { isValidItunesTrackId } from './functions/itunes';
+import { normalizeKlipyMediaUrl, parseGifCommentUrl, formatGifCommentContent } from './functions/klipy';
 import { moderatePostImages, ModerationImageInput } from './functions/moderation';
 import { detectLanguage } from './languages';
 import {
@@ -1123,14 +1124,16 @@ export async function handleCreateComment(request: Request, env: Env): Promise<R
 
   let postId: number | null = null;
   let content = '';
+  let rawGifUrl: unknown = undefined;
   let rawParentId: unknown = undefined;
 
   const contentType = request.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
-    const parsed = await readJsonWithLimit<{ post_id?: unknown; content?: unknown; parent_id?: unknown }>(request, 8192);
+    const parsed = await readJsonWithLimit<{ post_id?: unknown; content?: unknown; gif_url?: unknown; parent_id?: unknown }>(request, 8192);
     if (!parsed.ok) return jsonError('Неверный формат запроса', parsed.status);
     postId = parsePositiveId(parsed.data?.post_id);
     if (typeof parsed.data?.content === 'string') content = parsed.data.content;
+    rawGifUrl = parsed.data?.gif_url;
     rawParentId = parsed.data?.parent_id;
   } else {
     try {
@@ -1139,6 +1142,7 @@ export async function handleCreateComment(request: Request, env: Env): Promise<R
       postId = parsePositiveId(form.get('post_id'));
       const rawContent = form.get('content');
       if (typeof rawContent === 'string') content = rawContent;
+      rawGifUrl = form.get('gif_url');
       rawParentId = form.get('parent_id');
     } catch { }
   }
@@ -1147,12 +1151,29 @@ export async function handleCreateComment(request: Request, env: Env): Promise<R
     return jsonError('Идентификатор публикации не указан', 400);
   }
 
-  content = content.trim();
-  if (!content) {
-    return jsonError('Комментарий не может быть пустым', 400);
-  }
-  if (content.length > 500) {
-    return jsonError('Максимальная длина комментария — 500 символов', 400);
+  let isGifComment = false;
+  if (rawGifUrl !== undefined && rawGifUrl !== null && String(rawGifUrl).trim() !== '') {
+    const validGif = normalizeKlipyMediaUrl(rawGifUrl);
+    if (!validGif) {
+      return jsonError('Некорректный GIF', 400);
+    }
+    content = formatGifCommentContent(validGif);
+    isGifComment = true;
+  } else {
+    content = content.trim();
+    if (!content) {
+      return jsonError('Комментарий не может быть пустым', 400);
+    }
+    if (content.startsWith('[gif:')) {
+      const parsedGif = parseGifCommentUrl(content);
+      if (!parsedGif) {
+        return jsonError('Некорректный GIF', 400);
+      }
+      content = formatGifCommentContent(parsedGif);
+      isGifComment = true;
+    } else if (content.length > 500) {
+      return jsonError('Максимальная длина комментария — 500 символов', 400);
+    }
   }
 
   const post = await env.DB.prepare('SELECT id, user_id FROM posts WHERE id = ?')
@@ -1198,6 +1219,7 @@ export async function handleCreateComment(request: Request, env: Env): Promise<R
   const notifyPromises: Promise<unknown>[] = [
     adjustPostEngagementBatch(env, currentUser.id, postId, post.user_id, 5.0, 2.5),
   ];
+  const previewForNotification = isGifComment ? 'GIF' : content;
   const alreadyNotifiedIds: number[] = [Number(currentUser.id)];
   if (parentAuthorId > 0) {
     alreadyNotifiedIds.push(parentAuthorId);
@@ -1208,7 +1230,7 @@ export async function handleCreateComment(request: Request, env: Env): Promise<R
         type: 'comment_reply',
         postId,
         commentId: commentId || null,
-        commentPreview: content,
+        commentPreview: previewForNotification,
       }),
     );
     if (Number(post.user_id) !== parentAuthorId) {
@@ -1220,7 +1242,7 @@ export async function handleCreateComment(request: Request, env: Env): Promise<R
           type: 'comment',
           postId,
           commentId: commentId || null,
-          commentPreview: content,
+          commentPreview: previewForNotification,
         }),
       );
     }
@@ -1233,19 +1255,21 @@ export async function handleCreateComment(request: Request, env: Env): Promise<R
         type: 'comment',
         postId,
         commentId: commentId || null,
-        commentPreview: content,
+        commentPreview: previewForNotification,
       }),
     );
   }
-  notifyPromises.push(
-    notifyMentionedUsers(env, {
-      text: content,
-      actorId: currentUser.id,
-      postId,
-      commentId: commentId || null,
-      excludeUserIds: alreadyNotifiedIds,
-    }),
-  );
+  if (!isGifComment) {
+    notifyPromises.push(
+      notifyMentionedUsers(env, {
+        text: content,
+        actorId: currentUser.id,
+        postId,
+        commentId: commentId || null,
+        excludeUserIds: alreadyNotifiedIds,
+      }),
+    );
+  }
   await Promise.all(notifyPromises);
 
   const countRow = await env.DB.prepare('SELECT COUNT(*) as count FROM comments WHERE post_id = ?')
@@ -1665,4 +1689,295 @@ export async function handleGetCommentLikes(
     },
     200,
   );
+}
+
+export interface ExploreMusicPostItem extends Post {
+  username: string;
+  display_name: string;
+  avatar_key: string;
+  is_verified?: number | boolean;
+}
+
+export interface ExploreMusicPostsResult {
+  posts: ExploreMusicPostItem[];
+  total_count: number;
+  has_more: boolean;
+  next_cursor: number | null;
+  fallbackMeta: {
+    title: string;
+    artist: string;
+    cover: string;
+  } | null;
+}
+
+export async function getPostsByMusicId(
+  env: Env,
+  trackId: string,
+  cursor?: number | null,
+  limit: number = 24,
+): Promise<ExploreMusicPostsResult> {
+  const cleanId = (trackId || '').trim();
+  if (!isValidItunesTrackId(cleanId)) {
+    return { posts: [], total_count: 0, has_more: false, next_cursor: null, fallbackMeta: null };
+  }
+  const safeLimit = Math.max(1, Math.min(36, Math.floor(limit) || 24));
+  const safeCursor = cursor && Number.isInteger(cursor) && cursor > 0 ? cursor : null;
+
+  const listQuery = safeCursor
+    ? `SELECT p.id, p.user_id, p.image_key,
+              COALESCE(p.image_width, 0) AS image_width,
+              COALESCE(p.image_height, 0) AS image_height,
+              p.caption, p.created_at, p.edited_at,
+              p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
+              u.username, u.display_name, u.avatar_key, u.is_verified,
+              (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
+              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
+       FROM posts p
+       JOIN users u ON u.id = p.user_id
+       WHERE p.music_id = ? AND p.id < ?
+       ORDER BY p.id DESC
+       LIMIT ?`
+    : `SELECT p.id, p.user_id, p.image_key,
+              COALESCE(p.image_width, 0) AS image_width,
+              COALESCE(p.image_height, 0) AS image_height,
+              p.caption, p.created_at, p.edited_at,
+              p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
+              u.username, u.display_name, u.avatar_key, u.is_verified,
+              (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
+              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
+       FROM posts p
+       JOIN users u ON u.id = p.user_id
+       WHERE p.music_id = ?
+       ORDER BY p.id DESC
+       LIMIT ?`;
+
+  const [countRow, rowsRes] = await Promise.all([
+    env.DB.prepare('SELECT COUNT(*) AS cnt FROM posts WHERE music_id = ?')
+      .bind(cleanId)
+      .first<{ cnt: number }>(),
+    safeCursor
+      ? env.DB.prepare(listQuery).bind(cleanId, safeCursor, safeLimit + 1).all<ExploreMusicPostItem>()
+      : env.DB.prepare(listQuery).bind(cleanId, safeLimit + 1).all<ExploreMusicPostItem>(),
+  ]);
+
+  const rawRows = rowsRes.results || [];
+  const hasMore = rawRows.length > safeLimit;
+  const pagePosts: ExploreMusicPostItem[] = rawRows.slice(0, safeLimit).map((r) => ({
+    ...r,
+    id: Number(r.id),
+    user_id: Number(r.user_id),
+    image_width: Number(r.image_width) || 0,
+    image_height: Number(r.image_height) || 0,
+    likes_count: Number(r.likes_count) || 0,
+    comments_count: Number(r.comments_count) || 0,
+    is_verified: Boolean(Number(r.is_verified)),
+    avatar_key: r.avatar_key || '',
+    display_name: r.display_name || r.username,
+  }));
+
+  await attachPostMedia(env, pagePosts);
+
+  let fallbackMeta: { title: string; artist: string; cover: string } | null = null;
+  for (const p of pagePosts) {
+    const title = typeof p.music_title === 'string' ? p.music_title.trim() : '';
+    const artist = typeof p.music_artist === 'string' ? p.music_artist.trim() : '';
+    if (title || artist) {
+      fallbackMeta = {
+        title,
+        artist,
+        cover: typeof p.music_cover === 'string' && p.music_cover.trim() ? p.music_cover.trim() : cleanId,
+      };
+      break;
+    }
+  }
+
+  const nextCursor = hasMore && pagePosts.length > 0 ? pagePosts[pagePosts.length - 1].id : null;
+  return {
+    posts: pagePosts,
+    total_count: Number(countRow?.cnt || 0),
+    has_more: hasMore,
+    next_cursor: nextCursor,
+    fallbackMeta,
+  };
+}
+
+const HASHTAG_BODY_RE = /^[a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_]{2,40}$/;
+const HASHTAG_HAS_LETTER_RE = /[a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]/;
+const HASHTAG_IN_TEXT_RE = /(^|[^a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_&/])#([a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_]{2,40})(?![a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_])/g;
+
+export function normalizeHashtag(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/^#+/, '').trim().toLowerCase();
+  if (!cleaned || !HASHTAG_BODY_RE.test(cleaned)) return null;
+  if (!HASHTAG_HAS_LETTER_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
+export function extractHashtagsFromCaption(caption: string | null | undefined): string[] {
+  if (!caption || typeof caption !== 'string') return [];
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  const re = new RegExp(HASHTAG_IN_TEXT_RE.source, 'g');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(caption)) !== null) {
+    const clean = m[2].toLowerCase();
+    if (!HASHTAG_HAS_LETTER_RE.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      tags.push(clean);
+    }
+  }
+  return tags;
+}
+
+export function captionHasExactHashtag(caption: string | null | undefined, normalizedTag: string): boolean {
+  if (!caption || !normalizedTag) return false;
+  const re = new RegExp(HASHTAG_IN_TEXT_RE.source, 'g');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(caption)) !== null) {
+    if (m[2].toLowerCase() === normalizedTag) return true;
+  }
+  return false;
+}
+
+function escapeSqlLikeValue(val: string): string {
+  return val.replace(/!/g, '!!').replace(/%/g, '!%').replace(/_/g, '!_');
+}
+
+export interface ExploreTagPostsResult {
+  tag: string;
+  posts: ExploreMusicPostItem[];
+  total_count: number;
+  has_more: boolean;
+  next_cursor: number | null;
+  cover_image_key: string;
+}
+
+export async function getPostsByHashtag(
+  env: Env,
+  rawTag: string,
+  cursor?: number | null,
+  limit: number = 24,
+): Promise<ExploreTagPostsResult> {
+  const tag = normalizeHashtag(rawTag);
+  if (!tag) {
+    return { tag: '', posts: [], total_count: 0, has_more: false, next_cursor: null, cover_image_key: '' };
+  }
+  const safeLimit = Math.max(1, Math.min(36, Math.floor(limit) || 24));
+  const safeCursor = cursor && Number.isInteger(cursor) && cursor > 0 ? cursor : null;
+
+  const likeLower = `%#${escapeSqlLikeValue(tag)}%`;
+  const capTag = tag.charAt(0).toUpperCase() + tag.slice(1);
+  const likeCap = `%#${escapeSqlLikeValue(capTag)}%`;
+
+  const matchClause = `(p.reports_count IS NULL OR p.reports_count < 5)
+       AND (
+         LOWER(p.caption) LIKE ?1 ESCAPE '!'
+         OR p.caption LIKE ?2 ESCAPE '!'
+         OR EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND LOWER(pt.tag) = ?3)
+       )`;
+
+  const batchLimit = Math.max(safeLimit * 3 + 12, 80);
+
+  const countPromise = env.DB.prepare(
+    `SELECT p.id, p.caption
+     FROM posts p
+     WHERE ${matchClause}
+     ORDER BY p.id DESC
+     LIMIT 5000`,
+  )
+    .bind(likeLower, likeCap, tag)
+    .all<{ id: number; caption: string }>();
+
+  const matchedPosts: ExploreMusicPostItem[] = [];
+  let scanCursor = safeCursor;
+  let reachedEnd = false;
+
+  for (let iter = 0; iter < 5 && matchedPosts.length < safeLimit + 1; iter++) {
+    const pageSql = scanCursor
+      ? `SELECT p.id, p.user_id, p.image_key,
+                COALESCE(p.image_width, 0) AS image_width,
+                COALESCE(p.image_height, 0) AS image_height,
+                p.caption, p.created_at, p.edited_at,
+                p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
+                u.username, u.display_name, u.avatar_key, u.is_verified,
+                (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
+                (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
+         FROM posts p
+         JOIN users u ON u.id = p.user_id
+         WHERE ${matchClause} AND p.id < ?4
+         ORDER BY p.id DESC
+         LIMIT ?5`
+      : `SELECT p.id, p.user_id, p.image_key,
+                COALESCE(p.image_width, 0) AS image_width,
+                COALESCE(p.image_height, 0) AS image_height,
+                p.caption, p.created_at, p.edited_at,
+                p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
+                u.username, u.display_name, u.avatar_key, u.is_verified,
+                (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
+                (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
+         FROM posts p
+         JOIN users u ON u.id = p.user_id
+         WHERE ${matchClause}
+         ORDER BY p.id DESC
+         LIMIT ?4`;
+
+    const res = scanCursor
+      ? await env.DB.prepare(pageSql).bind(likeLower, likeCap, tag, scanCursor, batchLimit).all<ExploreMusicPostItem>()
+      : await env.DB.prepare(pageSql).bind(likeLower, likeCap, tag, batchLimit).all<ExploreMusicPostItem>();
+
+    const rows = res.results || [];
+    if (rows.length === 0) {
+      reachedEnd = true;
+      break;
+    }
+
+    for (const r of rows) {
+      if (!captionHasExactHashtag(r.caption, tag)) continue;
+      matchedPosts.push({
+        ...r,
+        id: Number(r.id),
+        user_id: Number(r.user_id),
+        image_width: Number(r.image_width) || 0,
+        image_height: Number(r.image_height) || 0,
+        likes_count: Number(r.likes_count) || 0,
+        comments_count: Number(r.comments_count) || 0,
+        is_verified: Boolean(Number(r.is_verified)),
+        avatar_key: r.avatar_key || '',
+        display_name: r.display_name || r.username,
+      });
+      if (matchedPosts.length >= safeLimit + 1) break;
+    }
+
+    const lastId = Number(rows[rows.length - 1].id);
+    if (!Number.isInteger(lastId) || lastId <= 1 || rows.length < batchLimit) {
+      reachedEnd = true;
+      break;
+    }
+    scanCursor = lastId;
+  }
+
+  const countRowsRes = await countPromise;
+  let totalCount = 0;
+  for (const r of countRowsRes.results || []) {
+    if (captionHasExactHashtag(r.caption, tag)) {
+      totalCount++;
+    }
+  }
+
+  const hasMore = matchedPosts.length > safeLimit || (!reachedEnd && matchedPosts.length === safeLimit);
+  const pagePosts = matchedPosts.slice(0, safeLimit);
+  await attachPostMedia(env, pagePosts);
+
+  const nextCursor = hasMore && pagePosts.length > 0 ? pagePosts[pagePosts.length - 1].id : null;
+  const coverImageKey = pagePosts.length > 0 ? pagePosts[0].image_key : '';
+
+  return {
+    tag,
+    posts: pagePosts,
+    total_count: Math.max(totalCount, pagePosts.length),
+    has_more: hasMore && nextCursor !== null,
+    next_cursor: nextCursor,
+    cover_image_key: coverImageKey,
+  };
 }

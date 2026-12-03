@@ -387,6 +387,50 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
   }, 200);
 }
 
+export async function handleDeleteAvatar(request: Request, env: Env): Promise<Response> {
+  const currentUser = await getUserFromRequest(env, request);
+  if (!currentUser) return jsonError('Необходима авторизация', 401);
+
+  const allowed = await consumeRateLimitAtomic(env, `avatar:del:${currentUser.id}`, 15, 60);
+  if (!allowed) {
+    return jsonError('Слишком много запросов. Подождите несколько секунд', 429);
+  }
+
+  const oldAvatarKey = typeof currentUser.avatar_key === 'string' ? currentUser.avatar_key.trim() : '';
+  if (!oldAvatarKey) {
+    return jsonResponse({ success: true, avatar_key: '' }, 200);
+  }
+
+  try {
+    await env.DB.prepare("UPDATE users SET avatar_key = '' WHERE id = ?")
+      .bind(currentUser.id)
+      .run();
+  } catch {
+    return jsonError('Ошибка удаления аватара', 500);
+  }
+
+  if (oldAvatarKey.startsWith('avatars/')) {
+    try {
+      await env.STORAGE.delete(oldAvatarKey);
+    } catch { }
+    try {
+      const edge = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
+      if (edge) {
+        for (const dl of ['0', '1']) {
+          try {
+            await edge.delete(`https://media-cache.photogram.internal/${encodeURIComponent(oldAvatarKey)}?dl=${dl}`);
+          } catch { }
+        }
+      }
+    } catch { }
+  }
+
+  return jsonResponse({
+    success: true,
+    avatar_key: '',
+  }, 200);
+}
+
 export async function handleSearchUsers(request: Request, env: Env): Promise<Response> {
   const currentUser = await getUserFromRequest(env, request);
   if (!currentUser) return jsonError('Необходима авторизация', 401);

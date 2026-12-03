@@ -155,12 +155,12 @@ export async function invalidateRecommendationCaches(opts?: { userId?: number; p
   const keysToDrop: string[] = [];
   if (opts?.userId && opts.userId > 0) {
     const uid = opts.userId;
-    keysToDrop.push(`feed:u:${uid}`, `explore:all:u:${uid}`, `recusers:u:${uid}`);
+    keysToDrop.push(`feed:v2:u:${uid}`, `explore:v2:all:u:${uid}`, `recusers:u:${uid}`);
   }
   if (opts?.postChanged) {
-    keysToDrop.push('explore:popular', 'explore:tags:10');
+    keysToDrop.push('explore:v2:popular', 'explore:tags:10');
     for (const k of memCache.keys()) {
-      if (k.startsWith('explore:tag:') || k.startsWith('feed:u:') || k.startsWith('explore:all:u:')) {
+      if (k.startsWith('explore:v2:tag:') || k.startsWith('feed:v2:u:') || k.startsWith('explore:v2:all:u:')) {
         keysToDrop.push(k);
       }
     }
@@ -189,11 +189,103 @@ function decodeCursor(rawCursor?: string | null): { offset: number; gen: string 
     const parsed = JSON.parse(atob(padded)) as { o?: unknown; g?: unknown };
     const o = Number(parsed?.o);
     const g = typeof parsed?.g === 'string' ? parsed.g.slice(0, 16) : '';
-    if (!Number.isInteger(o) || o < 0 || o > 300) return null;
+    if (!Number.isInteger(o) || o < 0 || o > 1000) return null;
     return { offset: o, gen: g };
   } catch {
     return null;
   }
+}
+
+function decodeArchiveCursor(rawCursor?: string | null): { beforeId: number } | null {
+  if (!rawCursor || typeof rawCursor !== 'string' || rawCursor.length > 64) return null;
+  if (!/^a:(\d{1,12})$/.test(rawCursor)) return null;
+  const id = Number(rawCursor.slice(2));
+  if (!Number.isInteger(id) || id < 0) return null;
+  return { beforeId: id };
+}
+
+function encodeArchiveCursor(beforeId: number): string {
+  return `a:${Math.max(0, Math.floor(beforeId))}`;
+}
+
+async function fetchArchiveTailIds(
+  env: Env,
+  viewerId: number,
+  beforeId: number,
+  excludeIds: Set<number>,
+  limit: number,
+  opts?: { excludeSelf?: boolean; tag?: string | null },
+): Promise<{ ids: number[]; hasMore: boolean; nextBeforeId: number | null }> {
+  const safeLimit = Math.max(1, Math.min(MAX_PAGE_SIZE, Math.floor(limit) || DEFAULT_PAGE_SIZE));
+  const batchSize = Math.max(safeLimit * 3, 80);
+  const excludeSelf = Boolean(opts?.excludeSelf);
+  const cleanTag = typeof opts?.tag === 'string' && opts.tag.trim() ? opts.tag.trim().toLowerCase() : '';
+
+  const collected: number[] = [];
+  let scanCursor = beforeId > 0 ? beforeId : 0;
+  let reachedDbEnd = false;
+
+  for (let iter = 0; iter < 8 && collected.length < safeLimit + 1; iter++) {
+    const conds: string[] = [
+      '(p.reports_count IS NULL OR p.reports_count < 5)',
+      'COALESCE(ui.is_hidden, 0) = 0',
+    ];
+    const params: unknown[] = [viewerId];
+
+    if (excludeSelf) {
+      conds.push('p.user_id != ?1');
+    }
+    if (cleanTag) {
+      params.push(cleanTag);
+      const tagPos = params.length;
+      conds.push(`EXISTS(SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND LOWER(pt.tag) = LOWER(?${tagPos}))`);
+    }
+    if (scanCursor > 0) {
+      params.push(scanCursor);
+      const curPos = params.length;
+      conds.push(`p.id < ?${curPos}`);
+    }
+    params.push(batchSize);
+    const limPos = params.length;
+
+    const sql = `SELECT p.id
+      FROM posts p
+      LEFT JOIN user_interactions ui ON ui.user_id = ?1 AND ui.post_id = p.id
+      WHERE ${conds.join(' AND ')}
+      ORDER BY p.id DESC
+      LIMIT ?${limPos}`;
+
+    const res = await env.DB.prepare(sql).bind(...params).all<{ id: number }>();
+    const rows = res.results || [];
+    if (rows.length === 0) {
+      reachedDbEnd = true;
+      break;
+    }
+
+    for (const r of rows) {
+      const pid = Number(r.id);
+      if (!Number.isInteger(pid) || pid <= 0) continue;
+      if (!excludeIds.has(pid)) {
+        collected.push(pid);
+        if (collected.length >= safeLimit + 1) break;
+      }
+    }
+
+    const lastRowId = Number(rows[rows.length - 1].id);
+    if (!Number.isInteger(lastRowId) || lastRowId <= 1 || rows.length < batchSize) {
+      reachedDbEnd = true;
+      break;
+    }
+    scanCursor = lastRowId;
+  }
+
+  const ids = collected.slice(0, safeLimit);
+  const hasMore = collected.length > safeLimit || (!reachedDbEnd && scanCursor > 1);
+  const nextBeforeId = ids.length > 0
+    ? ids[ids.length - 1]
+    : (hasMore && scanCursor > 0 ? scanCursor : null);
+
+  return { ids, hasMore, nextBeforeId };
 }
 
 function decodeRecentCursor(rawCursor?: string | null): number {
@@ -235,7 +327,8 @@ async function hydratePostsByIds(
             u.username, u.display_name, u.avatar_key, u.is_verified,
             COALESCE(pl.likes_count, 0) AS likes_count,
             COALESCE(pc.comments_count, 0) AS comments_count,
-            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = tp.id AND l.user_id = ?1) AS is_liked
+            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = tp.id AND l.user_id = ?1) AS is_liked,
+            EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ?1 AND f.following_id = tp.user_id) AS is_followed_author
      FROM target_posts tp
      JOIN users u ON u.id = tp.user_id
      LEFT JOIN post_likes pl ON pl.post_id = tp.id
@@ -272,7 +365,7 @@ async function hydratePostsByIds(
       comments_count: Number(p.comments_count) || 0,
       shares_count: Number(p.shares_count) || 0,
       is_liked: Boolean(p.is_liked),
-      is_followed_author: isFollowedMap ? isFollowedMap.has(id) : false,
+      is_followed_author: isFollowedMap ? isFollowedMap.has(id) : Boolean(p.is_followed_author),
       is_verified: Number(p.is_verified) === 1 ? 1 : 0,
     });
   }
@@ -294,11 +387,23 @@ async function runBatchChunked(env: Env, statements: any[]): Promise<void> {
 
 export function extractTagsFromCaption(caption: string): string[] {
   if (!caption) return [];
-  const text = caption.toLowerCase();
-  const rawMatches = text.match(/[#]?([a-zа-яё0-9_]{4,30})/gi) || [];
   const tags: string[] = [];
   const seen = new Set<string>();
 
+  const hashtagRe = /(^|[^a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_&/])#([a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_]{2,40})(?![a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_])/g;
+  let hm: RegExpExecArray | null;
+  while ((hm = hashtagRe.exec(caption)) !== null) {
+    const clean = hm[2].toLowerCase();
+    if (!/[a-zа-яёәіңғүұқөһ]/i.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      tags.push(clean);
+      if (tags.length >= 15) return tags;
+    }
+  }
+
+  const text = caption.toLowerCase();
+  const rawMatches = text.match(/[#]?([a-zа-яёәіңғүұқөһ0-9_]{4,30})/gi) || [];
   for (const m of rawMatches) {
     const clean = m.replace(/^#+/, '').trim();
     if (clean.length < 4 || clean.length > 30) continue;
@@ -307,7 +412,7 @@ export function extractTagsFromCaption(caption: string): string[] {
     if (!seen.has(clean)) {
       seen.add(clean);
       tags.push(clean);
-      if (tags.length >= 10) break;
+      if (tags.length >= 15) break;
     }
   }
   return tags;
@@ -482,7 +587,8 @@ function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCand
     const isVerified = Number(row.is_verified) === 1;
 
     const bayesianRate = (likes + comments * 2.0 + 0.5) / (totalImpressions + 10.0);
-    const gravity = 1.0 / (1.0 + Math.pow(ageHours / 18.0, 1.4));
+    const trendingGravity = 1.0 / (1.0 + Math.pow(ageHours / 18.0, 1.4));
+    const personalGravity = Math.max(0.18, 1.0 / (1.0 + Math.pow(ageHours / 72.0, 0.85)));
     const verifiedTieBreaker = isVerified ? 1.05 : 1.0;
 
     let seenPenalty = 1.0;
@@ -499,12 +605,12 @@ function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCand
     const personalSignal = authorAffinity * 2.4 + tagScore * 2.2 + Math.min(collabScore, 40.0) * 1.8;
     const hasPersonalSignal = viewerId > 0 && (Math.abs(authorAffinity) > 0.05 || Math.abs(tagScore) > 0.05 || collabScore > 0.05);
 
-    const personalScore = Math.max(0.01, (personalSignal + quality * 0.6 + 1.5)) * gravity * seenPenalty * verifiedTieBreaker;
-    const trendingScore = (quality + velocity + 0.5) * gravity * seenPenalty * verifiedTieBreaker;
+    const personalScore = Math.max(0.01, (personalSignal + quality * 0.6 + 1.5)) * personalGravity * seenPenalty * verifiedTieBreaker;
+    const trendingScore = (quality + velocity + 0.5) * trendingGravity * seenPenalty * verifiedTieBreaker;
     const isFreshExplore = ageHours < 48.0 && totalImpressions < 25;
     const explorationScore = isFreshExplore
       ? ((25.0 / (totalImpressions + 3.0)) + bayesianRate * 12.0 + (48.0 - ageHours) * 0.15) * seenPenalty * verifiedTieBreaker
-      : (1.0 / (totalImpressions + 5.0)) * gravity * seenPenalty;
+      : ((1.0 / (totalImpressions + 5.0)) * (recentImpressions === 0 ? 3.5 : 0.4) + bayesianRate * 4.0) * seenPenalty * verifiedTieBreaker;
 
     return {
       post: row,
@@ -573,63 +679,99 @@ function mixAndDiversify(
 
   const usedPostIds = new Set<number>();
   const authorCounts = new Map<number, number>();
-  const selected: RawCandidatePost[] = [];
+  const waveResults: RawCandidatePost[] = [];
 
-  function pickFromPool(pool: ScoredCandidate[], count: number, enforceAuthorCap: boolean): void {
+  function pickFromPool(
+    pool: ScoredCandidate[],
+    count: number,
+    capPerAuthor: number,
+    target: RawCandidatePost[],
+  ): number {
     let added = 0;
     for (const item of pool) {
-      if (added >= count || selected.length >= limit) break;
+      if (added >= count || waveResults.length + target.length >= limit) break;
       const pid = item.post.id;
       if (usedPostIds.has(pid)) continue;
       const uid = item.post.user_id;
       const currentCount = authorCounts.get(uid) || 0;
-      if (enforceAuthorCap && currentCount >= maxPerAuthor) continue;
+      if (currentCount >= capPerAuthor) continue;
       usedPostIds.add(pid);
       authorCounts.set(uid, currentCount + 1);
-      selected.push(item.post);
+      target.push(item.post);
       added++;
     }
+    return added;
   }
 
   const slotPattern: Array<'p' | 't' | 'e'> = hasUserHistory
     ? ['p', 'p', 't', 'p', 'e']
     : ['t', 'e', 't', 't', 'e'];
 
+  const firstWave: RawCandidatePost[] = [];
   let pLeft = personalTarget;
   let tLeft = trendingTarget;
   let eLeft = exploreTarget;
   let guard = 0;
 
-  while (selected.length < limit && (pLeft > 0 || tLeft > 0 || eLeft > 0) && guard < limit * 4) {
+  while (firstWave.length < limit && (pLeft > 0 || tLeft > 0 || eLeft > 0) && guard < limit * 4) {
     const slot = slotPattern[guard % slotPattern.length];
     guard++;
-    const before = selected.length;
     if (slot === 'p' && pLeft > 0) {
-      pickFromPool(personalPool, 1, true);
-      if (selected.length > before) pLeft--;
+      if (pickFromPool(personalPool, 1, maxPerAuthor, firstWave) > 0) pLeft--;
       else pLeft = 0;
     } else if (slot === 't' && tLeft > 0) {
-      pickFromPool(trendingPool, 1, true);
-      if (selected.length > before) tLeft--;
+      if (pickFromPool(trendingPool, 1, maxPerAuthor, firstWave) > 0) tLeft--;
       else tLeft = 0;
     } else if (slot === 'e' && eLeft > 0) {
-      pickFromPool(explorePool, 1, true);
-      if (selected.length > before) eLeft--;
+      if (pickFromPool(explorePool, 1, maxPerAuthor, firstWave) > 0) eLeft--;
       else eLeft = 0;
     }
   }
 
-  if (selected.length < limit) {
-    pickFromPool(personalPool, limit - selected.length, true);
+  if (firstWave.length < limit) {
+    pickFromPool(personalPool, limit - firstWave.length, maxPerAuthor, firstWave);
   }
-  if (selected.length < limit) {
-    pickFromPool(trendingPool, limit - selected.length, true);
+  if (firstWave.length < limit) {
+    pickFromPool(trendingPool, limit - firstWave.length, maxPerAuthor, firstWave);
   }
-  if (selected.length < limit) {
-    pickFromPool(explorePool, limit - selected.length, true);
+  if (firstWave.length < limit) {
+    pickFromPool(explorePool, limit - firstWave.length, maxPerAuthor, firstWave);
+  }
+  waveResults.push(...interleaveNoConsecutiveAuthors(firstWave));
+
+  const targetTotal = Math.min(limit, scored.length);
+  let relaxedCap = maxPerAuthor + 2;
+  while (waveResults.length < targetTotal) {
+    const wave: RawCandidatePost[] = [];
+    const remaining = targetTotal - waveResults.length;
+    let wGuard = 0;
+    let waveAdded = 0;
+    while (wave.length < remaining && wGuard < remaining * 4) {
+      const slot = slotPattern[wGuard % slotPattern.length];
+      wGuard++;
+      const pool = slot === 'p' ? personalPool : (slot === 't' ? trendingPool : explorePool);
+      const got = pickFromPool(pool, 1, relaxedCap, wave);
+      if (got > 0) {
+        waveAdded += got;
+      } else {
+        const fb =
+          pickFromPool(personalPool, 1, relaxedCap, wave) ||
+          pickFromPool(explorePool, 1, relaxedCap, wave) ||
+          pickFromPool(trendingPool, 1, relaxedCap, wave);
+        if (fb > 0) waveAdded += fb;
+        else break;
+      }
+    }
+    if (waveAdded === 0) {
+      if (relaxedCap === Number.MAX_SAFE_INTEGER) break;
+      relaxedCap = Number.MAX_SAFE_INTEGER;
+      continue;
+    }
+    waveResults.push(...interleaveNoConsecutiveAuthors(wave));
+    relaxedCap = relaxedCap >= targetTotal ? Number.MAX_SAFE_INTEGER : relaxedCap + 2;
   }
 
-  return interleaveNoConsecutiveAuthors(selected);
+  return waveResults;
 }
 
 async function fetchScoredCandidates(
@@ -784,8 +926,61 @@ export interface FeedPageSliceResult {
   has_more: boolean;
 }
 
+async function sliceRankedWithArchive(
+  env: Env,
+  viewerId: number,
+  rankedIds: number[],
+  gen: string,
+  safeLimit: number,
+  cursor: string | null | undefined,
+  opts?: { excludeSelf?: boolean; tag?: string | null },
+): Promise<{ ids: number[]; nextCursor: string | null; hasMore: boolean }> {
+  const excludeSet = new Set<number>(rankedIds);
+  const archiveCursor = decodeArchiveCursor(cursor);
+  if (archiveCursor) {
+    const tail = await fetchArchiveTailIds(env, viewerId, archiveCursor.beforeId, excludeSet, safeLimit, opts);
+    return {
+      ids: tail.ids,
+      hasMore: tail.hasMore && tail.nextBeforeId !== null,
+      nextCursor: tail.hasMore && tail.nextBeforeId !== null ? encodeArchiveCursor(tail.nextBeforeId) : null,
+    };
+  }
+
+  const decoded = decodeCursor(cursor);
+  const offset = decoded ? decoded.offset : 0;
+  const sliceIds = rankedIds.slice(offset, offset + safeLimit);
+  const nextOffset = offset + sliceIds.length;
+
+  if (nextOffset < rankedIds.length) {
+    return {
+      ids: sliceIds,
+      hasMore: true,
+      nextCursor: encodeCursor(nextOffset, gen),
+    };
+  }
+
+  const remainingSlots = safeLimit - sliceIds.length;
+  if (remainingSlots > 0) {
+    const tail = await fetchArchiveTailIds(env, viewerId, 0, excludeSet, remainingSlots, opts);
+    const mergedIds = sliceIds.concat(tail.ids);
+    return {
+      ids: mergedIds,
+      hasMore: tail.hasMore && tail.nextBeforeId !== null,
+      nextCursor: tail.hasMore && tail.nextBeforeId !== null ? encodeArchiveCursor(tail.nextBeforeId) : null,
+    };
+  }
+
+  const probe = await fetchArchiveTailIds(env, viewerId, 0, excludeSet, 1, opts);
+  const hasArchive = probe.ids.length > 0;
+  return {
+    ids: sliceIds,
+    hasMore: hasArchive,
+    nextCursor: hasArchive ? encodeArchiveCursor(0) : null,
+  };
+}
+
 async function computeFeedRankedIds(env: Env, viewerId: number): Promise<FeedRankCacheValue> {
-  const cacheKey = `feed:u:${viewerId}`;
+  const cacheKey = `feed:v2:u:${viewerId}`;
   const cached = await recCacheGet<FeedRankCacheValue>(cacheKey);
   if (cached) return cached;
 
@@ -800,7 +995,7 @@ async function computeFeedRankedIds(env: Env, viewerId: number): Promise<FeedRan
          JOIN follows f ON f.follower_id = ?1 AND f.following_id = p.user_id
          WHERE (p.reports_count IS NULL OR p.reports_count < 5)
          ORDER BY p.created_at DESC
-         LIMIT 150
+         LIMIT 200
        )
        SELECT cf.id,
               COALESCE(CASE WHEN ui.last_seen_at >= NOW() - INTERVAL '14 days' THEN ui.impressions ELSE 0 END, 0) AS recent_impressions,
@@ -819,7 +1014,7 @@ async function computeFeedRankedIds(env: Env, viewerId: number): Promise<FeedRan
          CASE WHEN COALESCE(CASE WHEN ui.last_seen_at >= NOW() - INTERVAL '14 days' THEN ui.impressions ELSE 0 END, 0) = 0 THEN 0 ELSE 1 END,
          sort_rank DESC,
          cf.created_at DESC
-       LIMIT 60`
+       LIMIT 80`
     ).bind(viewerId).all<{ id: number; recent_impressions: number }>();
 
     if (followedRows.results) {
@@ -836,7 +1031,7 @@ async function computeFeedRankedIds(env: Env, viewerId: number): Promise<FeedRan
     const rawCandidates = await fetchScoredCandidates(env, viewerId, true);
     const filteredCandidates = rawCandidates.filter(c => !followedIdSet.has(c.id));
     const scored = scoreCandidates(filteredCandidates, viewerId);
-    const mixed = mixAndDiversify(scored, viewerId, 100, 2);
+    const mixed = mixAndDiversify(scored, viewerId, 160, 2);
     suggestedIds = mixed.map(p => Number(p.id)).filter(id => id > 0);
   } catch { }
 
@@ -865,28 +1060,24 @@ export async function getPersonalizedFeed(
 
   const followedCount = ranked.followedIds.length;
   const combinedIds = [...ranked.followedIds, ...ranked.suggestedIds];
-  const firstSliceIds = combinedIds.slice(0, safeLimit);
+  const page = await sliceRankedWithArchive(env, viewerId, combinedIds, ranked.gen, safeLimit, null, { excludeSelf: true });
   const followedSet = new Set(ranked.followedIds);
-  const hydrated = await hydratePostsByIds(env, firstSliceIds, viewerId, followedSet);
+  const hydrated = await hydratePostsByIds(env, page.ids, viewerId);
 
   const followedPosts: FeedPost[] = [];
   const suggestedPosts: FeedPost[] = [];
   for (const post of hydrated) {
-    if (followedSet.has(post.id)) followedPosts.push(post);
+    if (followedSet.has(post.id) || post.is_followed_author) followedPosts.push(post);
     else suggestedPosts.push(post);
   }
-
-  const nextOffset = firstSliceIds.length;
-  const hasMore = nextOffset < combinedIds.length;
-  const nextCursor = hasMore ? encodeCursor(nextOffset, ranked.gen) : null;
 
   return {
     followedPosts,
     suggestedPosts,
     allCaughtUp: ranked.allCaughtUp && followedPosts.length >= followedCount,
     recommendedUsers,
-    nextCursor,
-    hasMore,
+    nextCursor: page.nextCursor,
+    hasMore: page.hasMore,
   };
 }
 
@@ -899,20 +1090,15 @@ export async function getPersonalizedFeedPage(
   await ensureTagsBackfilled(env);
   const safeLimit = Math.max(1, Math.min(MAX_PAGE_SIZE, Number(pageSize) || DEFAULT_PAGE_SIZE));
   const ranked = await computeFeedRankedIds(env, viewerId);
-  const decoded = decodeCursor(cursor);
-  const offset = decoded ? decoded.offset : 0;
 
   const combinedIds = [...ranked.followedIds, ...ranked.suggestedIds];
-  const sliceIds = combinedIds.slice(offset, offset + safeLimit);
-  const followedSet = new Set(ranked.followedIds);
-  const posts = await hydratePostsByIds(env, sliceIds, viewerId, followedSet);
+  const page = await sliceRankedWithArchive(env, viewerId, combinedIds, ranked.gen, safeLimit, cursor, { excludeSelf: true });
+  const posts = await hydratePostsByIds(env, page.ids, viewerId);
 
-  const nextOffset = offset + sliceIds.length;
-  const hasMore = sliceIds.length > 0 && nextOffset < combinedIds.length;
   return {
     posts,
-    next_cursor: hasMore ? encodeCursor(nextOffset, ranked.gen) : null,
-    has_more: hasMore,
+    next_cursor: page.nextCursor,
+    has_more: page.hasMore,
   };
 }
 
@@ -933,25 +1119,23 @@ export async function getPersonalizedExplore(
 
   try {
     if (cleanFilter === 'all') {
-      const cacheKey = `explore:all:u:${viewerId}`;
+      const cacheKey = `explore:v2:all:u:${viewerId}`;
       let ranked = await recCacheGet<RankedListCacheValue>(cacheKey);
       if (!ranked) {
         const rawCandidates = await fetchScoredCandidates(env, viewerId, false);
         const scored = scoreCandidates(rawCandidates, viewerId);
-        const mixed = mixAndDiversify(scored, viewerId, 120, 2);
+        const mixed = mixAndDiversify(scored, viewerId, 160, 2);
         ranked = {
-          items: mixed.map((p, idx) => ({ id: Number(p.id), score: 120 - idx })),
+          items: mixed.map((p, idx) => ({ id: Number(p.id), score: 160 - idx })),
           gen: Date.now().toString(36),
         };
         await recCacheSet(cacheKey, ranked, TTL_PERSONAL_MS);
       }
-      const decoded = decodeCursor(cursor);
-      const offset = decoded ? decoded.offset : 0;
-      const sliceIds = ranked.items.slice(offset, offset + safeLimit).map(it => it.id);
-      posts = await hydratePostsByIds(env, sliceIds, viewerId);
-      const nextOffset = offset + sliceIds.length;
-      hasMore = sliceIds.length > 0 && nextOffset < ranked.items.length;
-      nextCursor = hasMore ? encodeCursor(nextOffset, ranked.gen) : null;
+      const rankedIds = ranked.items.map(it => it.id);
+      const page = await sliceRankedWithArchive(env, viewerId, rankedIds, ranked.gen, safeLimit, cursor);
+      posts = await hydratePostsByIds(env, page.ids, viewerId);
+      hasMore = page.hasMore;
+      nextCursor = page.nextCursor;
     } else if (cleanFilter === 'recent') {
       const beforeId = decodeRecentCursor(cursor);
       const fetchLimit = safeLimit + 1;
@@ -1055,7 +1239,7 @@ export async function getPersonalizedExplore(
       })));
       nextCursor = hasMore && posts.length > 0 ? `r:${posts[posts.length - 1].id}` : null;
     } else if (cleanFilter === 'popular') {
-      const cacheKey = 'explore:popular';
+      const cacheKey = 'explore:v2:popular';
       let ranked = await recCacheGet<RankedListCacheValue>(cacheKey);
       if (!ranked) {
         const postRows = await env.DB.prepare(
@@ -1110,15 +1294,13 @@ export async function getPersonalizedExplore(
         };
         await recCacheSet(cacheKey, ranked, TTL_POPULAR_MS);
       }
-      const decoded = decodeCursor(cursor);
-      const offset = decoded ? decoded.offset : 0;
-      const sliceIds = ranked.items.slice(offset, offset + safeLimit).map(it => it.id);
-      posts = await hydratePostsByIds(env, sliceIds, viewerId);
-      const nextOffset = offset + sliceIds.length;
-      hasMore = sliceIds.length > 0 && nextOffset < ranked.items.length;
-      nextCursor = hasMore ? encodeCursor(nextOffset, ranked.gen) : null;
+      const rankedIds = ranked.items.map(it => it.id);
+      const page = await sliceRankedWithArchive(env, viewerId, rankedIds, ranked.gen, safeLimit, cursor);
+      posts = await hydratePostsByIds(env, page.ids, viewerId);
+      hasMore = page.hasMore;
+      nextCursor = page.nextCursor;
     } else {
-      const cacheKey = `explore:tag:${cleanFilter.slice(0, 32)}`;
+      const cacheKey = `explore:v2:tag:${cleanFilter.slice(0, 32)}`;
       let ranked = await recCacheGet<RankedListCacheValue>(cacheKey);
       if (!ranked) {
         const postRows = await env.DB.prepare(
@@ -1157,13 +1339,11 @@ export async function getPersonalizedExplore(
         };
         await recCacheSet(cacheKey, ranked, TTL_POPULAR_MS);
       }
-      const decoded = decodeCursor(cursor);
-      const offset = decoded ? decoded.offset : 0;
-      const sliceIds = ranked.items.slice(offset, offset + safeLimit).map(it => it.id);
-      posts = await hydratePostsByIds(env, sliceIds, viewerId);
-      const nextOffset = offset + sliceIds.length;
-      hasMore = sliceIds.length > 0 && nextOffset < ranked.items.length;
-      nextCursor = hasMore ? encodeCursor(nextOffset, ranked.gen) : null;
+      const rankedIds = ranked.items.map(it => it.id);
+      const page = await sliceRankedWithArchive(env, viewerId, rankedIds, ranked.gen, safeLimit, cursor, { tag: cleanFilter });
+      posts = await hydratePostsByIds(env, page.ids, viewerId);
+      hasMore = page.hasMore;
+      nextCursor = page.nextCursor;
     }
   } catch { }
 

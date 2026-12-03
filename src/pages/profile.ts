@@ -8,6 +8,7 @@ import { ProfileData, SavedAccountItem } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, POST_SOUND_ON_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { SEND_COMMENT_ICON, COMMENT_HEART_ICON, REPLY_CHEVRON_ICON, REPLY_ARROW_ICON, PIN_COMMENT_ICON, DELETE_COMMENT_ICON, AUTHOR_HEART_MINI_ICON } from './commentsModal';
+import { GIF_BUTTON_ICON } from './gifPicker';
 import { SHARE_ICON, renderShareSheetHtml, renderShareSheetScript } from './share';
 import { renderAccountSwitcherSheetHtml, renderAccountSwitcherSheetScript } from './accountlist';
 import { Translations } from '../languages/types';
@@ -167,20 +168,24 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
         <button class="post-view-back-btn" id="closeViewPostBtn" type="button" aria-label="${escapeHtml(t.common.close)}">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
         </button>
-        <a id="viewPostAuthorLink" href="/u/${usernameSafe}" class="post-view-author-link">
-          <div class="post-view-header-avatar" id="viewPostAuthorAvatar">${avatarHtml}</div>
+        <div class="post-view-author-link">
+          <a id="viewPostAuthorAvatarLink" href="/u/${usernameSafe}" class="post-view-author-avatar-link">
+            <div class="post-view-header-avatar" id="viewPostAuthorAvatar">${avatarHtml}</div>
+          </a>
           <div class="post-view-author-col">
-            <span class="post-view-header-author" id="viewPostAuthorName">${usernameSafe}</span>
-            <span class="post-header-music" id="viewPostMusicSubtitle" style="display:none;">
+            <a id="viewPostAuthorLink" href="/u/${usernameSafe}" class="post-view-author-name-link">
+              <span class="post-view-header-author" id="viewPostAuthorName">${usernameSafe}</span>
+            </a>
+            <a href="/explore" class="post-header-music post-header-music-link" id="viewPostMusicSubtitle" style="display:none;">
               <img class="post-header-music-cover" id="viewPostMusicCover" src="" alt="" style="display:none;">
               <span class="post-header-music-icon" id="viewPostMusicIcon">${POST_MUSIC_MINI_ICON}</span>
               <span class="post-header-music-marquee" id="viewPostMusicMarquee">
                 <span class="post-header-music-track" id="viewPostMusicText"></span>
               </span>
               <span class="post-music-source">iTunes</span>
-            </span>
+            </a>
           </div>
-        </a>
+        </div>
         <div class="post-view-header-actions">
           <button class="post-more-btn" id="viewPostMoreBtn" type="button" data-post-more-img="" data-post-more-id="" data-post-more-user="" data-post-more-owner="0" data-post-more-delete="0" aria-label="${escapeHtml(t.post.moreOptions)}" title="${escapeHtml(t.post.moreOptions)}">${MORE_DOTS_ICON}</button>
         </div>
@@ -232,6 +237,7 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
       </div>
       <div class="comment-input-form" id="viewPostCommentForm">
         <div class="comment-input pg-ce-input" id="viewPostCommentInput" contenteditable="plaintext-only" role="textbox" aria-multiline="false" inputmode="text" enterkeyhint="send" data-placeholder="${escapeHtml(t.comments.inputPlaceholder)}" data-maxlength="500" aria-label="${escapeHtml(t.comments.inputPlaceholder)}"></div>
+        <button type="button" class="comment-gif-btn" id="viewPostCommentGifBtn" aria-label="${escapeHtml(t.gif.buttonLabel)}" title="${escapeHtml(t.gif.buttonLabel)}">${GIF_BUTTON_ICON}</button>
         <button type="button" class="comment-submit-btn" id="viewPostCommentSubmitBtn" aria-label="${escapeHtml(t.comments.send)}" title="${escapeHtml(t.comments.send)}" disabled>${SEND_COMMENT_ICON}</button>
       </div>
     </div>
@@ -361,6 +367,7 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   var viewReplyBarText = document.getElementById('viewPostReplyBarText');
   var viewReplyCancelBtn = document.getElementById('viewPostReplyCancelBtn');
   var viewAuthorLink = document.getElementById('viewPostAuthorLink');
+  var viewAuthorAvatarLink = document.getElementById('viewPostAuthorAvatarLink');
   var viewAuthorAvatar = document.getElementById('viewPostAuthorAvatar');
   var viewAuthorName = document.getElementById('viewPostAuthorName');
   var openDeleteBtn = document.getElementById('openDeletePostModalBtn');
@@ -392,7 +399,9 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   }
 
   function updateAuthorHeader(username, avatarKey, isVerified) {
-    if (viewAuthorLink) viewAuthorLink.href = '/u/' + encodeURIComponent(username);
+    var authorHref = '/u/' + encodeURIComponent(username);
+    if (viewAuthorLink) viewAuthorLink.href = authorHref;
+    if (viewAuthorAvatarLink) viewAuthorAvatarLink.href = authorHref;
     if (viewAuthorName) {
       var badge = (Number(isVerified) === 1 && window.renderVerifiedBadge) ? window.renderVerifiedBadge(13.5) : '';
       viewAuthorName.innerHTML = escapeHtmlClient(username) + badge;
@@ -768,14 +777,19 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     var isPinned = !isReply && Boolean(c.is_pinned);
     var canPin = !isReply && Boolean(c.can_pin);
     var canDelete = Boolean(c.can_delete);
+    var gifUrl = window.pgParseGifComment ? window.pgParseGifComment(c.content) : null;
+    var bodyHtml = gifUrl
+      ? '<div><a href="/u/' + encodeURIComponent(c.username) + '" class="comment-author-name">' + escapeHtmlClient(c.username) + badge + '</a></div>' +
+        '<div class="comment-gif-wrap"><img class="comment-gif-img" src="' + escapeHtmlClient(gifUrl) + '" alt="GIF" loading="lazy" decoding="async"></div>'
+      : '<div>' +
+          '<a href="/u/' + encodeURIComponent(c.username) + '" class="comment-author-name">' + escapeHtmlClient(c.username) + badge + '</a>' +
+          '<span class="comment-text">' + renderMentions(c.content) + '</span>' +
+        '</div>';
     return '<div class="comment-item' + (isReply ? ' is-reply' : '') + '" id="commentItem_' + c.id + '" data-comment-id="' + c.id + '" data-comment-parent-id="' + (isReply ? rootId : 0) + '" data-can-pin="' + (canPin ? '1' : '0') + '" data-can-delete="' + (canDelete ? '1' : '0') + '" data-is-pinned="' + (isPinned ? '1' : '0') + '">' +
       '<a href="/u/' + encodeURIComponent(c.username) + '" class="comment-avatar' + (isReply ? ' is-reply-avatar' : '') + '">' + avatarHtml + '</a>' +
       '<div class="comment-content-wrap">' +
         (isPinned ? renderPinnedBadgeHtml() : '') +
-        '<div>' +
-          '<a href="/u/' + encodeURIComponent(c.username) + '" class="comment-author-name">' + escapeHtmlClient(c.username) + badge + '</a>' +
-          '<span class="comment-text">' + renderMentions(c.content) + '</span>' +
-        '</div>' +
+        bodyHtml +
         '<div class="comment-meta">' +
           '<span class="comment-time">' + timeTxt + '</span>' +
           replyBtn +
@@ -1007,8 +1021,9 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   function formatCaptionHtml(caption) {
     if (!caption) return '';
     var safe = escapeHtmlClient(caption);
-    safe = safe.replace(/(^|[^&])#([a-zA-Zа-яА-ЯёЁ0-9_]{2,30})/g, function(match, pre, tag) {
-      return pre + '<a href="/explore?tag=' + encodeURIComponent(tag.toLowerCase()) + '" class="caption-hashtag">#' + tag + '</a>';
+    safe = safe.replace(/(^|[^a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_&\\/])#([a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_]{2,40})(?![a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_])/g, function(match, pre, tag) {
+      if (!/[a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]/.test(tag)) return match;
+      return pre + '<a href="/exploretag?tag=' + encodeURIComponent(tag.toLowerCase()) + '" class="caption-hashtag">#' + tag + '</a>';
     });
     return safe.replace(/@([a-z0-9._]{3,24})/gi, '<a href="/u/$1" class="mention-link">@$1</a>');
   }
@@ -1365,7 +1380,10 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     var mStart = btn.dataset.musicStart !== undefined && btn.dataset.musicStart !== '' ? Number(btn.dataset.musicStart) : null;
     var mEnd = btn.dataset.musicEnd !== undefined && btn.dataset.musicEnd !== '' ? Number(btn.dataset.musicEnd) : null;
     if (mId && mTitle) {
-      if (viewMusicSubtitle) viewMusicSubtitle.style.display = 'flex';
+      if (viewMusicSubtitle) {
+        viewMusicSubtitle.style.display = 'flex';
+        viewMusicSubtitle.setAttribute('href', '/exploremusic?trackId=' + encodeURIComponent(mId));
+      }
       var viewCoverId = (mCover && /^[0-9]{1,18}$/.test(mCover))
         ? mCover
         : (/^[0-9]{1,18}$/.test(mId) ? mId : '');
@@ -1523,9 +1541,9 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     });
   });
 
-  var viewPostAuthorLinkEl = document.getElementById('viewPostAuthorLink');
-  if (viewPostAuthorLinkEl) {
-    viewPostAuthorLinkEl.addEventListener('click', function(e) {
+  function bindViewAuthorClick(el) {
+    if (!el) return;
+    el.addEventListener('click', function(e) {
       chatReturnTarget = '';
       try { sessionStorage.removeItem('pg_dm_post_return'); } catch (se) {}
       try {
@@ -1535,6 +1553,14 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
           closePostView(false);
         }
       } catch (ue) {}
+    });
+  }
+  bindViewAuthorClick(document.getElementById('viewPostAuthorLink'));
+  bindViewAuthorClick(document.getElementById('viewPostAuthorAvatarLink'));
+  if (viewMusicSubtitle) {
+    viewMusicSubtitle.addEventListener('click', function() {
+      chatReturnTarget = '';
+      try { sessionStorage.removeItem('pg_dm_post_return'); } catch (se) {}
     });
   }
 
@@ -1686,11 +1712,12 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     });
   }
 
-  async function submitProfileComment(e) {
+  async function submitProfileComment(e, gifUrl) {
     if (e && e.preventDefault) e.preventDefault();
     if (!activePostId || isSubmittingComment) return;
+    var isGif = Boolean(gifUrl && window.pgIsValidKlipyUrl && window.pgIsValidKlipyUrl(gifUrl));
     var text = viewCommentInput ? (viewCommentInput.value || '').trim() : '';
-    if (!text || text.length > 500) return;
+    if (!isGif && (!text || text.length > 500)) return;
 
     isSubmittingComment = true;
     if (viewCommentSubmitBtn) {
@@ -1699,7 +1726,9 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     }
 
     try {
-      var reqPayload = { post_id: parseInt(activePostId, 10), content: text };
+      var reqPayload = isGif
+        ? { post_id: parseInt(activePostId, 10), gif_url: gifUrl }
+        : { post_id: parseInt(activePostId, 10), content: text };
       if (replyingTo && replyingTo.rootId) {
         reqPayload.parent_id = replyingTo.rootId;
       }
@@ -1710,9 +1739,9 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
       });
       var data = await res.json();
       if (res.ok && data.success) {
-        if (viewCommentInput) viewCommentInput.value = '';
+        if (!isGif && viewCommentInput) viewCommentInput.value = '';
         cancelReplyMode();
-        if (viewCommentSubmitBtn) viewCommentSubmitBtn.classList.remove('active');
+        if (!isGif && viewCommentSubmitBtn) viewCommentSubmitBtn.classList.remove('active');
 
         var emptyEl = viewCommentsList.querySelector('.comment-empty-text');
         if (emptyEl) emptyEl.remove();
@@ -1779,7 +1808,18 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   }
 
   if (viewCommentSubmitBtn) {
-    viewCommentSubmitBtn.addEventListener('click', submitProfileComment);
+    viewCommentSubmitBtn.addEventListener('click', function(ev) { submitProfileComment(ev, null); });
+  }
+  var viewCommentGifBtn = document.getElementById('viewPostCommentGifBtn');
+  if (viewCommentGifBtn) {
+    viewCommentGifBtn.addEventListener('click', function() {
+      if (!activePostId || isSubmittingComment || !window.openGifPicker) return;
+      window.openGifPicker({
+        onSelect: function(gif) {
+          if (gif && gif.url) submitProfileComment(null, gif.url);
+        }
+      });
+    });
   }
 
   if (viewCommentsList) {

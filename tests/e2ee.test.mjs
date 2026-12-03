@@ -710,6 +710,19 @@ clientsToClose.push(bobDev3);
 const bobDev3Id = await bobDev3.ensureInitialized();
 assert.strictEqual((await bobDev3.getDeviceStatus()).approvalStatus, 'pending');
 
+let cooldownRejected = false;
+try {
+  await bobDev3.recoverLostDevice('StrongPass456!');
+} catch (e) {
+  cooldownRejected = e && e.code === 'NEW_DEVICE_COOLDOWN';
+}
+assert.strictEqual(cooldownRejected, true, 'Fresh session (<1h) MUST be blocked from lost-device recovery');
+const bobDevsDuringCooldown = sqlite.prepare('SELECT device_id FROM e2ee_devices WHERE user_id = ?').all(bobAcc.userId);
+assert.ok(bobDevsDuringCooldown.length >= 2, 'Cooldown rejection must not delete existing devices');
+
+const bobToken3Hash = nodeCrypto.createHash('sha256').update(bobToken3).digest('hex');
+sqlite.prepare("UPDATE sessions SET created_at = datetime('now', '-61 minutes') WHERE token_hash = ?").run(bobToken3Hash);
+
 let wrongPwRejected = false;
 try {
   await bobDev3.recoverLostDevice('WrongPassword999!');

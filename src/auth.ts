@@ -17,6 +17,7 @@ const SALT_BYTES = 16;
 const HASH_BITS = 256;
 const SESSION_TOKEN_BYTES = 32;
 const SESSION_MAX_AGE = 2_592_000;
+export const NEW_DEVICE_ACTION_COOLDOWN_SECONDS = 3600;
 const USERNAME_RE = /^[a-z0-9_]{3,24}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LEN = 8;
@@ -56,6 +57,77 @@ export async function getSessionHashFromRequest(request: Request): Promise<strin
   const raw = parseCookie(cookieHeader, 'session');
   if (!raw || !TOKEN_HEX_RE.test(raw)) return null;
   return sha256(raw);
+}
+
+function parseSessionTimestampMs(raw: unknown): number | null {
+  if (raw instanceof Date) {
+    const ms = raw.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const normalized = trimmed.includes('T')
+    ? (/[zZ]|[+-]\d{2}:?\d{2}$/.test(trimmed) ? trimmed : `${trimmed}Z`)
+    : `${trimmed.replace(' ', 'T')}Z`;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export type NewDeviceCooldownResult =
+  | { allowed: true }
+  | { allowed: false; remainingSeconds: number; remainingMinutes: number };
+
+export async function checkNewDeviceSessionCooldown(
+  env: Env,
+  request: Request,
+  userId: number,
+): Promise<NewDeviceCooldownResult> {
+  const tokenHash = await getSessionHashFromRequest(request);
+  if (!tokenHash) {
+    return {
+      allowed: false,
+      remainingSeconds: NEW_DEVICE_ACTION_COOLDOWN_SECONDS,
+      remainingMinutes: Math.ceil(NEW_DEVICE_ACTION_COOLDOWN_SECONDS / 60),
+    };
+  }
+  const row = await env.DB.prepare(
+    'SELECT created_at FROM sessions WHERE token_hash = ? AND user_id = ?',
+  )
+    .bind(tokenHash, userId)
+    .first<{ created_at?: string | Date | null }>();
+  const createdMs = parseSessionTimestampMs(row?.created_at);
+  if (createdMs === null) {
+    return {
+      allowed: false,
+      remainingSeconds: NEW_DEVICE_ACTION_COOLDOWN_SECONDS,
+      remainingMinutes: Math.ceil(NEW_DEVICE_ACTION_COOLDOWN_SECONDS / 60),
+    };
+  }
+  const elapsedSeconds = Math.floor((Date.now() - createdMs) / 1000);
+  if (elapsedSeconds >= NEW_DEVICE_ACTION_COOLDOWN_SECONDS) {
+    return { allowed: true };
+  }
+  const remainingSeconds = Math.max(1, NEW_DEVICE_ACTION_COOLDOWN_SECONDS - Math.max(0, elapsedSeconds));
+  const remainingMinutes = Math.max(1, Math.ceil(remainingSeconds / 60));
+  return { allowed: false, remainingSeconds, remainingMinutes };
+}
+
+export function newDeviceCooldownResponse(
+  message: string,
+  remainingSeconds: number,
+  remainingMinutes: number,
+): Response {
+  return jsonResponse(
+    {
+      error: message,
+      code: 'NEW_DEVICE_COOLDOWN',
+      retry_after_seconds: remainingSeconds,
+      remaining_minutes: remainingMinutes,
+    },
+    403,
+    { 'Retry-After': String(remainingSeconds) },
+  );
 }
 
 function jsonResponse(
@@ -293,9 +365,10 @@ async function createSession(env: Env, userId: number): Promise<string> {
   } catch {}
   const raw = hex(crypto.getRandomValues(new Uint8Array(SESSION_TOKEN_BYTES)));
   const tokenHash = await sha256(raw);
+  const nowIso = new Date().toISOString();
   const expiresAt = new Date(Date.now() + SESSION_MAX_AGE * 1000).toISOString();
-  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
-    .bind(tokenHash, userId, expiresAt)
+  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+    .bind(tokenHash, userId, expiresAt, nowIso)
     .run();
   return raw;
 }
@@ -619,6 +692,15 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     return jsonError(t.auth.errTooManyPwChangeAttempts(remainingMinutes), 429);
   }
 
+  const cooldown = await checkNewDeviceSessionCooldown(env, request, currentUser.id);
+  if (!cooldown.allowed) {
+    return newDeviceCooldownResponse(
+      t.auth.errNewDeviceCooldown(cooldown.remainingMinutes),
+      cooldown.remainingSeconds,
+      cooldown.remainingMinutes,
+    );
+  }
+
   const parsed = await readJsonWithLimit<{
     current_password?: unknown;
     new_password?: unknown;
@@ -824,6 +906,15 @@ export async function handleDeleteAccount(request: Request, env: Env): Promise<R
   const ipAllowed = await consumeRateLimitAtomic(env, `delacc:ip:${getClientIp(request) || 'unknown'}`, 10, 900);
   if (!ipAllowed) {
     return jsonError(t.auth.errDeleteAccountRateLimit, 429);
+  }
+
+  const cooldown = await checkNewDeviceSessionCooldown(env, request, currentUser.id);
+  if (!cooldown.allowed) {
+    return newDeviceCooldownResponse(
+      t.auth.errNewDeviceCooldown(cooldown.remainingMinutes),
+      cooldown.remainingSeconds,
+      cooldown.remainingMinutes,
+    );
   }
 
   const parsed = await readJsonWithLimit<{ password?: unknown }>(request, 4096);

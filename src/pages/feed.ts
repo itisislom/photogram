@@ -51,9 +51,13 @@ function formatFullDate(dateStr: string, t: Translations): string {
 function formatCaptionWithHashtags(caption: string): string {
   if (!caption) return '';
   const escaped = escapeHtml(caption);
-  return escaped.replace(/(^|[^&])#([a-zA-Zа-яА-ЯёЁ0-9_]{2,30})/g, (_match, pre, tag) => {
-    return `${pre}<a href="/explore?tag=${encodeURIComponent(tag.toLowerCase())}" class="caption-hashtag">#${tag}</a>`;
-  });
+  return escaped.replace(
+    /(^|[^a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_&/])#([a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_]{2,40})(?![a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_])/g,
+    (match, pre, tag) => {
+      if (!/[a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]/.test(tag)) return match;
+      return `${pre}<a href="/exploretag?tag=${encodeURIComponent(tag.toLowerCase())}" class="caption-hashtag">#${tag}</a>`;
+    },
+  );
 }
 
 function formatPostAspectStyle(w?: number, h?: number): string {
@@ -101,7 +105,7 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
     ? `<img class="post-header-music-cover" src="/api/itunes/cover/${encodeURIComponent(musicCoverId)}" alt="" loading="lazy">`
     : `<span class="post-header-music-icon">${POST_MUSIC_MINI_ICON}</span>`;
   const musicSubtitleHtml = hasMusic
-    ? `<span class="post-header-music">${musicCoverHtml}<span class="post-header-music-marquee"><span class="post-header-music-track">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span><span class="post-music-source">iTunes</span></span>`
+    ? `<a href="/exploremusic?trackId=${encodeURIComponent(String(p.music_id || ''))}" class="post-header-music post-header-music-link">${musicCoverHtml}<span class="post-header-music-marquee"><span class="post-header-music-track">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span><span class="post-music-source">iTunes</span></a>`
     : '';
   const musicSoundBtnHtml = hasMusic
     ? `<button type="button" class="post-music-sound-btn post-music-sound-corner is-muted" data-music-toggle-post="${p.id}" data-music-id="${escapeHtml(p.music_id || '')}" data-music-title="${escapeHtml(p.music_title || '')}" data-music-artist="${escapeHtml(p.music_artist || '')}" data-music-cover="${escapeHtml(p.music_cover || '')}" data-music-start="${p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : ''}" data-music-end="${p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : ''}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button>`
@@ -110,17 +114,19 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
   return `
   <article class="feed-card" data-post-id="${p.id}" data-author-id="${p.user_id}"${hasMusic ? ` data-music-id="${escapeHtml(p.music_id || '')}" data-music-title="${escapeHtml(p.music_title || '')}" data-music-artist="${escapeHtml(p.music_artist || '')}" data-music-cover="${escapeHtml(p.music_cover || '')}" data-music-start="${p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : ''}" data-music-end="${p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : ''}"` : ''}>
     <header class="feed-card-header">
-      <a href="/u/${encodeURIComponent(p.username)}" class="feed-card-author">
-        <div class="feed-card-avatar">${avatarHtml}</div>
+      <div class="feed-card-author">
+        <a href="/u/${encodeURIComponent(p.username)}" class="feed-card-avatar-link">
+          <div class="feed-card-avatar">${avatarHtml}</div>
+        </a>
         <div class="feed-card-author-col">
-          <div class="feed-card-author-meta">
+          <a href="/u/${encodeURIComponent(p.username)}" class="feed-card-author-meta">
             <span class="feed-card-username">${escapeHtml(p.username)}${p.is_verified ? renderVerifiedBadge(13) : ''}</span>
             <span class="feed-card-dot">•</span>
             <span class="feed-card-time" data-ts="${escapeHtml(p.created_at || '')}">${formatFeedTime(p.created_at, t)}</span>${p.edited_at ? `<span class="feed-card-dot">•</span><span class="feed-card-time post-edited-marker">${escapeHtml(t.messages.editedLabel)}</span>` : ''}
-          </div>
+          </a>
           ${musicSubtitleHtml}
         </div>
-      </a>
+      </div>
       <div class="feed-card-header-right">
         ${isSuggested ? `
         <button type="button" class="feed-card-follow-btn" data-author-id="${p.user_id}" data-username="${escapeHtml(p.username)}" data-following="false">
@@ -369,8 +375,9 @@ ${renderShareSheetScript(currentUser.id, t)}
   function formatCaptionClient(caption) {
     if (!caption) return '';
     var escaped = escapeHtmlClient(caption);
-    return escaped.replace(/(^|[^&])#([a-zA-Zа-яА-ЯёЁ0-9_]{2,30})/g, function(_m, pre, tag) {
-      return pre + '<a href="/explore?tag=' + encodeURIComponent(tag.toLowerCase()) + '" class="caption-hashtag">#' + tag + '</a>';
+    return escaped.replace(/(^|[^a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_&\\/])#([a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_]{2,40})(?![a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_])/g, function(match, pre, tag) {
+      if (!/[a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]/.test(tag)) return match;
+      return pre + '<a href="/exploretag?tag=' + encodeURIComponent(tag.toLowerCase()) + '" class="caption-hashtag">#' + tag + '</a>';
     });
   }
 
@@ -454,7 +461,7 @@ ${renderShareSheetScript(currentUser.id, t)}
       ? '<img class="post-header-music-cover" src="/api/itunes/cover/' + encodeURIComponent(mCoverId) + '" alt="" loading="lazy">'
       : '<span class="post-header-music-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span>';
     var musicSubtitleStr = hasMusic
-      ? '<span class="post-header-music">' + mCoverHtml + '<span class="post-header-music-marquee"><span class="post-header-music-track">' + escapeHtmlClient(musicLabel) + '</span></span><span class="post-music-source">iTunes</span></span>'
+      ? '<a href="/exploremusic?trackId=' + encodeURIComponent(String(p.music_id || '')) + '" class="post-header-music post-header-music-link">' + mCoverHtml + '<span class="post-header-music-marquee"><span class="post-header-music-track">' + escapeHtmlClient(musicLabel) + '</span></span><span class="post-music-source">iTunes</span></a>'
       : '';
     var mStartAttr = (p.music_start !== null && p.music_start !== undefined) ? String(p.music_start) : '';
     var mEndAttr = (p.music_end !== null && p.music_end !== undefined) ? String(p.music_end) : '';
@@ -466,18 +473,20 @@ ${renderShareSheetScript(currentUser.id, t)}
       : '';
     return '<article class="feed-card" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '"' + musicCardAttrs + '>' +
       '<header class="feed-card-header">' +
-        '<a href="/u/' + encodeURIComponent(username) + '" class="feed-card-author">' +
-          '<div class="feed-card-avatar">' + avatarHtml + '</div>' +
+        '<div class="feed-card-author">' +
+          '<a href="/u/' + encodeURIComponent(username) + '" class="feed-card-avatar-link">' +
+            '<div class="feed-card-avatar">' + avatarHtml + '</div>' +
+          '</a>' +
           '<div class="feed-card-author-col">' +
-            '<div class="feed-card-author-meta">' +
+            '<a href="/u/' + encodeURIComponent(username) + '" class="feed-card-author-meta">' +
               '<span class="feed-card-username">' + escapeHtmlClient(username) + verified13 + '</span>' +
               '<span class="feed-card-dot">•</span>' +
               '<span class="feed-card-time">' + escapeHtmlClient(formatFeedTimeClient(p.created_at)) + '</span>' +
               (p.edited_at ? '<span class="feed-card-dot">•</span><span class="feed-card-time post-edited-marker">' + escapeHtmlClient(i18n.editedLabel) + '</span>' : '') +
-            '</div>' +
+            '</a>' +
             musicSubtitleStr +
           '</div>' +
-        '</a>' +
+        '</div>' +
         '<div class="feed-card-header-right">' +
           (isSuggested ? '<button type="button" class="feed-card-follow-btn" data-author-id="' + Number(p.user_id) + '" data-username="' + escapeHtmlClient(username) + '" data-following="false">' + escapeHtmlClient(i18n.follow) + '</button>' : '') +
           '<button type="button" class="post-more-btn" data-post-more-img="/media/' + encodeURIComponent(p.image_key || '') + (typeof p.image_key === 'string' && p.image_key.slice(-5) === '.webp' ? '?v=full' : '') + '" data-post-more-id="' + Number(p.id) + '" data-post-more-user="' + escapeHtmlClient(username) + '" data-post-more-owner="' + (Number(p.user_id) === ${Number(currentUser.id)} ? '1' : '0') + '" data-post-more-edit="' + ((${canAdminEdit ? 'true' : 'false'} || Number(p.user_id) === ${Number(currentUser.id)}) ? '1' : '0') + '" data-post-more-delete="' + ((${isAdmin ? 'true' : 'false'} || Number(p.user_id) === ${Number(currentUser.id)}) ? '1' : '0') + '" aria-label="' + escapeHtmlClient(i18n.moreOptions) + '" title="' + escapeHtmlClient(i18n.moreOptions) + '">' + MORE_DOTS_HTML + '</button>' +

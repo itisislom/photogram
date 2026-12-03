@@ -53,6 +53,19 @@ function formatPostDateTime(dateStr: string, t: Translations): string {
   }
 }
 
+function formatPicsCaptionHtml(caption: string): string {
+  if (!caption) return '';
+  let safe = escapeHtml(caption);
+  safe = safe.replace(
+    /(^|[^a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_&/])#([a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_]{2,40})(?![a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_])/g,
+    (match, pre, tag) => {
+      if (!/[a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]/.test(tag)) return match;
+      return `${pre}<a href="/exploretag?tag=${encodeURIComponent(tag.toLowerCase())}" class="caption-hashtag">#${tag}</a>`;
+    },
+  );
+  return safe.replace(/@([a-z0-9._]{3,24})/gi, '<a href="/u/$1" class="mention-link">@$1</a>');
+}
+
 export function explorePage(
   data: { posts: any[]; tags?: string[]; activeTag?: string; next_cursor?: string | null; has_more?: boolean } | ExploreData,
   currentUser: User,
@@ -158,8 +171,8 @@ export function explorePage(
           <div class="pics-author-avatar">${avatarHtml}</div>
           <span class="pics-author-name">${escapeHtml(p.username)}${p.is_verified ? renderVerifiedBadge(13) : ''}</span>
         </a>
-        ${p.caption ? `<div class="pics-caption">${escapeHtml(p.caption)}</div>` : ''}
-        ${p.music_id && p.music_title ? `<div class="pics-music-pill">${(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? `<img class="pics-music-cover" src="/api/itunes/cover/${encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id))}" alt="" loading="lazy">` : `<span class="post-music-bar-icon">${POST_MUSIC_MINI_ICON}</span>`}<span class="post-header-music-marquee"><span class="post-header-music-track">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span><span class="pics-music-source">iTunes</span><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="${p.id}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button></div>` : ''}
+        ${p.caption ? `<div class="pics-caption">${formatPicsCaptionHtml(p.caption)}</div>` : ''}
+        ${p.music_id && p.music_title ? `<div class="pics-music-pill"><a href="/exploremusic?trackId=${encodeURIComponent(String(p.music_id))}" class="pics-music-link">${(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? `<img class="pics-music-cover" src="/api/itunes/cover/${encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id))}" alt="" loading="lazy">` : `<span class="post-music-bar-icon">${POST_MUSIC_MINI_ICON}</span>`}<span class="post-header-music-marquee"><span class="post-header-music-track">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span><span class="pics-music-source">iTunes</span></a><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="${p.id}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button></div>` : ''}
         <div class="pics-date" data-ts="${escapeHtml(p.created_at || '')}">${escapeHtml(p.created_at ? formatPostDateTime(p.created_at, t) : '')}${p.edited_at ? ` • ${escapeHtml(t.messages.editedLabel)}` : ''}</div>
       </div>
       <div class="pics-side-bar">
@@ -1139,6 +1152,16 @@ ${renderShareSheetScript(currentUser.id, t)}
     }
   }
 
+  function formatPicsCaptionClient(caption) {
+    if (!caption) return '';
+    var safe = escapeHtmlClient(caption);
+    safe = safe.replace(/(^|[^a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_&\\/])#([a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_]{2,40})(?![a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_])/g, function(match, pre, tag) {
+      if (!/[a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]/.test(tag)) return match;
+      return pre + '<a href="/exploretag?tag=' + encodeURIComponent(tag.toLowerCase()) + '" class="caption-hashtag">#' + tag + '</a>';
+    });
+    return safe.replace(/@([a-z0-9._]{3,24})/gi, '<a href="/u/$1" class="mention-link">@$1</a>');
+  }
+
   function ensureExploreGrid() {
     var gridEl = document.getElementById('exploreGrid');
     if (gridEl) return gridEl;
@@ -1229,8 +1252,8 @@ ${renderShareSheetScript(currentUser.id, t)}
             '<div class="pics-author-avatar">' + avHtml + '</div>' +
             '<span class="pics-author-name">' + escapeHtmlClient(p.username) + verifiedHtml + '</span>' +
           '</a>' +
-          (p.caption ? '<div class="pics-caption">' + escapeHtmlClient(p.caption) + '</div>' : '') +
-          (p.music_id && p.music_title ? '<div class="pics-music-pill">' + ((/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? '<img class="pics-music-cover" src="/api/itunes/cover/' + encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id)) + '" alt="" loading="lazy">' : '<span class="post-music-bar-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span>') + '<span class="post-header-music-marquee"><span class="post-header-music-track">' + escapeHtmlClient(p.music_artist ? (p.music_artist + ' • ' + p.music_title) : String(p.music_title || '')) + '</span></span><span class="pics-music-source">iTunes</span><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="' + Number(p.id) + '">' + ${safeJsonForScript(POST_SOUND_OFF_ICON)} + '</button></div>' : '') +
+          (p.caption ? '<div class="pics-caption">' + formatPicsCaptionClient(p.caption) + '</div>' : '') +
+          (p.music_id && p.music_title ? '<div class="pics-music-pill"><a href="/exploremusic?trackId=' + encodeURIComponent(String(p.music_id)) + '" class="pics-music-link">' + ((/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? '<img class="pics-music-cover" src="/api/itunes/cover/' + encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id)) + '" alt="" loading="lazy">' : '<span class="post-music-bar-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span>') + '<span class="post-header-music-marquee"><span class="post-header-music-track">' + escapeHtmlClient(p.music_artist ? (p.music_artist + ' • ' + p.music_title) : String(p.music_title || '')) + '</span></span><span class="pics-music-source">iTunes</span></a><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="' + Number(p.id) + '">' + ${safeJsonForScript(POST_SOUND_OFF_ICON)} + '</button></div>' : '') +
           '<div class="pics-date">' + escapeHtmlClient(formatExploreDateClient(p.created_at || '')) + (p.edited_at ? ' • ' + escapeHtmlClient(i18n.editedLabel) : '') + '</div>' +
         '</div>' +
         '<div class="pics-side-bar">' +
@@ -1320,6 +1343,7 @@ ${renderShareSheetScript(currentUser.id, t)}
       exploreHasMore = Boolean(data.has_more && exploreNextCursor);
       if (exploreHasMore) {
         prefetchNextExplorePage();
+        setTimeout(checkExploreScroll, 60);
       }
     } finally {
       exploreLoadingMore = false;
@@ -1360,6 +1384,7 @@ ${renderShareSheetScript(currentUser.id, t)}
   }
   if (exploreHasMore) {
     setTimeout(prefetchNextExplorePage, 150);
+    setTimeout(checkExploreScroll, 220);
   }
 
   async function selectExploreTag(tag) {
@@ -1389,6 +1414,7 @@ ${renderShareSheetScript(currentUser.id, t)}
         exploreHasMore = Boolean(data.has_more && exploreNextCursor);
         if (exploreHasMore) {
           prefetchNextExplorePage();
+          setTimeout(checkExploreScroll, 120);
         }
       }
     } catch(err) {}
