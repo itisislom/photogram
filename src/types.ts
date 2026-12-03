@@ -220,6 +220,7 @@ export interface NotificationItem {
   actor_avatar_key: string;
   actor_is_verified?: number | boolean;
   post_id: number | null;
+  comment_id?: number | null;
   post_image_key: string;
   post_author_username?: string;
   comment_preview: string;

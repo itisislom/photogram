@@ -52,25 +52,45 @@ export function notificationsPage(
             ? `<img src="/media/${encodeURIComponent(n.actor_avatar_key)}" alt="${unameSafe}">`
             : `<span>${escapeHtml(init)}</span>`;
 
+          const rawPreview = String(n.comment_preview || '').trim();
+          const isGifPreview = rawPreview === 'GIF' || rawPreview.startsWith('[gif:');
+          const safePreview = isGifPreview ? 'GIF' : rawPreview;
+
           let actionText = '';
           if (n.type === 'like') {
             actionText = escapeHtml(t.notifications.likedYourPost);
           } else if (n.type === 'comment_like') {
-            const preview = n.comment_preview ? ` «${escapeHtml(n.comment_preview)}»` : '';
-            actionText = `${escapeHtml(t.notifications.likedYourComment)}${preview}`;
+            if (isGifPreview) {
+              actionText = escapeHtml(t.notifications.likedYourGif);
+            } else {
+              const preview = safePreview ? ` «${escapeHtml(safePreview)}»` : '';
+              actionText = `${escapeHtml(t.notifications.likedYourComment)}${preview}`;
+            }
           } else if (n.type === 'comment_reply') {
-            const preview = n.comment_preview ? ` «${escapeHtml(n.comment_preview)}»` : '';
+            const preview = safePreview ? ` «${escapeHtml(safePreview)}»` : '';
             actionText = `${escapeHtml(t.notifications.repliedYourComment)}${preview}`;
           } else if (n.type === 'follow') {
             actionText = escapeHtml(t.notifications.startedFollowingYou);
           } else if (n.type === 'mention') {
-            const preview = n.comment_preview ? ` «${escapeHtml(n.comment_preview)}»` : '';
+            const preview = safePreview ? ` «${escapeHtml(safePreview)}»` : '';
             actionText = `${escapeHtml(t.notifications.mentionedYou)}${preview}`;
           } else {
-            const preview = n.comment_preview ? ` «${escapeHtml(n.comment_preview)}»` : '';
+            const preview = safePreview ? ` «${escapeHtml(safePreview)}»` : '';
             actionText = `${escapeHtml(t.notifications.commentedYourPost)}${preview}`;
           }
 
+          const targetUser = n.post_author_username || currentUser.username;
+          const isCommentNotif =
+            n.type === 'comment' || n.type === 'comment_like' || n.type === 'comment_reply' || n.type === 'mention';
+          let targetHref = `/u/${encodeURIComponent(n.actor_username)}`;
+          if (n.type !== 'follow' && n.post_id && n.post_id > 0) {
+            targetHref = `/u/${encodeURIComponent(targetUser)}?post=${n.post_id}`;
+            if (isCommentNotif) {
+              targetHref += n.comment_id && n.comment_id > 0 ? `&comment=${n.comment_id}` : '&comments=1';
+            }
+          }
+
+          const targetHrefSafe = escapeHtml(targetHref);
           let rightHtml = '';
           if (n.type === 'follow') {
             const btnClass = n.is_following_actor ? 'btn-secondary' : 'btn-primary';
@@ -80,15 +100,14 @@ export function notificationsPage(
                 ${escapeHtml(btnLabel)}
               </button>`;
           } else if (n.post_image_key) {
-            const targetUser = n.post_author_username || currentUser.username;
             rightHtml = `
-              <a href="/u/${encodeURIComponent(targetUser)}" class="notif-thumb">
+              <a href="${targetHrefSafe}" class="notif-thumb">
                 <img src="${postMediaUrl(n.post_image_key, 'thumb')}" alt="${escapeHtml(t.profile.postsTab)}" loading="lazy">
               </a>`;
           }
 
           return `
-          <div class="notif-row ${n.is_read ? '' : 'is-unread'}">
+          <div class="notif-row ${n.is_read ? '' : 'is-unread'}" data-href="${targetHrefSafe}">
             <a href="/u/${encodeURIComponent(n.actor_username)}" class="notif-avatar">${avatarHtml}</a>
             <div class="notif-text">
               <a href="/u/${encodeURIComponent(n.actor_username)}" class="notif-username">${unameSafe}${n.actor_is_verified ? renderVerifiedBadge(13) : ''}</a>
@@ -140,6 +159,16 @@ export function notificationsPage(
 (function() {
   var i18n = ${clientI18n};
   if (window.updateNotificationsBadge) window.updateNotificationsBadge(0);
+
+  document.querySelectorAll('.notif-row[data-href]').forEach(function(row) {
+    row.addEventListener('click', function(e) {
+      if (e.target && e.target.closest && e.target.closest('a, button')) return;
+      var href = row.getAttribute('data-href') || '';
+      if (!href || href.charAt(0) !== '/' || href.indexOf('//') === 0) return;
+      if (window.spaNavigate) window.spaNavigate(href);
+      else window.location.href = href;
+    });
+  });
 
   document.querySelectorAll('.notif-follow-btn').forEach(function(btn) {
     btn.addEventListener('click', function() {

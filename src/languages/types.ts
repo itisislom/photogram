@@ -351,6 +351,7 @@ export interface Translations {
     likedYourPost: string;
     commentedYourPost: string;
     likedYourComment: string;
+    likedYourGif: string;
     repliedYourComment: string;
     startedFollowingYou: string;
     mentionedYou: string;
@@ -365,6 +366,7 @@ export interface Translations {
     pushCommentedPostWithText: (text: string) => string;
     pushLikedComment: string;
     pushLikedCommentWithText: (text: string) => string;
+    pushLikedGif: string;
     pushRepliedComment: string;
     pushRepliedCommentWithText: (text: string) => string;
     pushMentioned: string;

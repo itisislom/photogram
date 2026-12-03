@@ -39,7 +39,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261204-v64';
+export const APP_STYLE_VERSION = '20261204-v66';
 
 let activeCspNonce = '';
 
@@ -3063,6 +3063,7 @@ ${renderGifPickerScript(t)}
     like: t.notifications.likedYourPost,
     comment: t.notifications.commentedYourPost,
     comment_like: t.notifications.likedYourComment,
+    comment_like_gif: t.notifications.likedYourGif,
     comment_reply: t.notifications.repliedYourComment,
     follow: t.notifications.startedFollowingYou,
     mention: t.notifications.mentionedYou
@@ -3074,10 +3075,18 @@ ${renderGifPickerScript(t)}
     try { prevId = parseInt(sessionStorage.getItem('pg_last_notif_id') || '0', 10) || 0; } catch (e) {}
     var nextId = Number(latest.id);
     if (prevId > 0 && nextId > prevId && window.showAppToast) {
-      var label = notifToastLabels[latest.type] || '';
-      var msg = '@' + latest.actor_username + ' ' + label;
-      if ((latest.type === 'comment' || latest.type === 'comment_like' || latest.type === 'comment_reply' || latest.type === 'mention') && latest.comment_preview) {
-        msg += ' «' + latest.comment_preview.slice(0, 48) + '»';
+      var rawPrev = String(latest.comment_preview || '').trim();
+      var isGifPrev = rawPrev === 'GIF' || rawPrev.indexOf('[gif:') === 0;
+      var safePrev = isGifPrev ? 'GIF' : rawPrev;
+      var msg = '';
+      if (latest.type === 'comment_like' && isGifPrev) {
+        msg = '@' + latest.actor_username + ' ' + (notifToastLabels.comment_like_gif || notifToastLabels.comment_like || '');
+      } else {
+        var label = notifToastLabels[latest.type] || '';
+        msg = '@' + latest.actor_username + ' ' + label;
+        if ((latest.type === 'comment' || latest.type === 'comment_like' || latest.type === 'comment_reply' || latest.type === 'mention') && safePrev) {
+          msg += ' «' + safePrev.slice(0, 48) + '»';
+        }
       }
       window.showAppToast(msg);
     }

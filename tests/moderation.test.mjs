@@ -60,6 +60,12 @@ function makeEnv(aiRunImpl, opts = {}) {
           if (sql.includes('SELECT COUNT(*) AS cnt FROM posts WHERE music_id = ?') && opts.musicPosts) {
             return { cnt: opts.musicPosts.length };
           }
+          if (sql.includes('FROM comments c') && sql.includes('post_author_id') && opts.mockComment) {
+            return opts.mockComment;
+          }
+          if (sql.includes('SELECT COUNT(*) as count FROM comments') && opts.mockCommentsList) {
+            return { count: opts.mockCommentsList.length };
+          }
           if (sql.includes('FROM posts') && opts.mockOtherPost) {
             return opts.mockOtherPost;
           }
@@ -111,13 +117,19 @@ function makeEnv(aiRunImpl, opts = {}) {
           if (sql.includes('WHERE p.music_id = ?') && opts.musicPosts) {
             return { results: opts.musicPosts };
           }
+          if (sql.includes('FROM notifications n') && opts.mockNotifications) {
+            return { results: opts.mockNotifications };
+          }
+          if (sql.includes('FROM comments c') && opts.mockCommentsList) {
+            return { results: opts.mockCommentsList };
+          }
           if (sql.includes('SELECT image_key FROM posts') && opts.userPostKeys) {
             return { results: opts.userPostKeys.map((k) => ({ image_key: k })) };
           }
           return { results: [] };
         },
         async run() {
-          if (sql.includes('DELETE FROM users WHERE id')) {
+          if (sql.includes('DELETE FROM users WHERE id') || sql.includes('DELETE FROM comments WHERE id')) {
             dbDeletes.push(this._args);
             return { success: true, meta: { changes: 1 } };
           }
@@ -1101,6 +1113,203 @@ async function uploadAvatar(env, bytes) {
   const musicHtml = await rMusic.text();
   assert.ok(musicHtml.includes('exploremusic-bordered'));
   console.log('22. 1-hour server new-device cooldown (change-password, delete-account, recover, backup/delete) & exploremusic borders PASSED');
+}
+
+{
+  const otherPost = { id: 55, user_id: 99, username: 'owner99', display_name: 'Owner 99', avatar_key: '' };
+  const otherComment = {
+    id: 777,
+    post_id: 55,
+    user_id: 88,
+    parent_id: null,
+    post_author_id: 99,
+    content: 'Foreign comment',
+    is_pinned: 0,
+    created_at: '2026-12-04 00:00:00',
+    username: 'commenter88',
+    display_name: 'Commenter 88',
+    avatar_key: '',
+    is_verified: 0,
+    likes_count: 0,
+    is_liked: 0,
+    liked_by_author: 0,
+  };
+  const delReq = () =>
+    new Request('https://photogram.local/api/posts/comment/delete', {
+      method: 'POST',
+      headers: {
+        Cookie: 'session=' + 'b'.repeat(64),
+        Origin: 'https://photogram.local',
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ comment_id: 777 }),
+    });
+  const getReq = () =>
+    new Request('https://photogram.local/api/posts/comments?post_id=55', {
+      headers: { Cookie: 'session=' + 'b'.repeat(64) },
+    });
+
+  const nonAdmin = makeEnv(null, { mockOtherPost: otherPost, mockComment: otherComment, mockCommentsList: [otherComment] });
+  const rListNon = await worker.fetch(getReq(), nonAdmin.env);
+  assert.equal(rListNon.status, 200);
+  assert.equal((await rListNon.json()).comments[0].can_delete, false);
+  const rDelNon = await worker.fetch(delReq(), nonAdmin.env);
+  assert.equal(rDelNon.status, 403);
+  assert.equal(nonAdmin.dbDeletes.length, 0);
+
+  const wrongPerm = makeEnv(null, {
+    adminPermissions: '7:posts.edit',
+    mockOtherPost: otherPost,
+    mockComment: otherComment,
+    mockCommentsList: [otherComment],
+  });
+  const rListWrong = await worker.fetch(getReq(), wrongPerm.env);
+  assert.equal((await rListWrong.json()).comments[0].can_delete, false);
+  const rDelWrong = await worker.fetch(delReq(), wrongPerm.env);
+  assert.equal(rDelWrong.status, 403);
+  assert.equal(wrongPerm.dbDeletes.length, 0);
+
+  const scopedAdmin = makeEnv(null, {
+    adminPermissions: '7:comments.delete',
+    mockOtherPost: otherPost,
+    mockComment: otherComment,
+    mockCommentsList: [otherComment],
+  });
+  const rListScoped = await worker.fetch(getReq(), scopedAdmin.env);
+  assert.equal((await rListScoped.json()).comments[0].can_delete, true);
+  const rDelScoped = await worker.fetch(delReq(), scopedAdmin.env);
+  assert.equal(rDelScoped.status, 200);
+  assert.equal((await rDelScoped.json()).deleted_id, 777);
+  assert.equal(scopedAdmin.dbDeletes.length, 1);
+
+  const fullAdmin = makeEnv(null, {
+    adminPermissions: '7',
+    mockOtherPost: otherPost,
+    mockComment: otherComment,
+    mockCommentsList: [otherComment],
+  });
+  const rListFull = await worker.fetch(getReq(), fullAdmin.env);
+  assert.equal((await rListFull.json()).comments[0].can_delete, true);
+  const rDelFull = await worker.fetch(delReq(), fullAdmin.env);
+  assert.equal(rDelFull.status, 200);
+  assert.equal(fullAdmin.dbDeletes.length, 1);
+  console.log('23. ADMIN_PERMISSIONS delete any comment (non-admin 403, wrong perm 403, comments.delete & wildcard 200) PASSED');
+}
+
+{
+  const emptyTagEnv = makeEnv(null, { hashtagPosts: [] });
+  const rEmptyTag = await worker.fetch(
+    new Request('https://photogram.local/exploretag?tag=chiyabori', {
+      headers: { Cookie: `session=${'b'.repeat(64)}; lang=ru` },
+    }),
+    emptyTagEnv.env,
+  );
+  assert.equal(rEmptyTag.status, 200);
+  const emptyHtml = await rEmptyTag.text();
+  assert.ok(emptyHtml.includes('#chiyabori'));
+  assert.ok(emptyHtml.includes('id="exploreTagEmpty"'));
+  assert.ok(emptyHtml.includes('Публикаций с этим хештегом пока нет'));
+
+  const rFeed = await worker.fetch(
+    new Request('https://photogram.local/feed', {
+      headers: { Cookie: 'session=' + 'b'.repeat(64) },
+    }),
+    emptyTagEnv.env,
+  );
+  assert.equal(rFeed.status, 200);
+  const feedHtml = await rFeed.text();
+  assert.ok(feedHtml.includes('/exploretag?tag=') && feedHtml.includes('class="caption-hashtag"'));
+  console.log('24. Comment hashtag linking & empty /exploretag state PASSED');
+}
+
+{
+  const notifEnv = makeEnv(null, {
+    mockNotifications: [
+      {
+        id: 1,
+        type: 'comment_like',
+        actor_id: 20,
+        post_id: 55,
+        comment_id: 777,
+        comment_preview: '[gif:https://static.klipy.com/ii/c3a19a0b/WxziKypL.webp]',
+        is_read: 0,
+        created_at: '2026-12-04 00:50:00',
+        actor_username: 'sayidbek',
+        actor_display_name: 'Sayidbek',
+        actor_avatar_key: '',
+        actor_is_verified: 1,
+        post_image_key: 'posts/7_a.webp',
+        post_author_username: 'owner99',
+        is_following_actor: 0,
+      },
+      {
+        id: 2,
+        type: 'like',
+        actor_id: 21,
+        post_id: 56,
+        comment_id: null,
+        comment_preview: '',
+        is_read: 1,
+        created_at: '2026-12-04 00:40:00',
+        actor_username: 'xon_004',
+        actor_display_name: 'Xon',
+        actor_avatar_key: '',
+        actor_is_verified: 0,
+        post_image_key: 'posts/7_b.webp',
+        post_author_username: 'owner99',
+        is_following_actor: 1,
+      },
+      {
+        id: 3,
+        type: 'follow',
+        actor_id: 22,
+        post_id: null,
+        comment_id: null,
+        comment_preview: '',
+        is_read: 1,
+        created_at: '2026-12-04 00:30:00',
+        actor_username: 'durak',
+        actor_display_name: 'Durak',
+        actor_avatar_key: '',
+        actor_is_verified: 0,
+        post_image_key: null,
+        post_author_username: null,
+        is_following_actor: 0,
+      },
+    ],
+  });
+
+  const rEn = await worker.fetch(
+    new Request('https://photogram.local/notifications', {
+      headers: { Cookie: `session=${'b'.repeat(64)}; lang=en` },
+    }),
+    notifEnv.env,
+  );
+  assert.equal(rEn.status, 200);
+  const enHtml = await rEn.text();
+  const listStart = enHtml.indexOf('<div class="notif-list">');
+  const listEnd = enHtml.indexOf('</main>', listStart);
+  const notifListHtml = enHtml.slice(listStart, listEnd);
+  assert.ok(notifListHtml.includes('liked your GIF'), 'GIF comment like must display liked your GIF');
+  assert.ok(!notifListHtml.includes('[gif:'), 'Raw [gif:...] syntax must never appear in notifications list');
+  assert.ok(!notifListHtml.includes('WxziKypL.webp'), 'Raw KLIPY URL must never appear in notifications list');
+  assert.ok(notifListHtml.includes('data-href="/u/owner99?post=55&amp;comment=777"'), 'Comment notification must link to exact post & comment');
+  assert.ok(notifListHtml.includes('href="/u/owner99?post=55&amp;comment=777" class="notif-thumb"'));
+  assert.ok(notifListHtml.includes('data-href="/u/owner99?post=56"'), 'Post like notification must link to exact post');
+  assert.ok(notifListHtml.includes('href="/u/owner99?post=56" class="notif-thumb"'));
+  assert.ok(notifListHtml.includes('data-href="/u/durak"'), 'Follow notification must link to actor profile');
+
+  const rRu = await worker.fetch(
+    new Request('https://photogram.local/notifications', {
+      headers: { Cookie: `session=${'b'.repeat(64)}; lang=ru` },
+    }),
+    notifEnv.env,
+  );
+  assert.equal(rRu.status, 200);
+  const ruHtml = await rRu.text();
+  assert.ok(ruHtml.includes('понравилась ваша GIF'));
+  console.log('25. Notifications GIF formatting (liked your GIF) & exact post/comment deep links PASSED');
 }
 
 console.log('ALL_MODERATION_TESTS_PASSED');

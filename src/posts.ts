@@ -1077,6 +1077,7 @@ export async function handleGetComments(request: Request, env: Env): Promise<Res
     .first<{ count: number }>();
 
   const isPostAuthorViewer = Boolean(currentUser && Number(currentUser.id) === Number(post.user_id));
+  const canAdminDeleteComments = Boolean(currentUser && hasAdminPermission(currentUser, env, 'comments.delete'));
   const comments: Comment[] = (rows.results || []).map(c => {
     const parentId = c.parent_id ? Number(c.parent_id) : null;
     return {
@@ -1090,7 +1091,12 @@ export async function handleGetComments(request: Request, env: Env): Promise<Res
       display_name: c.display_name,
       avatar_key: c.avatar_key,
       is_verified: c.is_verified,
-      can_delete: Boolean(currentUser && (currentUser.id === c.user_id || currentUser.id === post.user_id)),
+      can_delete: Boolean(
+        currentUser &&
+        (Number(currentUser.id) === Number(c.user_id) ||
+          Number(currentUser.id) === Number(post.user_id) ||
+          canAdminDeleteComments),
+      ),
       can_pin: Boolean(isPostAuthorViewer && !parentId),
       is_pinned: Boolean(c.is_pinned && !parentId),
       likes_count: Number(c.likes_count || 0),
@@ -1342,7 +1348,10 @@ export async function handleDeleteComment(request: Request, env: Env): Promise<R
     return jsonError('Комментарий не найден', 404);
   }
 
-  const canDelete = currentUser.id === comment.user_id || currentUser.id === comment.post_author_id;
+  const canDelete =
+    Number(currentUser.id) === Number(comment.user_id) ||
+    Number(currentUser.id) === Number(comment.post_author_id) ||
+    hasAdminPermission(currentUser, env, 'comments.delete');
   if (!canDelete) {
     return jsonError('Нет прав на удаление этого комментария', 403);
   }
@@ -1441,7 +1450,7 @@ export async function handleToggleCommentLike(request: Request, env: Env): Promi
         type: 'comment_like',
         postId: comment.post_id,
         commentId,
-        commentPreview: comment.content,
+        commentPreview: parseGifCommentUrl(comment.content) ? 'GIF' : comment.content,
       });
     }
   }

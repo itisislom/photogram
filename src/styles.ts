@@ -6518,6 +6518,11 @@ body.dm-lock-scroll {
   color: var(--accent, #0095f6);
 }
 
+.dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-time,
+.dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-status.is-read {
+  color: #FFFFFF;
+}
+
 .dm-seen-indicator {
   display: none;
 }
@@ -7208,6 +7213,15 @@ body.dm-lock-scroll {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border-color);
   transition: background 0.2s ease;
+}
+
+.notif-row[data-href] {
+  cursor: pointer;
+}
+
+.comment-item.is-highlighted {
+  background: rgba(0, 149, 246, 0.14);
+  border-radius: 10px;
 }
 
 .notif-row:last-child {

@@ -374,6 +374,8 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   var viewPostMoreBtn = document.getElementById('viewPostMoreBtn');
   var activePostId = null;
   var currentPostAuthor = null;
+  var pendingFocusCommentId = 0;
+  var pendingFocusComments = false;
   var isLiking = false;
   var isSubmittingComment = false;
   var likingCommentIds = {};
@@ -428,6 +430,10 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
 
   function renderMentions(text) {
     var safe = escapeHtmlClient(text);
+    safe = safe.replace(/(^|[^a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_&\\/])#([a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_]{2,40})(?![a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ0-9_])/g, function(match, pre, tag) {
+      if (!/[a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]/.test(tag)) return match;
+      return pre + '<a href="/exploretag?tag=' + encodeURIComponent(tag.toLowerCase()) + '" class="caption-hashtag">#' + tag + '</a>';
+    });
     return safe.replace(/@([a-z0-9._]{3,24})/gi, '<a href="/u/$1" class="mention-link">@$1</a>');
   }
 
@@ -887,6 +893,31 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
         currentPostAuthor = data.post_author || null;
         renderCommentsList(data.comments || []);
         updateCommentsCountUI(data.comments_count || 0);
+        if (pendingFocusCommentId > 0 || pendingFocusComments) {
+          var focusCid = pendingFocusCommentId;
+          var focusAny = pendingFocusComments;
+          pendingFocusCommentId = 0;
+          pendingFocusComments = false;
+          var targetCommentEl = focusCid > 0 ? document.getElementById('commentItem_' + focusCid) : null;
+          if (targetCommentEl) {
+            var repBlock = targetCommentEl.closest('.comment-replies-block');
+            if (repBlock && !repBlock.classList.contains('is-expanded')) {
+              repBlock.classList.add('is-expanded');
+              updateThreadToggleLabel(repBlock.closest('.comment-thread'));
+            }
+            setTimeout(function() {
+              try { targetCommentEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (se) {}
+              targetCommentEl.classList.add('is-highlighted');
+              setTimeout(function() {
+                targetCommentEl.classList.remove('is-highlighted');
+              }, 2200);
+            }, 80);
+          } else if (focusAny && viewCommentsList) {
+            setTimeout(function() {
+              try { viewCommentsList.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (se) {}
+            }, 80);
+          }
+        }
       } else {
         viewCommentsList.innerHTML = '<div class="comment-empty-text">' + escapeHtmlClient(i18n.networkError) + '</div>';
       }
@@ -1529,6 +1560,8 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     var scrollBody = viewModal ? viewModal.querySelector('.post-view-scroll-body') : null;
     if (scrollBody) scrollBody.scrollTop = 0;
     activePostId = null;
+    pendingFocusCommentId = 0;
+    pendingFocusComments = false;
     syncBodyOverflow();
     if (!fromPop && window.__pgPopOverlay) {
       window.__pgPopOverlay('profile-post');
@@ -1567,8 +1600,17 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   try {
     var spParams = new URLSearchParams(window.location.search);
     var deepPostId = spParams.get('post');
+    var deepCommentId = spParams.get('comment');
+    var deepCommentsFlag = spParams.get('comments');
     var fromParam = spParams.get('from');
     if (deepPostId && /^[0-9]+$/.test(deepPostId)) {
+      if (deepCommentId && /^[0-9]+$/.test(deepCommentId)) {
+        pendingFocusCommentId = parseInt(deepCommentId, 10) || 0;
+        pendingFocusComments = true;
+      } else if (deepCommentsFlag === '1') {
+        pendingFocusCommentId = 0;
+        pendingFocusComments = true;
+      }
       if (fromParam === 'chat') {
         try {
           var rawRet = sessionStorage.getItem('pg_dm_post_return');

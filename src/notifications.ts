@@ -25,6 +25,13 @@ export type NotificationType = 'like' | 'comment' | 'comment_like' | 'comment_re
 
 const MAX_MENTION_TARGETS = 10;
 
+function normalizeNotificationPreview(raw?: string | null): string {
+  const trimmed = raw ? String(raw).trim() : '';
+  if (!trimmed) return '';
+  if (trimmed === 'GIF' || trimmed.startsWith('[gif:')) return 'GIF';
+  return trimmed.slice(0, 120);
+}
+
 export function extractMentionUsernames(text: string): string[] {
   if (!text || text.indexOf('@') === -1) return [];
   const re = /(^|[^a-zA-Z0-9_])@([a-zA-Z0-9_]{3,24})(?![a-zA-Z0-9_])/g;
@@ -127,7 +134,7 @@ export async function createNotification(
         .run();
     }
 
-    const preview = opts.commentPreview ? String(opts.commentPreview).trim().slice(0, 120) : '';
+    const preview = normalizeNotificationPreview(opts.commentPreview);
     const ins = await env.DB.prepare(
       'INSERT INTO notifications (user_id, actor_id, type, post_id, comment_id, comment_preview, is_read) VALUES (?, ?, ?, ?, ?, ?, 0)',
     )
@@ -218,9 +225,11 @@ export async function createNotification(
             ? rt.notifications.pushLikedPostWithCaption(captionSnippet)
             : rt.notifications.pushLikedPost;
         } else if (opts.type === 'comment_like') {
-          bodyText = preview
-            ? rt.notifications.pushLikedCommentWithText(preview)
-            : rt.notifications.pushLikedComment;
+          bodyText = preview === 'GIF'
+            ? rt.notifications.pushLikedGif
+            : preview
+              ? rt.notifications.pushLikedCommentWithText(preview)
+              : rt.notifications.pushLikedComment;
         } else if (opts.type === 'comment_reply') {
           bodyText = preview
             ? rt.notifications.pushRepliedCommentWithText(preview)
@@ -307,6 +316,7 @@ export async function getUserNotifications(env: Env, userId: number): Promise<No
          n.type,
          n.actor_id,
          n.post_id,
+         n.comment_id,
          n.comment_preview,
          n.is_read,
          n.created_at,
@@ -331,6 +341,7 @@ export async function getUserNotifications(env: Env, userId: number): Promise<No
         type: NotificationType;
         actor_id: number;
         post_id: number | null;
+        comment_id?: number | null;
         comment_preview: string;
         is_read: number | boolean;
         created_at: string;
@@ -352,9 +363,10 @@ export async function getUserNotifications(env: Env, userId: number): Promise<No
       actor_avatar_key: r.actor_avatar_key || '',
       actor_is_verified: r.actor_is_verified,
       post_id: r.post_id !== null ? Number(r.post_id) : null,
+      comment_id: r.comment_id !== null && r.comment_id !== undefined ? Number(r.comment_id) : null,
       post_image_key: r.post_image_key || '',
       post_author_username: r.post_author_username || '',
-      comment_preview: r.comment_preview || '',
+      comment_preview: normalizeNotificationPreview(r.comment_preview),
       is_read: Boolean(r.is_read),
       is_following_actor: Boolean(r.is_following_actor),
       created_at: r.created_at,
@@ -414,7 +426,7 @@ export async function handleUnreadNotifications(request: Request, env: Env): Pro
             id: Number(latestRow.id),
             type: latestRow.type,
             actor_username: latestRow.actor_username,
-            comment_preview: latestRow.comment_preview || '',
+            comment_preview: normalizeNotificationPreview(latestRow.comment_preview),
           }
         : null,
     },
