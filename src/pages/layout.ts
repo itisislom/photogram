@@ -1146,6 +1146,9 @@ window.openAvatarCropModal = function(file, opts) {
 
       var fd = new FormData();
       fd.append('avatar', blob, blob.type === 'image/webp' ? 'avatar.webp' : 'avatar.jpg');
+      if (opts && opts.targetUserId) {
+        fd.append('target_user_id', String(opts.targetUserId));
+      }
       var res = await fetch('/api/profile/avatar', { method: 'POST', body: fd });
       var data = {};
       try { data = await res.json(); } catch (pe) {}

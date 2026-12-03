@@ -99,6 +99,7 @@ export interface ProfileData {
   current_user_id?: number;
   is_admin?: boolean;
   can_admin_edit?: boolean;
+  can_admin_edit_profile?: boolean;
   posts: Post[];
 }
 

@@ -632,13 +632,16 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
         if (!currentUser) {
           return redirect('/login', request, setLangCookie);
         }
-        if (currentUser.username.toLowerCase() !== requestedUsername) {
+        const isSelfEdit = currentUser.username.toLowerCase() === requestedUsername;
+        const canAdminEditProfile = hasAdminPermission(currentUser, env, 'users.edit');
+        if (!isSelfEdit && !canAdminEditProfile) {
           return redirect(`/u/${encodeURIComponent(currentUser.username)}/editprofile`, request, setLangCookie);
         }
-        const profile = await getProfileData(env, currentUser.username, currentUser.id, false);
+        const profile = await getProfileData(env, isSelfEdit ? currentUser.username : requestedUsername, currentUser.id, false);
         if (!profile) {
           return html(() => userNotFoundPage(t, userTheme), setLangCookie, isHttps, 404);
         }
+        profile.can_admin_edit_profile = canAdminEditProfile;
         return html(() => editProfilePage(profile, t, userTheme), setLangCookie, isHttps);
       }
 
@@ -652,6 +655,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       }
       profile.is_admin = hasAdminPermission(currentUser, env, 'posts.delete');
       profile.can_admin_edit = hasAdminPermission(currentUser, env, 'posts.edit');
+      profile.can_admin_edit_profile = hasAdminPermission(currentUser, env, 'users.edit');
       let savedAccounts: import('./types').SavedAccountItem[] = [];
       let accountSyncCookie: string | undefined;
       if (profile.is_owner && currentUser) {

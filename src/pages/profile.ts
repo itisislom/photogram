@@ -67,7 +67,11 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
     : `<button class="btn ${is_following ? 'btn-secondary' : 'btn-primary'} btn-sm" id="followBtn" data-target-id="${user.id}" data-username="${usernameSafe}" data-is-following="${is_following ? '1' : '0'}" data-follows-you="${follows_you ? '1' : '0'}">
          ${escapeHtml(followText)}
        </button>
-       <a href="/messages/${encodeURIComponent(user.username)}" class="btn btn-secondary btn-sm profile-message-btn" id="messageUserBtn">${escapeHtml(t.messages.messageBtn)}</a>`;
+       <a href="/messages/${encodeURIComponent(user.username)}" class="btn btn-secondary btn-sm profile-message-btn" id="messageUserBtn">${escapeHtml(t.messages.messageBtn)}</a>${
+         data.can_admin_edit_profile
+           ? `<a href="/u/${encodeURIComponent(user.username)}/editprofile" class="btn btn-secondary btn-sm" id="editProfileBtn">${escapeHtml(t.profile.editProfile)}</a>`
+           : ''
+       }`;
 
   const statLabels = {
     ru: { posts: 'Публикации', followers: 'Подписчики', following: 'Подписки' },
@@ -1628,6 +1632,8 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
             }
           }
         } catch (re) {}
+      } else if (fromParam === 'notifications') {
+        chatReturnTarget = '/notifications';
       }
       var targetPostBtn = document.querySelector('#profileGrid .post-item-btn[data-post-id="' + deepPostId + '"]')
         || document.querySelector('.post-item-btn[data-post-id="' + deepPostId + '"]');

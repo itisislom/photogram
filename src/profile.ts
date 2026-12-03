@@ -12,6 +12,7 @@ import {
   consumeBurstWithLockoutAtomic,
   consumeRateLimitAtomic,
   getClientIp,
+  hasAdminPermission,
   parsePositiveId,
   readJsonWithLimit,
   validateImageBytes,
@@ -175,6 +176,39 @@ const USERNAME_RE = /^[a-z0-9_]{3,24}$/;
 const USERNAME_CHANGE_LIMIT = 3;
 const USERNAME_CHANGE_COOLDOWN_SECONDS = 14 * 24 * 60 * 60;
 
+async function resolveEditableTargetUser(
+  env: Env,
+  currentUser: User,
+  rawTargetUserId: unknown,
+): Promise<
+  | { ok: true; targetUser: User; isAdminEditingOther: boolean }
+  | { ok: false; response: Response }
+> {
+  const rawVal = typeof rawTargetUserId === 'string' ? rawTargetUserId.trim() : rawTargetUserId;
+  if (rawVal === null || rawVal === undefined || rawVal === '') {
+    return { ok: true, targetUser: currentUser, isAdminEditingOther: false };
+  }
+  const targetId = parsePositiveId(rawVal);
+  if (!targetId) {
+    return { ok: false, response: jsonError('Неверный идентификатор пользователя', 400) };
+  }
+  if (targetId === Number(currentUser.id)) {
+    return { ok: true, targetUser: currentUser, isAdminEditingOther: false };
+  }
+  if (!hasAdminPermission(currentUser, env, 'users.edit')) {
+    return { ok: false, response: jsonError('Нет прав на редактирование этого профиля', 403) };
+  }
+  const row = await env.DB.prepare(
+    'SELECT id, username, display_name, bio, avatar_key, is_verified, created_at FROM users WHERE id = ?',
+  )
+    .bind(targetId)
+    .first<User>();
+  if (!row) {
+    return { ok: false, response: jsonError('Пользователь не найден', 404) };
+  }
+  return { ok: true, targetUser: row, isAdminEditingOther: true };
+}
+
 
 export async function handleUpdateProfile(request: Request, env: Env): Promise<Response> {
   const currentUser = await getUserFromRequest(env, request);
@@ -193,10 +227,15 @@ export async function handleUpdateProfile(request: Request, env: Env): Promise<R
   } catch {
     return jsonError('Неверный формат запроса', 400);
   }
+
+  const resolved = await resolveEditableTargetUser(env, currentUser, form.get('target_user_id'));
+  if (!resolved.ok) return resolved.response;
+  const { targetUser, isAdminEditingOther } = resolved;
+
   const usernameRaw = form.get('username');
   const targetUsername = typeof usernameRaw === 'string'
     ? usernameRaw.trim().toLowerCase()
-    : currentUser.username;
+    : targetUser.username;
   const displayName = (typeof form.get('display_name') === 'string' ? (form.get('display_name') as string) : '').trim();
   const bio = (typeof form.get('bio') === 'string' ? (form.get('bio') as string) : '').trim();
 
@@ -215,7 +254,7 @@ export async function handleUpdateProfile(request: Request, env: Env): Promise<R
   }
 
   let usernameChanged = false;
-  if (targetUsername !== currentUser.username) {
+  if (targetUsername !== targetUser.username) {
     if (isBlockedUsername(targetUsername)) {
       const t = getTranslations(detectLanguage(request));
       return jsonError(t.auth.errUsernameForbidden, 400);
@@ -227,31 +266,33 @@ export async function handleUpdateProfile(request: Request, env: Env): Promise<R
     }
 
     const existing = await env.DB.prepare('SELECT id FROM users WHERE username = ? AND id != ?')
-      .bind(targetUsername, currentUser.id)
+      .bind(targetUsername, targetUser.id)
       .first();
     if (existing) {
       return jsonError('Это имя пользователя уже занято', 409);
     }
 
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    const windowStart = nowSeconds - USERNAME_CHANGE_COOLDOWN_SECONDS;
+    if (!isAdminEditingOther) {
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const windowStart = nowSeconds - USERNAME_CHANGE_COOLDOWN_SECONDS;
 
-    const changes = await env.DB.prepare(
-      'SELECT created_at FROM username_changes WHERE user_id = ? AND created_at >= ? ORDER BY created_at ASC',
-    )
-      .bind(currentUser.id, windowStart)
-      .all<{ created_at: number }>();
+      const changes = await env.DB.prepare(
+        'SELECT created_at FROM username_changes WHERE user_id = ? AND created_at >= ? ORDER BY created_at ASC',
+      )
+        .bind(targetUser.id, windowStart)
+        .all<{ created_at: number }>();
 
-    const recentChanges = changes.results || [];
-    if (recentChanges.length >= USERNAME_CHANGE_LIMIT) {
-      const oldestChange = recentChanges[0].created_at;
-      const unlockAt = oldestChange + USERNAME_CHANGE_COOLDOWN_SECONDS;
-      const remainingSeconds = Math.max(0, unlockAt - nowSeconds);
-      const remainingDays = Math.max(1, Math.ceil(remainingSeconds / 86400));
-      return jsonError(
-        `Вы можете менять имя пользователя не более 3 раз за 14 дней. Следующее изменение будет доступно через ${remainingDays} дн.`,
-        429,
-      );
+      const recentChanges = changes.results || [];
+      if (recentChanges.length >= USERNAME_CHANGE_LIMIT) {
+        const oldestChange = recentChanges[0].created_at;
+        const unlockAt = oldestChange + USERNAME_CHANGE_COOLDOWN_SECONDS;
+        const remainingSeconds = Math.max(0, unlockAt - nowSeconds);
+        const remainingDays = Math.max(1, Math.ceil(remainingSeconds / 86400));
+        return jsonError(
+          `Вы можете менять имя пользователя не более 3 раз за 14 дней. Следующее изменение будет доступно через ${remainingDays} дн.`,
+          429,
+        );
+      }
     }
 
     usernameChanged = true;
@@ -259,7 +300,7 @@ export async function handleUpdateProfile(request: Request, env: Env): Promise<R
 
   try {
     await env.DB.prepare('UPDATE users SET username = ?, display_name = ?, bio = ? WHERE id = ?')
-      .bind(targetUsername, displayName || targetUsername, bio, currentUser.id)
+      .bind(targetUsername, displayName || targetUsername, bio, targetUser.id)
       .run();
   } catch {
     return jsonError('Это имя пользователя уже занято', 409);
@@ -268,19 +309,19 @@ export async function handleUpdateProfile(request: Request, env: Env): Promise<R
   let changesLeft = USERNAME_CHANGE_LIMIT;
   let unlockDays = 0;
 
-  if (usernameChanged) {
+  if (usernameChanged && !isAdminEditingOther) {
     const nowSeconds = Math.floor(Date.now() / 1000);
     await env.DB.prepare(
       'INSERT INTO username_changes (user_id, created_at) VALUES (?, ?)',
     )
-      .bind(currentUser.id, nowSeconds)
+      .bind(targetUser.id, nowSeconds)
       .run();
 
     const windowStart = nowSeconds - USERNAME_CHANGE_COOLDOWN_SECONDS;
     const changes = await env.DB.prepare(
       'SELECT created_at FROM username_changes WHERE user_id = ? AND created_at >= ? ORDER BY created_at ASC',
     )
-      .bind(currentUser.id, windowStart)
+      .bind(targetUser.id, windowStart)
       .all<{ created_at: number }>();
 
     const total = changes.results ? changes.results.length : 1;
@@ -296,6 +337,7 @@ export async function handleUpdateProfile(request: Request, env: Env): Promise<R
 
   return jsonResponse({
     success: true,
+    user_id: Number(targetUser.id),
     username: targetUsername,
     changes_left: changesLeft,
     unlock_days: unlockDays,
@@ -324,6 +366,11 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
   } catch {
     return jsonError('Неверный формат запроса', 400);
   }
+
+  const resolved = await resolveEditableTargetUser(env, currentUser, form.get('target_user_id'));
+  if (!resolved.ok) return resolved.response;
+  const { targetUser } = resolved;
+
   const file = form.get('avatar');
   if (!file || typeof file === 'string') {
     return jsonError('Файл аватара не передан', 400);
@@ -356,8 +403,8 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
     return jsonError('Слишком часто. Менять аватар можно не чаще одного раза в 10 секунд', 429);
   }
 
-  const oldAvatarKey = currentUser.avatar_key || '';
-  const key = `avatars/${currentUser.id}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}.${detected.ext}`;
+  const oldAvatarKey = targetUser.avatar_key || '';
+  const key = `avatars/${targetUser.id}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}.${detected.ext}`;
 
   await env.STORAGE.put(key, bytes, {
     httpMetadata: { contentType: detected.mime },
@@ -365,7 +412,7 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
 
   try {
     await env.DB.prepare('UPDATE users SET avatar_key = ? WHERE id = ?')
-      .bind(key, currentUser.id)
+      .bind(key, targetUser.id)
       .run();
   } catch {
     try {
@@ -374,7 +421,7 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
     return jsonError('Ошибка обновления аватара', 500);
   }
 
-  if (oldAvatarKey && oldAvatarKey !== key) {
+  if (oldAvatarKey && oldAvatarKey !== key && oldAvatarKey.startsWith('avatars/')) {
     try {
       await env.STORAGE.delete(oldAvatarKey);
     } catch { }
@@ -382,6 +429,7 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
 
   return jsonResponse({
     success: true,
+    user_id: Number(targetUser.id),
     avatar_key: key,
     avatar_url: `/media/${key}`,
   }, 200);
@@ -396,14 +444,26 @@ export async function handleDeleteAvatar(request: Request, env: Env): Promise<Re
     return jsonError('Слишком много запросов. Подождите несколько секунд', 429);
   }
 
-  const oldAvatarKey = typeof currentUser.avatar_key === 'string' ? currentUser.avatar_key.trim() : '';
+  let rawTargetUserId: unknown = undefined;
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json')) {
+    const parsed = await readJsonWithLimit<{ target_user_id?: unknown }>(request, 4096);
+    if (!parsed.ok) return jsonError('Неверный формат запроса', parsed.status);
+    rawTargetUserId = parsed.data?.target_user_id;
+  }
+
+  const resolved = await resolveEditableTargetUser(env, currentUser, rawTargetUserId);
+  if (!resolved.ok) return resolved.response;
+  const { targetUser } = resolved;
+
+  const oldAvatarKey = typeof targetUser.avatar_key === 'string' ? targetUser.avatar_key.trim() : '';
   if (!oldAvatarKey) {
-    return jsonResponse({ success: true, avatar_key: '' }, 200);
+    return jsonResponse({ success: true, user_id: Number(targetUser.id), avatar_key: '' }, 200);
   }
 
   try {
     await env.DB.prepare("UPDATE users SET avatar_key = '' WHERE id = ?")
-      .bind(currentUser.id)
+      .bind(targetUser.id)
       .run();
   } catch {
     return jsonError('Ошибка удаления аватара', 500);
@@ -427,6 +487,7 @@ export async function handleDeleteAvatar(request: Request, env: Env): Promise<Re
 
   return jsonResponse({
     success: true,
+    user_id: Number(targetUser.id),
     avatar_key: '',
   }, 200);
 }

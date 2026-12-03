@@ -53,7 +53,7 @@ export function exploreTagPage(
       <div class="top-bar-title">${escapeHtml(et.pageTitle)}</div>
     </div>
   </header>
-  <main class="exploremusic-container">
+  <main class="exploremusic-container exploremusic-bordered">
     <div class="exploremusic-not-found">
       <div class="exploremusic-not-found-icon">${HASH_ICON}</div>
       <p class="exploremusic-not-found-text">${escapeHtml(et.notFound)}</p>
@@ -100,7 +100,7 @@ export function exploreTagPage(
     </div>
   </header>
 
-  <main class="exploremusic-container">
+  <main class="exploremusic-container exploremusic-bordered">
     <section class="exploremusic-hero exploretag-hero">
       <div class="exploremusic-header">
         <div class="exploremusic-cover-wrap exploretag-cover-wrap">

@@ -88,6 +88,7 @@ export function notificationsPage(
             if (isCommentNotif) {
               targetHref += n.comment_id && n.comment_id > 0 ? `&comment=${n.comment_id}` : '&comments=1';
             }
+            targetHref += '&from=notifications';
           }
 
           const targetHrefSafe = escapeHtml(targetHref);

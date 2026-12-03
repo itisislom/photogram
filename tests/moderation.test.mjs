@@ -42,6 +42,15 @@ function makeEnv(aiRunImpl, opts = {}) {
               avatar_key: opts.avatarKey || null,
             };
           }
+          if (opts.mockOtherUser && sql.includes('FROM users')) {
+            if (sql.includes('AND id != ?')) {
+              return null;
+            }
+            const arg0 = this._args && this._args[0];
+            if (Number(arg0) === Number(opts.mockOtherUser.id) || String(arg0 || '').toLowerCase() === String(opts.mockOtherUser.username).toLowerCase()) {
+              return opts.mockOtherUser;
+            }
+          }
           if (sql.includes('FROM sessions') || sql.includes('FROM users')) {
             return {
               id: 7,
@@ -141,7 +150,7 @@ function makeEnv(aiRunImpl, opts = {}) {
             dbInserts.push(this._args);
             return { success: true, meta: { last_row_id: 101, changes: 1 } };
           }
-          if (sql.includes('UPDATE users SET avatar_key')) {
+          if (sql.includes('UPDATE users SET avatar_key') || sql.includes('UPDATE users SET username =')) {
             dbInserts.push(this._args);
             return { success: true, meta: { changes: 1 } };
           }
@@ -1208,6 +1217,7 @@ async function uploadAvatar(env, bytes) {
   assert.equal(rEmptyTag.status, 200);
   const emptyHtml = await rEmptyTag.text();
   assert.ok(emptyHtml.includes('#chiyabori'));
+  assert.ok(emptyHtml.includes('exploremusic-bordered'));
   assert.ok(emptyHtml.includes('id="exploreTagEmpty"'));
   assert.ok(emptyHtml.includes('Публикаций с этим хештегом пока нет'));
 
@@ -1294,10 +1304,10 @@ async function uploadAvatar(env, bytes) {
   assert.ok(notifListHtml.includes('liked your GIF'), 'GIF comment like must display liked your GIF');
   assert.ok(!notifListHtml.includes('[gif:'), 'Raw [gif:...] syntax must never appear in notifications list');
   assert.ok(!notifListHtml.includes('WxziKypL.webp'), 'Raw KLIPY URL must never appear in notifications list');
-  assert.ok(notifListHtml.includes('data-href="/u/owner99?post=55&amp;comment=777"'), 'Comment notification must link to exact post & comment');
-  assert.ok(notifListHtml.includes('href="/u/owner99?post=55&amp;comment=777" class="notif-thumb"'));
-  assert.ok(notifListHtml.includes('data-href="/u/owner99?post=56"'), 'Post like notification must link to exact post');
-  assert.ok(notifListHtml.includes('href="/u/owner99?post=56" class="notif-thumb"'));
+  assert.ok(notifListHtml.includes('data-href="/u/owner99?post=55&amp;comment=777&amp;from=notifications"'), 'Comment notification must link to exact post & comment with return target');
+  assert.ok(notifListHtml.includes('href="/u/owner99?post=55&amp;comment=777&amp;from=notifications" class="notif-thumb"'));
+  assert.ok(notifListHtml.includes('data-href="/u/owner99?post=56&amp;from=notifications"'), 'Post like notification must link to exact post with return target');
+  assert.ok(notifListHtml.includes('href="/u/owner99?post=56&amp;from=notifications" class="notif-thumb"'));
   assert.ok(notifListHtml.includes('data-href="/u/durak"'), 'Follow notification must link to actor profile');
 
   const rRu = await worker.fetch(
@@ -1310,6 +1320,139 @@ async function uploadAvatar(env, bytes) {
   const ruHtml = await rRu.text();
   assert.ok(ruHtml.includes('понравилась ваша GIF'));
   console.log('25. Notifications GIF formatting (liked your GIF) & exact post/comment deep links PASSED');
+}
+
+{
+  const otherUser = {
+    id: 99,
+    username: 'owner99',
+    display_name: 'Owner 99',
+    bio: 'Old bio',
+    avatar_key: 'avatars/99_old.webp',
+    is_verified: 0,
+    created_at: '2026-01-01 00:00:00',
+  };
+  const makeProfileUpdateReq = (targetId, nextUsername) => {
+    const fd = new FormData();
+    fd.append('target_user_id', String(targetId));
+    fd.append('username', nextUsername);
+    fd.append('display_name', 'Updated Name');
+    fd.append('bio', 'Admin edited bio');
+    return new Request('https://photogram.local/api/profile/update', {
+      method: 'POST',
+      headers: {
+        Cookie: 'session=' + 'b'.repeat(64),
+        Origin: 'https://photogram.local',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+      body: fd,
+    });
+  };
+  const makeTargetAvatarReq = (targetId) => {
+    const fd = new FormData();
+    fd.append('target_user_id', String(targetId));
+    fd.append('avatar', new Blob([makeValidPng(99)], { type: 'image/png' }), 'a.png');
+    return new Request('https://photogram.local/api/profile/avatar', {
+      method: 'POST',
+      headers: {
+        Cookie: 'session=' + 'b'.repeat(64),
+        Origin: 'https://photogram.local',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+      body: fd,
+    });
+  };
+  const makeTargetAvatarDelReq = (targetId) =>
+    new Request('https://photogram.local/api/profile/avatar/delete', {
+      method: 'POST',
+      headers: {
+        Cookie: 'session=' + 'b'.repeat(64),
+        Origin: 'https://photogram.local',
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ target_user_id: targetId }),
+    });
+
+  const nonAdmin = makeEnv(async () => ({ response: 'NO' }), {
+    mockOtherUser: otherUser,
+  });
+  const rProfNon = await worker.fetch(
+    new Request('https://photogram.local/u/owner99', { headers: { Cookie: 'session=' + 'b'.repeat(64) } }),
+    nonAdmin.env,
+  );
+  assert.equal(rProfNon.status, 200);
+  assert.ok(!(await rProfNon.text()).includes('id="editProfileBtn"'));
+  const rEditPageNon = await worker.fetch(
+    new Request('https://photogram.local/u/owner99/editprofile', { headers: { Cookie: 'session=' + 'b'.repeat(64) } }),
+    nonAdmin.env,
+  );
+  assert.equal(rEditPageNon.status, 302);
+  assert.equal((await worker.fetch(makeProfileUpdateReq(99, 'owner99_new'), nonAdmin.env)).status, 403);
+  assert.equal((await worker.fetch(makeTargetAvatarReq(99), nonAdmin.env)).status, 403);
+  assert.equal((await worker.fetch(makeTargetAvatarDelReq(99), nonAdmin.env)).status, 403);
+  assert.equal(nonAdmin.dbInserts.length, 0);
+  assert.equal(nonAdmin.r2Writes.length, 0);
+  assert.equal(nonAdmin.r2Deletes.length, 0);
+
+  const wrongPerm = makeEnv(async () => ({ response: 'NO' }), {
+    adminPermissions: '7:posts.edit',
+    mockOtherUser: otherUser,
+  });
+  assert.equal(
+    (await worker.fetch(
+      new Request('https://photogram.local/u/owner99/editprofile', { headers: { Cookie: 'session=' + 'b'.repeat(64) } }),
+      wrongPerm.env,
+    )).status,
+    302,
+  );
+  assert.equal((await worker.fetch(makeProfileUpdateReq(99, 'owner99_new'), wrongPerm.env)).status, 403);
+  assert.equal((await worker.fetch(makeTargetAvatarDelReq(99), wrongPerm.env)).status, 403);
+
+  const scopedAdmin = makeEnv(async () => ({ response: 'NO' }), {
+    adminPermissions: '7:users.edit',
+    mockOtherUser: otherUser,
+  });
+  const rProfAdm = await worker.fetch(
+    new Request('https://photogram.local/u/owner99', { headers: { Cookie: 'session=' + 'b'.repeat(64) } }),
+    scopedAdmin.env,
+  );
+  assert.equal(rProfAdm.status, 200);
+  const profAdmHtml = await rProfAdm.text();
+  assert.ok(profAdmHtml.includes('href="/u/owner99/editprofile"') && profAdmHtml.includes('id="editProfileBtn"'));
+
+  const rEditPageAdm = await worker.fetch(
+    new Request('https://photogram.local/u/owner99/editprofile', { headers: { Cookie: 'session=' + 'b'.repeat(64) } }),
+    scopedAdmin.env,
+  );
+  assert.equal(rEditPageAdm.status, 200);
+  const editPageAdmHtml = await rEditPageAdm.text();
+  assert.ok(editPageAdmHtml.includes('name="target_user_id" value="99"'));
+
+  const rUpdAdm = await worker.fetch(makeProfileUpdateReq(99, 'owner99_new'), scopedAdmin.env);
+  assert.equal(rUpdAdm.status, 200);
+  const updBody = await rUpdAdm.json();
+  assert.equal(updBody.user_id, 99);
+  assert.equal(updBody.username, 'owner99_new');
+  assert.equal(scopedAdmin.dbInserts[0][3], 99);
+
+  const rAvUpAdm = await worker.fetch(makeTargetAvatarReq(99), scopedAdmin.env);
+  assert.equal(rAvUpAdm.status, 200);
+  const avUpBody = await rAvUpAdm.json();
+  assert.equal(avUpBody.user_id, 99);
+  assert.ok(avUpBody.avatar_key.startsWith('avatars/99_'));
+  assert.ok(scopedAdmin.r2Deletes.includes('avatars/99_old.webp'));
+
+  const fullAdmin = makeEnv(null, {
+    adminPermissions: '7',
+    mockOtherUser: otherUser,
+  });
+  const rAvDelAdm = await worker.fetch(makeTargetAvatarDelReq(99), fullAdmin.env);
+  assert.equal(rAvDelAdm.status, 200);
+  assert.equal((await rAvDelAdm.json()).user_id, 99);
+  assert.equal(fullAdmin.dbInserts[0][0], 99);
+  assert.ok(fullAdmin.r2Deletes.includes('avatars/99_old.webp'));
+  console.log('26. ADMIN_PERMISSIONS edit any profile (non-admin/wrong-perm 302+403; users.edit & wildcard 200 for edit/avatar/delete) PASSED');
 }
 
 console.log('ALL_MODERATION_TESTS_PASSED');

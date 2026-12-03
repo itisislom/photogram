@@ -12,6 +12,8 @@ export function editProfilePage(
   theme?: string
 ): string {
   const user = data.user;
+  const isAdminEditingOther = !data.is_owner && Boolean(data.can_admin_edit_profile);
+  const targetUserId = isAdminEditingOther ? Number(user.id) : 0;
   const usernameSafe = esc(user.username);
   const displayNameSafe = esc(user.display_name || user.username);
   const bioSafe = esc(user.bio || '');
@@ -71,11 +73,12 @@ export function editProfilePage(
   <div class="auth-error" id="editProfileError"></div>
 
   <form class="editprofile-form" id="editProfileForm" autocomplete="off">
+    ${isAdminEditingOther ? `<input type="hidden" name="target_user_id" value="${targetUserId}">` : ''}
     <div class="input-field">
       <input type="text" id="editUsername" name="username" maxlength="24" value="${usernameSafe}" required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder=" " data-lpignore="true" data-1p-ignore="true" data-form-type="other">
       <label for="editUsername">${esc(t.auth.username)}</label>
     </div>
-    <div class="field-hint ${hintIsWarning ? 'warning' : ''}" id="usernameHint">${esc(hintText)}</div>
+    ${isAdminEditingOther ? '' : `<div class="field-hint ${hintIsWarning ? 'warning' : ''}" id="usernameHint">${esc(hintText)}</div>`}
 
     <div class="input-field">
       <input type="text" id="editDisplayName" name="display_name" maxlength="50" value="${displayNameSafe}" autocomplete="off" placeholder=" " data-lpignore="true" data-1p-ignore="true" data-form-type="other">
@@ -95,7 +98,7 @@ export function editProfilePage(
     </button>
   </form>
 
-  ${renderBottomNav('profile', t)}
+  ${renderBottomNav(isAdminEditingOther ? 'feed' : 'profile', t)}
 </main>`;
 
   const script = `
@@ -114,6 +117,7 @@ export function editProfilePage(
   var avatarBox = document.getElementById('editAvatarBox');
   var deleteAvatarBtn = document.getElementById('deleteAvatarBtn');
   var isDeletingAvatar = false;
+  var targetUserId = ${targetUserId};
 
   var initialUsername = usernameInput ? usernameInput.value.trim().toLowerCase() : '';
   var initialDisplayName = displayNameInput ? displayNameInput.value.trim() : '';
@@ -159,6 +163,7 @@ export function editProfilePage(
       if (!file) return;
       if (window.openAvatarCropModal) {
         window.openAvatarCropModal(file, {
+          targetUserId: targetUserId > 0 ? targetUserId : undefined,
           onUploaded: function(avatarUrl) {
             if (avatarBox) {
               avatarBox.textContent = '';
@@ -186,9 +191,12 @@ export function editProfilePage(
       if (errorEl) errorEl.classList.remove('visible');
 
       try {
-        var res = await fetch('/api/profile/avatar/delete', {
-          method: 'POST'
-        });
+        var delOpts = { method: 'POST' };
+        if (targetUserId > 0) {
+          delOpts.headers = { 'Content-Type': 'application/json' };
+          delOpts.body = JSON.stringify({ target_user_id: targetUserId });
+        }
+        var res = await fetch('/api/profile/avatar/delete', delOpts);
         var data = {};
         try { data = await res.json(); } catch (pe) {}
         if (res.ok && data && data.success) {
