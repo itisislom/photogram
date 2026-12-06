@@ -39,7 +39,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261204-v68';
+export const APP_STYLE_VERSION = '20261206-v69';
 
 let activeCspNonce = '';
 
@@ -4932,7 +4932,7 @@ ${trustedScriptOpen()}
     if (!url || url.origin !== window.location.origin) return false;
     var p = url.pathname;
     if (p.startsWith('/api/') || p.startsWith('/media/')) return false;
-    if (p === '/login' || p === '/register' || p === '/offline') return false;
+    if (p === '/login' || p === '/register' || p === '/offline' || p.startsWith('/auth/')) return false;
     return true;
   }
 
@@ -4993,7 +4993,10 @@ ${trustedScriptOpen()}
     }
     var nextRoot = doc.getElementById('appPageRoot');
     if (!nextRoot) return null;
-    nextRoot.querySelectorAll('script').forEach(function(sc) { sc.remove(); });
+    nextRoot.querySelectorAll('script').forEach(function(sc) {
+      var isTgWidget = sc.hasAttribute('data-telegram-login') && sc.getAttribute('src') === 'https://telegram.org/js/telegram-widget.js?22' && !(sc.textContent || '').trim();
+      if (!isTgWidget) sc.remove();
+    });
     var nextScripts = doc.querySelectorAll('body > script#appPageScript[data-page-script="true"]');
     var nextScriptCode = '';
     nextScripts.forEach(function(sc) {
@@ -5236,7 +5239,10 @@ ${trustedScriptOpen()}
     }
     var nextRoot = doc.getElementById('appPageRoot');
     if (!nextRoot) return null;
-    nextRoot.querySelectorAll('script').forEach(function(sc) { sc.remove(); });
+    nextRoot.querySelectorAll('script').forEach(function(sc) {
+      var isTgWidget = sc.hasAttribute('data-telegram-login') && sc.getAttribute('src') === 'https://telegram.org/js/telegram-widget.js?22' && !(sc.textContent || '').trim();
+      if (!isTgWidget) sc.remove();
+    });
     var nextScripts = doc.querySelectorAll('body > script#appPageScript[data-page-script="true"]');
     var nextScriptCode = '';
     nextScripts.forEach(function(sc) {
@@ -5257,9 +5263,27 @@ ${trustedScriptOpen()}
       if (!parsed) return false;
       var doc = parsed.doc;
       if (window.__pgClearSpaCache) window.__pgClearSpaCache();
+      var activeNonceEl = document.querySelector('script[nonce]');
+      var activeNonce = activeNonceEl ? (activeNonceEl.nonce || activeNonceEl.getAttribute('nonce') || '') : '';
       document.documentElement.setAttribute('lang', langCode);
       document.title = doc.title || document.title;
       root.innerHTML = parsed.nextRoot.innerHTML;
+
+      root.querySelectorAll('script[data-telegram-login]').forEach(function(oldScript) {
+        if (oldScript.getAttribute('src') !== 'https://telegram.org/js/telegram-widget.js?22') {
+          oldScript.remove();
+          return;
+        }
+        var fresh = document.createElement('script');
+        fresh.async = true;
+        fresh.src = 'https://telegram.org/js/telegram-widget.js?22';
+        ['data-telegram-login', 'data-size', 'data-radius', 'data-auth-url', 'data-request-access', 'data-lang'].forEach(function(name) {
+          var val = oldScript.getAttribute(name);
+          if (val !== null) fresh.setAttribute(name, val);
+        });
+        if (activeNonce) fresh.setAttribute('nonce', activeNonce);
+        if (oldScript.parentNode) oldScript.parentNode.replaceChild(fresh, oldScript);
+      });
 
       ['appAlertCancelBtn', 'appAlertOkBtn', 'avatarCropTitle', 'avatarCropCancelBtn', 'avatarCropSaveBtn', 'appDeviceApproveTitle', 'laterAppDeviceApproveBtn'].forEach(function(id) {
         var curEl = document.getElementById(id);
@@ -5313,9 +5337,27 @@ ${trustedScriptOpen()}
         return false;
       }
       var doc = parsed.doc;
+      var activeNonceEl = document.querySelector('script[nonce]');
+      var activeNonce = activeNonceEl ? (activeNonceEl.nonce || activeNonceEl.getAttribute('nonce') || '') : '';
       document.documentElement.setAttribute('lang', langCode);
       document.title = doc.title || document.title;
       root.innerHTML = parsed.nextRoot.innerHTML;
+
+      root.querySelectorAll('script[data-telegram-login]').forEach(function(oldScript) {
+        if (oldScript.getAttribute('src') !== 'https://telegram.org/js/telegram-widget.js?22') {
+          oldScript.remove();
+          return;
+        }
+        var fresh = document.createElement('script');
+        fresh.async = true;
+        fresh.src = 'https://telegram.org/js/telegram-widget.js?22';
+        ['data-telegram-login', 'data-size', 'data-radius', 'data-auth-url', 'data-request-access', 'data-lang'].forEach(function(name) {
+          var val = oldScript.getAttribute(name);
+          if (val !== null) fresh.setAttribute(name, val);
+        });
+        if (activeNonce) fresh.setAttribute('nonce', activeNonce);
+        if (oldScript.parentNode) oldScript.parentNode.replaceChild(fresh, oldScript);
+      });
 
       Object.keys(savedFields).forEach(function(id) {
         var el = document.getElementById(id);

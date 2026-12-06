@@ -7,6 +7,14 @@ import { handleItunesChart, handleItunesSearch, handleItunesStream, handleItunes
 import { handleKlipyTrending, handleKlipySearch } from './functions/klipy';
 import { loginPage } from './pages/login';
 import { registerPage } from './pages/register';
+import { telegramCompletePage } from './pages/telegramComplete';
+import {
+  getTelegramBotUsername,
+  getPendingTelegramRegistration,
+  handleTelegramAvatarPreview,
+  handleTelegramCallback,
+  handleTelegramComplete,
+} from './telegramAuth';
 import { profilePage, userNotFoundPage } from './pages/profile';
 import { settingsPage } from './pages/settings';
 import { activityPage } from './pages/activity';
@@ -169,6 +177,8 @@ export default {
       : env;
     const url = new URL(request.url);
     const isMedia = url.pathname.startsWith('/media/');
+    const allowTelegramWidget =
+      (url.pathname === '/login' || url.pathname === '/register') && Boolean(getTelegramBotUsername(activeEnv));
     try {
       let response = await handleRequest(request, activeEnv, url, ctx);
       if (
@@ -183,13 +193,13 @@ export default {
         h.set('Vary', 'Cookie, X-Requested-With');
         response = new Response(frag || fullText, { status: response.status, headers: h });
       }
-      return withSecurityHeaders(response, isMedia, url);
+      return withSecurityHeaders(response, isMedia, url, allowTelegramWidget);
     } catch (err: any) {
       console.error(err);
       return withSecurityHeaders(new Response('Internal Server Error', {
         status: 500,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-      }), isMedia, url);
+      }), isMedia, url, false);
     }
   },
 };
@@ -347,14 +357,53 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const addMode = url.searchParams.get('add') === '1';
       const user = await getUserFromRequest(env, request);
       if (user && !addMode) return redirect('/feed', request, setLangCookie);
-      return html(() => loginPage(t, userTheme, Boolean(user && addMode)), setLangCookie, isHttps);
+      const isAdd = Boolean(user && addMode);
+      const tgBot = getTelegramBotUsername(env);
+      const tgAuthUrl = tgBot ? `${url.origin}${isAdd ? '/auth/telegram/add' : '/auth/telegram'}` : '';
+      const tgErrCode = (url.searchParams.get('tg_err') || '').trim();
+      let initialError = '';
+      if (tgErrCode === 'expired') initialError = t.auth.telegramSessionExpired;
+      else if (tgErrCode === 'limit') initialError = t.auth.errAccountsLimitReached;
+      else if (tgErrCode === 'rate') initialError = t.auth.errTooManyIpAttempts(10);
+      else if (tgErrCode) initialError = t.auth.telegramAuthFailed;
+      return html(() => loginPage(t, userTheme, isAdd, tgBot, tgAuthUrl, initialError), setLangCookie, isHttps);
     }
 
     if (pathname === '/register' && method === 'GET') {
       const addMode = url.searchParams.get('add') === '1';
       const user = await getUserFromRequest(env, request);
       if (user && !addMode) return redirect('/feed', request, setLangCookie);
-      return html(() => registerPage(t, userTheme, Boolean(user && addMode)), setLangCookie, isHttps);
+      const isAdd = Boolean(user && addMode);
+      const tgBot = getTelegramBotUsername(env);
+      const tgAuthUrl = tgBot ? `${url.origin}${isAdd ? '/auth/telegram/add' : '/auth/telegram'}` : '';
+      return html(() => registerPage(t, userTheme, isAdd, tgBot, tgAuthUrl), setLangCookie, isHttps);
+    }
+
+    if (pathname === '/auth/telegram' && method === 'GET') {
+      return handleTelegramCallback(request, env, url, false);
+    }
+
+    if (pathname === '/auth/telegram/add' && method === 'GET') {
+      return handleTelegramCallback(request, env, url, true);
+    }
+
+    if (pathname === '/auth/telegram/complete' && method === 'GET') {
+      const pendingState = await getPendingTelegramRegistration(request, env);
+      if (!pendingState) {
+        return redirect('/login?tg_err=expired', request, setLangCookie);
+      }
+      return html(
+        () =>
+          telegramCompletePage(
+            pendingState.pending,
+            pendingState.usernameStatus,
+            pendingState.suggestedUsername,
+            t,
+            userTheme,
+          ),
+        setLangCookie,
+        isHttps,
+      );
     }
 
     if ((pathname === '/useraccept' || pathname === '/terms' || pathname === '/useraccept.ts') && method === 'GET') {
@@ -778,6 +827,14 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/auth/register' && method === 'POST') {
       return handleRegister(request, env);
+    }
+
+    if (pathname === '/api/auth/telegram/complete' && method === 'POST') {
+      return handleTelegramComplete(request, env);
+    }
+
+    if (pathname === '/api/auth/telegram/avatar-preview' && method === 'GET') {
+      return handleTelegramAvatarPreview(request, env);
     }
 
     if (pathname === '/api/auth/logout' && method === 'POST') {
@@ -1372,7 +1429,7 @@ function generateCspNonce(): string {
   return btoa(bin);
 }
 
-function withSecurityHeaders(response: Response, isMedia = false, url?: URL): Response {
+function withSecurityHeaders(response: Response, isMedia = false, url?: URL, allowTelegramWidget = false): Response {
   if (response.status === 101 || Boolean((response as Response & { webSocket?: unknown }).webSocket)) {
     return response;
   }
@@ -1391,10 +1448,12 @@ function withSecurityHeaders(response: Response, isMedia = false, url?: URL): Re
   } else {
     const wsScheme = url && url.protocol === 'http:' ? 'ws:' : 'wss:';
     const wsOrigin = url ? ` ${wsScheme}//${url.host}` : '';
-    const scriptDirective = cspNonce ? `script-src 'self' 'nonce-${cspNonce}'` : `script-src 'self'`;
+    const tgScript = allowTelegramWidget ? ' https://telegram.org' : '';
+    const tgFrame = allowTelegramWidget ? ' https://oauth.telegram.org' : '';
+    const scriptDirective = cspNonce ? `script-src 'self' 'nonce-${cspNonce}'${tgScript}` : `script-src 'self'${tgScript}`;
     headers.set(
       'Content-Security-Policy',
-      `default-src 'self'; ${scriptDirective}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://is1-ssl.mzstatic.com https://is2-ssl.mzstatic.com https://is3-ssl.mzstatic.com https://is4-ssl.mzstatic.com https://is5-ssl.mzstatic.com https://static.klipy.com https://static2.klipy.com https://media.klipy.com; media-src 'self' blob: https://audio-ssl.itunes.apple.com; connect-src 'self'${wsOrigin} https://itunes.apple.com https://audio-ssl.itunes.apple.com; frame-src 'self' https://www.youtube-nocookie.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`
+      `default-src 'self'; ${scriptDirective}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://is1-ssl.mzstatic.com https://is2-ssl.mzstatic.com https://is3-ssl.mzstatic.com https://is4-ssl.mzstatic.com https://is5-ssl.mzstatic.com https://static.klipy.com https://static2.klipy.com https://media.klipy.com; media-src 'self' blob: https://audio-ssl.itunes.apple.com; connect-src 'self'${wsOrigin} https://itunes.apple.com https://audio-ssl.itunes.apple.com; frame-src 'self' https://www.youtube-nocookie.com${tgFrame}; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`
     );
   }
 

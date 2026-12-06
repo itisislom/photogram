@@ -16,6 +16,8 @@ export interface Env {
   VAPID_SUBJECT?: string;
   ADMIN_PERMISSIONS?: string;
   KLIPY_API?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_BOT_USERNAME?: string;
 }
 
 export interface User {
@@ -25,6 +27,7 @@ export interface User {
   display_name: string;
   bio: string;
   avatar_key: string;
+  telegram_id?: string | null;
   is_verified?: number | boolean;
   notifications_enabled?: number | boolean;
   link_previews_enabled?: number | boolean;

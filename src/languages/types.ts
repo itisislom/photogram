@@ -109,6 +109,19 @@ export interface Translations {
     deleteAccountDeleting: string;
     errDeleteAccountRateLimit: string;
     errNewDeviceCooldown: (mins: number) => string;
+    orDivider: string;
+    telegramWelcomeTitle: string;
+    telegramWelcomeSubtitle: string;
+    telegramUsernameReady: string;
+    telegramUsernameTakenHint: (username: string) => string;
+    telegramUsernameChooseHint: string;
+    telegramBioLabel: string;
+    telegramPasswordLabel: string;
+    telegramContinueBtn: string;
+    telegramBackToLogin: string;
+    telegramSessionExpired: string;
+    telegramAuthFailed: string;
+    telegramAlreadyLinked: string;
   };
 
   feed: {

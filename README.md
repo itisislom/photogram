@@ -102,7 +102,7 @@
 - Full localization across **Russian (`ru`)**, **English (`en`)**, **Uzbek (`uz`)**, and **Kazakh (`kz`)**.
 
 ### 6. Security Controls
-- **Passwords & Sessions**: PBKDF2-SHA256 salted password hashes with timing-safe verification; `HttpOnly`, `Secure`, `SameSite=Lax` session cookies; session revocation on password change and lost-device recovery; server-enforced 1-hour new-device session cooldown (`NEW_DEVICE_COOLDOWN`, `403` + `Retry-After`) computed from `sessions.created_at` blocking password change, account deletion, E2EE lost-device recovery, and password-based backup deletion from fresh logins while preserving immediate control on older trusted sessions.
+- **Passwords, Telegram Login & Sessions**: PBKDF2-SHA256 salted password hashes with timing-safe verification; optional Telegram Login Widget authentication (`src/telegramAuth.ts`, `/auth/telegram`, `/auth/telegram/complete`) with server-side `HMAC-SHA256` (`timingSafeEqual`) & 5-minute replay checks, signed `HttpOnly` pending cookie (`pg_tg_pending`), SSRF-hardened Telegram CDN avatar import with 18+ Workers AI moderation, best-effort `bio` import via Bot API `getChat`, mandatory User Agreement + password setup for E2EE history sync, and 1-click re-login for existing Telegram-linked accounts; `HttpOnly`, `Secure`, `SameSite=Lax` session cookies; session revocation on password change and lost-device recovery; server-enforced 1-hour new-device session cooldown (`NEW_DEVICE_COOLDOWN`, `403` + `Retry-After`) computed from `sessions.created_at` blocking password change, account deletion, E2EE lost-device recovery, and password-based backup deletion from fresh logins while preserving immediate control on older trusted sessions.
 - **Request & Media Hardening**: Atomic rate limiting (`auth_rate_limits`), CSRF checks (`Origin` / `Sec-Fetch-Site`), strict allowlisted R2 `/media/*` access control with DM attachment membership verification, SSRF-hardened Link Preview proxy with raster magic-byte verification, and security headers (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, and strict per-request trusted-only cryptographic nonce CSP with zero `'unsafe-inline'` in `script-src`).
 - **Known Security Trade-offs & Threat Model**: Key Transparency is not implemented (first-contact verification relies on TOFU + optional Safety Number/QR comparison). Compromising the Neon DB or R2 storage alone yields only encrypted ciphertext and metadata, whereas compromising the web server delivering application JS executes within the web origin; leaking a Recovery Key exposes backed-up history but not active Double Ratchet session keys.
 
@@ -146,7 +146,8 @@ Photogram/
 │   │   │   ├── 2026-11-29_post_carousel.sql
 │   │   │   ├── 2026-11-29_post_edited_at.sql
 │   │   │   ├── 2026-11-29_post_music.sql
-│   │   │   └── 2026-11-29_post_music_trim.sql
+│   │   │   ├── 2026-11-29_post_music_trim.sql
+│   │   │   └── 2026-12-06_telegram_auth.sql
 │   ├── functions/
 │   │   ├── itunes/
 │   │   │   └── index.ts                # iTunes chart/search/lookup/stream/cover handlers
@@ -165,8 +166,8 @@ Photogram/
 │   │   ├── settings.ts                 # Theme, language, notifications, App Permissions, Link Previews, Devices, Backup & Delete Account
 │   │   ├── activity.ts / accountlist.ts / notifications.ts
 │   │   ├── choosemusic.ts / commentsModal.ts / gifPicker.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
-│   │   ├── sublist.ts / subslist.ts / nav.ts / login.ts / register.ts / useraccept.ts / error.ts
-│   ├── activity.ts / auth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts
+│   │   ├── sublist.ts / subslist.ts / nav.ts / login.ts / register.ts / telegramComplete.ts / useraccept.ts / error.ts
+│   ├── activity.ts / auth.ts / telegramAuth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts
 │   ├── index.ts                        # Main Cloudflare Pages Worker router
 │   ├── linkPreview.ts                  # Opt-in SSRF-hardened link metadata & image proxy
 │   ├── messages.ts / notifications.ts / posts.ts / profile.ts
@@ -177,7 +178,8 @@ Photogram/
 │   ├── backup.test.mjs                 # Encrypted backup, conflict merge, Device Transfer & SQL parity suite
 │   ├── push.test.mjs                   # Web Push RFC 8291 encryption, adaptive badge SVG & Service Worker suite
 │   ├── historySync.test.mjs            # Zero-knowledge cloud history sync, multi-device & hacker security suite
-│   └── moderation.test.mjs             # Workers AI moderation, ADMIN_PERMISSIONS, account deletion, exploremusic, exploretag, KLIPY GIF, cooldown & recommendations suite
+│   ├── moderation.test.mjs             # Workers AI moderation, ADMIN_PERMISSIONS, account deletion, exploremusic, exploretag, KLIPY GIF, cooldown & recommendations suite
+│   └── telegramAuth.test.mjs           # Telegram Login HMAC, SSRF, avatar moderation, signup & relogin suite
 ├── workers/
 │   └── realtime/
 │       ├── src/index.ts                # Durable Object UserHub (WebSocket Hibernation)
@@ -207,7 +209,7 @@ npm install
 ```
 
 ### 2. Configure Environment & Bindings
-Copy `wrangler.toml.example` to `wrangler.toml` and configure your Cloudflare R2 bucket, service binding to `photogram-realtime`, and secrets (`DATABASE_URL` for Neon PostgreSQL, VAPID keys for Web Push, `KLIPY_API` for GIF search/trending) in `.dev.vars` locally or in Cloudflare Pages project settings.
+Copy `wrangler.toml.example` to `wrangler.toml` and configure your Cloudflare R2 bucket, service binding to `photogram-realtime`, and secrets (`DATABASE_URL` for Neon PostgreSQL, VAPID keys for Web Push, `KLIPY_API` for GIF search/trending, `TELEGRAM_BOT_TOKEN` & `TELEGRAM_BOT_USERNAME` for Telegram Login) in `.dev.vars` locally or in Cloudflare Pages project settings.
 
 ### 3. Build, Test & Run Locally
 Build the client E2EE bundle + Pages worker and run the automated E2EE & security test suite:

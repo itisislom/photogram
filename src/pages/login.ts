@@ -1,12 +1,26 @@
-import { layout, esc, safeJsonForScript, EYE_OPEN_ICON, EYE_CLOSED_ICON } from './layout';
+import { layout, esc, safeJsonForScript, trustedScriptOpen, EYE_OPEN_ICON, EYE_CLOSED_ICON } from './layout';
 import { Translations, ru, renderLangSwitcherHtml } from '../languages';
 
 const LOGO = `<svg viewBox="0 0 24 24" fill="white"><path d="M9.4 4L7.6 6H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-3.6L14.6 4H9.4zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/><circle cx="12" cy="12" r="3"/></svg>`;
 
-export function loginPage(t: Translations = ru, theme?: string, addMode = false): string {
+export function loginPage(
+  t: Translations = ru,
+  theme?: string,
+  addMode = false,
+  telegramBotUsername = '',
+  telegramAuthUrl = '',
+  initialError = '',
+): string {
   const registerHref = addMode ? '/register?add=1' : '/register';
   const backLinkHtml = addMode
     ? `<a href="/accountlist" class="auth-back-link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg><span>${esc(t.auth.backToAccounts)}</span></a>`
+    : '';
+  const tgLang = t.code === 'kz' ? 'kk' : t.code;
+  const telegramBlockHtml = telegramBotUsername && telegramAuthUrl
+    ? `<div class="auth-divider"><span>${esc(t.auth.orDivider)}</span></div>
+    <div class="auth-tg-wrap" id="telegramLoginWrap">
+      ${trustedScriptOpen(`async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="${esc(telegramBotUsername)}" data-size="large" data-radius="10" data-auth-url="${esc(telegramAuthUrl)}" data-request-access="write" data-lang="${esc(tgLang)}"`)}</script>
+    </div>`
     : '';
   const body = `
 <div class="auth-page">
@@ -16,7 +30,7 @@ export function loginPage(t: Translations = ru, theme?: string, addMode = false)
       <div class="auth-logo-icon">${LOGO}</div>
       <h1>Photogram</h1>
     </div>
-    <div class="auth-error" id="err"></div>
+    <div class="auth-error${initialError ? ' visible' : ''}" id="err">${esc(initialError)}</div>
     <form class="auth-form" id="form" autocomplete="off">
       <div class="input-field">
         <input type="text" id="login" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
@@ -32,6 +46,7 @@ export function loginPage(t: Translations = ru, theme?: string, addMode = false)
       </div>
       <button type="submit" class="btn btn-primary" id="btn">${esc(t.auth.loginBtn)}</button>
     </form>
+    ${telegramBlockHtml}
     <div class="auth-footer">
       ${esc(t.auth.noAccount)} <a href="${registerHref}">${esc(t.auth.registerBtn)}</a>
     </div>

@@ -47,7 +47,7 @@ async function sha256(data: string): Promise<string> {
   return hex(buf);
 }
 
-function parseCookie(header: string, name: string): string | null {
+export function parseCookie(header: string, name: string): string | null {
   const m = header.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
   return m ? m[1] : null;
 }
@@ -178,7 +178,7 @@ async function deriveKey(
   return new Uint8Array(bits);
 }
 
-async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const hash = await deriveKey(password, salt, PBKDF2_ITERATIONS);
   return `${PBKDF2_ITERATIONS}:${hex(salt)}:${hex(hash)}`;
@@ -194,7 +194,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return crypto.subtle.timingSafeEqual(computed, storedHash);
 }
 
-function isSecure(request: Request): boolean {
+export function isSecure(request: Request): boolean {
   const url = new URL(request.url);
   if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
     return url.protocol === 'https:';
@@ -202,7 +202,7 @@ function isSecure(request: Request): boolean {
   return true;
 }
 
-function sessionCookie(token: string, secure: boolean): string {
+export function sessionCookie(token: string, secure: boolean): string {
   const parts = [
     `session=${token}`,
     'HttpOnly',
@@ -244,7 +244,7 @@ interface DeviceSessionEntry {
   user: SavedAccountItem;
 }
 
-async function resolveDeviceSessions(env: Env, request: Request): Promise<{
+export async function resolveDeviceSessions(env: Env, request: Request): Promise<{
   entries: DeviceSessionEntry[];
   activeRaw: string | null;
   rawCookieValue: string;
@@ -359,7 +359,7 @@ export async function getDeviceSessionUserIds(env: Env, request: Request): Promi
   return out;
 }
 
-async function createSession(env: Env, userId: number): Promise<string> {
+export async function createSession(env: Env, userId: number): Promise<string> {
   try {
     await env.DB.prepare("DELETE FROM sessions WHERE expires_at < datetime('now')").run();
   } catch {}

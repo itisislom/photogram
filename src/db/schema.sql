@@ -9,8 +9,11 @@ CREATE TABLE IF NOT EXISTS users (
     is_verified           INTEGER NOT NULL DEFAULT 0,
     notifications_enabled INTEGER NOT NULL DEFAULT 1,
     link_previews_enabled INTEGER NOT NULL DEFAULT 0,
+    telegram_id           TEXT    DEFAULT NULL,
     created_at            TEXT    NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_telegram_id ON users (telegram_id) WHERE telegram_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT    PRIMARY KEY,
