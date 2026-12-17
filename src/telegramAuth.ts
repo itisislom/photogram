@@ -53,6 +53,17 @@ export function getTelegramBotUsername(env: Env): string {
   return botUser;
 }
 
+export async function hasDeviceLinkedTelegramAccount(env: Env, request: Request): Promise<boolean> {
+  const deviceSessions = await resolveDeviceSessions(env, request);
+  for (const entry of deviceSessions.entries) {
+    const row = await env.DB.prepare('SELECT telegram_id FROM users WHERE id = ?')
+      .bind(entry.user.id)
+      .first<{ telegram_id?: string | null }>();
+    if (row && row.telegram_id) return true;
+  }
+  return false;
+}
+
 function unhex(str: string): Uint8Array {
   const out = new Uint8Array(str.length / 2);
   for (let i = 0; i < str.length; i += 2) {
@@ -343,6 +354,9 @@ export async function handleTelegramCallback(
   if (existing) {
     const deviceSessions = await resolveDeviceSessions(env, request);
     const existingDeviceEntry = deviceSessions.entries.find((e) => Number(e.user.id) === Number(existing.id));
+    if (addMode && existingDeviceEntry) {
+      return redirectWithCookies('/login?add=1&tg_err=already_added', request);
+    }
     if (!existingDeviceEntry && deviceSessions.entries.length >= MAX_SAVED_ACCOUNTS) {
       return redirectWithCookies(addMode ? '/login?add=1&tg_err=limit' : '/login?tg_err=limit', request);
     }
@@ -520,7 +534,7 @@ export async function handleTelegramComplete(request: Request, env: Env): Promis
 
   try {
     await env.DB.prepare(
-      'INSERT INTO users (username, email, password_hash, display_name, bio, telegram_id) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO users (username, email, password_hash, display_name, bio, telegram_id, link_previews_enabled) VALUES (?, ?, ?, ?, ?, ?, 1)',
     )
       .bind(username, email, pwHash, displayName, bio, pending.tgId)
       .run();

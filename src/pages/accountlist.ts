@@ -52,7 +52,14 @@ function renderAccountItemsHtml(accounts: SavedAccountItem[], t: Translations): 
     .join('');
 }
 
-function renderAddAccountBtnHtml(limitReached: boolean, t: Translations, btnId: string, textId: string): string {
+function renderAddAccountBtnHtml(
+  limitReached: boolean,
+  t: Translations,
+  btnId: string,
+  textId: string,
+  returnTo: string = '/accountlist',
+): string {
+  const addHref = `/login?add=1&returnTo=${encodeURIComponent(returnTo)}`;
   return limitReached
     ? `
     <button type="button" class="accountlist-add-btn is-disabled" id="${btnId}" disabled>
@@ -60,7 +67,7 @@ function renderAddAccountBtnHtml(limitReached: boolean, t: Translations, btnId: 
       <span id="${textId}">${escapeHtml(t.auth.errAccountsLimitReached)}</span>
     </button>`
     : `
-    <a href="/login?add=1" class="accountlist-add-btn" id="${btnId}">
+    <a href="${escapeHtml(addHref)}" class="accountlist-add-btn" id="${btnId}">
       <span class="accountlist-add-icon">${PLUS_ICON}</span>
       <span id="${textId}">${escapeHtml(t.auth.addAccount)}</span>
     </a>`;
@@ -73,7 +80,7 @@ export function renderAccountSwitcherSheetHtml(
   const count = accounts.length;
   const limitReached = count >= MAX_SAVED_ACCOUNTS;
   const itemsHtml = renderAccountItemsHtml(accounts, t);
-  const addBtnHtml = renderAddAccountBtnHtml(limitReached, t, 'accountSwitcherAddBtn', 'accountSwitcherAddBtnText');
+  const addBtnHtml = renderAddAccountBtnHtml(limitReached, t, 'accountSwitcherAddBtn', 'accountSwitcherAddBtnText', '/profile');
 
   return `
 <div class="comments-sheet-backdrop" id="accountSwitcherSheet" style="display:none;" aria-hidden="true">
@@ -388,7 +395,9 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
               if (leftCount < ${MAX_SAVED_ACCOUNTS}) {
                 var wrap = document.getElementById('accountSwitcherAddWrap');
                 if (wrap) {
-                  wrap.innerHTML = '<a href="/login?add=1" class="accountlist-add-btn" id="accountSwitcherAddBtn">' +
+                  var retPath = (window.location && window.location.pathname && window.location.pathname.charAt(0) === '/') ? window.location.pathname : '/profile';
+                  var addHref = '/login?add=1&returnTo=' + encodeURIComponent(retPath);
+                  wrap.innerHTML = '<a href="' + addHref + '" class="accountlist-add-btn" id="accountSwitcherAddBtn">' +
                     '<span class="accountlist-add-icon">' + i18n.plusIcon + '</span>' +
                     '<span>' + i18n.addAccount + '</span>' +
                   '</a>';
@@ -554,7 +563,7 @@ export function accountListPage(
               if (leftCount < ${MAX_SAVED_ACCOUNTS}) {
                 var wrap = document.getElementById('addAccountWrap');
                 if (wrap) {
-                  wrap.innerHTML = '<a href="/login?add=1" class="accountlist-add-btn" id="addAccountBtn">' +
+                  wrap.innerHTML = '<a href="/login?add=1&returnTo=%2Faccountlist" class="accountlist-add-btn" id="addAccountBtn">' +
                     '<span class="accountlist-add-icon">' + i18n.plusIcon + '</span>' +
                     '<span>' + i18n.addAccount + '</span>' +
                   '</a>';

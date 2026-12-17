@@ -206,7 +206,7 @@ const env = {
   },
 };
 
-const base = 'https://photogramapp.pages.dev';
+const base = 'https://photogramapp.com';
 
 async function registerUser(username, displayName, password) {
   const fd = new FormData();

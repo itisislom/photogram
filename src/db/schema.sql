@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
     avatar_key    TEXT    NOT NULL DEFAULT '',
     is_verified           INTEGER NOT NULL DEFAULT 0,
     notifications_enabled INTEGER NOT NULL DEFAULT 1,
-    link_previews_enabled INTEGER NOT NULL DEFAULT 0,
+    link_previews_enabled INTEGER NOT NULL DEFAULT 1,
     telegram_id           TEXT    DEFAULT NULL,
     created_at            TEXT    NOT NULL DEFAULT (datetime('now'))
 );

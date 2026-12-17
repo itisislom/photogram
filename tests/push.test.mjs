@@ -145,7 +145,7 @@ const env = {
   DB: makeDbAdapter(sqlite),
   VAPID_PUBLIC_KEY: base64UrlEncode(vapidPubRaw),
   VAPID_PRIVATE_KEY: vapidPrivJwk.d,
-  VAPID_SUBJECT: 'mailto:test@photogramapp.pages.dev',
+  VAPID_SUBJECT: 'mailto:test@photogramapp.com',
   STORAGE: {
     async put(key, val) {
       r2Store.set(key, val instanceof Uint8Array ? new Uint8Array(val) : new Uint8Array(await new Response(val).arrayBuffer()));
@@ -163,7 +163,7 @@ const env = {
   },
 };
 
-const origin = 'https://photogramapp.pages.dev';
+const origin = 'https://photogramapp.com';
 const bgPromises = [];
 const ctx = { waitUntil(p) { bgPromises.push(p); } };
 async function flushBg() {

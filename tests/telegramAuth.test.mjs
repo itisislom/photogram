@@ -209,7 +209,7 @@ globalThis.fetch = async (input, init) => {
 
 try {
   const envNoTg = makeEnv(false);
-  const loginNoTg = await worker.fetch(new Request('https://photogramapp.pages.dev/login'), envNoTg);
+  const loginNoTg = await worker.fetch(new Request('https://photogramapp.com/login'), envNoTg);
   assert.equal(loginNoTg.status, 200);
   const loginNoTgHtml = await loginNoTg.text();
   const loginNoTgCsp = loginNoTg.headers.get('content-security-policy') || '';
@@ -222,7 +222,7 @@ try {
   for (const lang of ['ru', 'en', 'uz', 'kz']) {
     for (const route of ['/login', '/register']) {
       const res = await worker.fetch(
-        new Request(`https://photogramapp.pages.dev${route}`, { headers: { Cookie: `lang=${lang}` } }),
+        new Request(`https://photogramapp.com${route}`, { headers: { Cookie: `lang=${lang}` } }),
         envTg,
       );
       assert.equal(res.status, 200);
@@ -231,7 +231,7 @@ try {
       const expectedTgLang = lang === 'kz' ? 'kk' : lang;
       assert.ok(html.includes('https://telegram.org/js/telegram-widget.js?22'), `${route} (${lang}) missing widget`);
       assert.ok(html.includes(`data-telegram-login="${BOT_USERNAME}"`), `${route} (${lang}) missing bot username`);
-      assert.ok(html.includes('data-auth-url="https://photogramapp.pages.dev/auth/telegram"'), `${route} (${lang}) missing auth url`);
+      assert.ok(html.includes('data-auth-url="https://photogramapp.com/auth/telegram"'), `${route} (${lang}) missing auth url`);
       assert.ok(html.includes('data-request-access="write"'), `${route} (${lang}) missing write access`);
       assert.ok(html.includes(`data-lang="${expectedTgLang}"`), `${route} (${lang}) missing data-lang="${expectedTgLang}"`);
       assert.ok(html.includes('script[data-telegram-login]') && html.includes('var isTgWidget ='), `${route} (${lang}) missing soft-reload Telegram widget remount`);
@@ -240,42 +240,42 @@ try {
       assertScriptsNonceAndSyntax(html, csp, `${route} (${lang})`);
     }
   }
-  const termsRes = await worker.fetch(new Request('https://photogramapp.pages.dev/useraccept'), envTg);
+  const termsRes = await worker.fetch(new Request('https://photogramapp.com/useraccept'), envTg);
   assert.ok(!(termsRes.headers.get('content-security-policy') || '').includes('telegram.org'), 'Non-auth pages must not relax CSP for Telegram');
   console.log('3. Widget rendering, CSP scoping, nonce & JS syntax across 4 languages PASSED');
 
   const nowSec = Math.floor(Date.now() / 1000);
   const forgedRes = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?id=100001&first_name=Alice&auth_date=${nowSec}&hash=${'a'.repeat(64)}`),
+    new Request(`https://photogramapp.com/auth/telegram?id=100001&first_name=Alice&auth_date=${nowSec}&hash=${'a'.repeat(64)}`),
     envTg,
   );
   assert.equal(forgedRes.status, 302);
-  assert.equal(forgedRes.headers.get('location'), 'https://photogramapp.pages.dev/login?tg_err=invalid');
+  assert.equal(forgedRes.headers.get('location'), 'https://photogramapp.com/login?tg_err=invalid');
   assert.equal(cookiePairFromSetCookies(extractSetCookies(forgedRes), 'pg_tg_pending'), '');
 
   const expiredPayload = signTelegramPayload({ id: '100001', first_name: 'Alice', auth_date: String(nowSec - 360) });
   const expiredRes = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?${toQuery(expiredPayload)}`),
+    new Request(`https://photogramapp.com/auth/telegram?${toQuery(expiredPayload)}`),
     envTg,
   );
   assert.equal(expiredRes.status, 302);
-  assert.equal(expiredRes.headers.get('location'), 'https://photogramapp.pages.dev/login?tg_err=expired');
+  assert.equal(expiredRes.headers.get('location'), 'https://photogramapp.com/login?tg_err=expired');
 
   const futurePayload = signTelegramPayload({ id: '100001', first_name: 'Alice', auth_date: String(nowSec + 120) });
   const futureRes = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?${toQuery(futurePayload)}`),
+    new Request(`https://photogramapp.com/auth/telegram?${toQuery(futurePayload)}`),
     envTg,
   );
   assert.equal(futureRes.status, 302);
-  assert.equal(futureRes.headers.get('location'), 'https://photogramapp.pages.dev/login?tg_err=expired');
+  assert.equal(futureRes.headers.get('location'), 'https://photogramapp.com/login?tg_err=expired');
 
   const badIdPayload = signTelegramPayload({ id: 'abc', first_name: 'Alice', auth_date: String(nowSec) });
   const badIdRes = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?${toQuery(badIdPayload)}`),
+    new Request(`https://photogramapp.com/auth/telegram?${toQuery(badIdPayload)}`),
     envTg,
   );
   assert.equal(badIdRes.status, 302);
-  assert.equal(badIdRes.headers.get('location'), 'https://photogramapp.pages.dev/login?tg_err=invalid');
+  assert.equal(badIdRes.headers.get('location'), 'https://photogramapp.com/login?tg_err=invalid');
   console.log('4. HMAC forgery, replay expiry & malformed ID rejection PASSED');
 
   const ssrfEvilPayload = signTelegramPayload({
@@ -286,15 +286,15 @@ try {
     auth_date: String(nowSec),
   });
   const ssrfEvilCb = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?${toQuery(ssrfEvilPayload)}`),
+    new Request(`https://photogramapp.com/auth/telegram?${toQuery(ssrfEvilPayload)}`),
     envTg,
   );
   assert.equal(ssrfEvilCb.status, 302);
-  assert.equal(ssrfEvilCb.headers.get('location'), 'https://photogramapp.pages.dev/auth/telegram/complete');
+  assert.equal(ssrfEvilCb.headers.get('location'), 'https://photogramapp.com/auth/telegram/complete');
   const evilPendingCookie = cookiePairFromSetCookies(extractSetCookies(ssrfEvilCb), 'pg_tg_pending');
   assert.ok(evilPendingCookie, 'Expected pending cookie');
   const evilPreview = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/avatar-preview', { headers: { Cookie: evilPendingCookie } }),
+    new Request('https://photogramapp.com/api/auth/telegram/avatar-preview', { headers: { Cookie: evilPendingCookie } }),
     envTg,
   );
   assert.equal(evilPreview.status, 404);
@@ -308,12 +308,12 @@ try {
     auth_date: String(nowSec),
   });
   const ssrfRedirCb = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?${toQuery(ssrfRedirectPayload)}`),
+    new Request(`https://photogramapp.com/auth/telegram?${toQuery(ssrfRedirectPayload)}`),
     envTg,
   );
   const redirPendingCookie = cookiePairFromSetCookies(extractSetCookies(ssrfRedirCb), 'pg_tg_pending');
   const redirPreview = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/avatar-preview', { headers: { Cookie: redirPendingCookie } }),
+    new Request('https://photogramapp.com/api/auth/telegram/avatar-preview', { headers: { Cookie: redirPendingCookie } }),
     envTg,
   );
   assert.equal(redirPreview.status, 404);
@@ -329,11 +329,11 @@ try {
     auth_date: String(nowSec),
   });
   const aliceCb = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?${toQuery(alicePayload)}`),
+    new Request(`https://photogramapp.com/auth/telegram?${toQuery(alicePayload)}`),
     envTg,
   );
   assert.equal(aliceCb.status, 302);
-  assert.equal(aliceCb.headers.get('location'), 'https://photogramapp.pages.dev/auth/telegram/complete');
+  assert.equal(aliceCb.headers.get('location'), 'https://photogramapp.com/auth/telegram/complete');
   const aliceSetCookies = extractSetCookies(aliceCb);
   const alicePendingCookie = cookiePairFromSetCookies(aliceSetCookies, 'pg_tg_pending');
   assert.ok(alicePendingCookie, 'Expected pg_tg_pending cookie');
@@ -341,7 +341,7 @@ try {
 
   for (const lang of ['ru', 'en', 'uz', 'kz']) {
     const welcomeRes = await worker.fetch(
-      new Request('https://photogramapp.pages.dev/auth/telegram/complete', {
+      new Request('https://photogramapp.com/auth/telegram/complete', {
         headers: { Cookie: `${alicePendingCookie}; lang=${lang}` },
       }),
       envTg,
@@ -358,11 +358,11 @@ try {
     assertScriptsNonceAndSyntax(welcomeHtml, welcomeCsp, `/auth/telegram/complete (${lang})`);
   }
 
-  const unauthPreview = await worker.fetch(new Request('https://photogramapp.pages.dev/api/auth/telegram/avatar-preview'), envTg);
+  const unauthPreview = await worker.fetch(new Request('https://photogramapp.com/api/auth/telegram/avatar-preview'), envTg);
   assert.equal(unauthPreview.status, 404);
 
   const authPreview = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/avatar-preview', { headers: { Cookie: alicePendingCookie } }),
+    new Request('https://photogramapp.com/api/auth/telegram/avatar-preview', { headers: { Cookie: alicePendingCookie } }),
     envTg,
   );
   assert.equal(authPreview.status, 200);
@@ -375,7 +375,7 @@ try {
   fdNoTerms.append('bio', 'Photographer from Tashkent');
   fdNoTerms.append('password', 'StrongPass123!');
   const noTermsRes = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/complete', {
+    new Request('https://photogramapp.com/api/auth/telegram/complete', {
       method: 'POST',
       headers: { Cookie: alicePendingCookie },
       body: fdNoTerms,
@@ -391,7 +391,7 @@ try {
   fdShortPw.append('password', '1234567');
   fdShortPw.append('terms', '1');
   const shortPwRes = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/complete', {
+    new Request('https://photogramapp.com/api/auth/telegram/complete', {
       method: 'POST',
       headers: { Cookie: alicePendingCookie },
       body: fdShortPw,
@@ -406,7 +406,7 @@ try {
   fdTampered.append('password', 'StrongPass123!');
   fdTampered.append('terms', '1');
   const tamperedRes = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/complete', {
+    new Request('https://photogramapp.com/api/auth/telegram/complete', {
       method: 'POST',
       headers: { Cookie: `${alicePendingCookie}tamper` },
       body: fdTampered,
@@ -422,7 +422,7 @@ try {
   fdValid.append('password', 'StrongPass123!');
   fdValid.append('terms', '1');
   const completeRes = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/complete', {
+    new Request('https://photogramapp.com/api/auth/telegram/complete', {
       method: 'POST',
       headers: { Cookie: alicePendingCookie },
       body: fdValid,
@@ -438,16 +438,17 @@ try {
   assert.ok(aliceSessionCookie, 'Expected session cookie after completion');
   assert.ok(completeCookies.some((c) => c.startsWith('pg_tg_pending=;') && c.includes('Max-Age=0')), 'Pending cookie must be cleared');
 
-  const aliceRow = sqlite.prepare('SELECT username, display_name, bio, avatar_key, telegram_id, password_hash FROM users WHERE id = ?').get(completeJson.user_id);
+  const aliceRow = sqlite.prepare('SELECT username, display_name, bio, avatar_key, telegram_id, password_hash, link_previews_enabled FROM users WHERE id = ?').get(completeJson.user_id);
   assert.equal(aliceRow.username, 'alice_tg');
   assert.equal(aliceRow.display_name, 'Alice Smith');
   assert.equal(aliceRow.bio, 'Photographer from Tashkent');
   assert.equal(aliceRow.telegram_id, '100001');
+  assert.equal(Number(aliceRow.link_previews_enabled), 1, 'Expected link_previews_enabled=1 by default for Telegram signup');
   assert.ok(aliceRow.avatar_key && r2Store.has(aliceRow.avatar_key), 'Expected avatar uploaded to R2');
   assert.ok(/^[0-9]+:[a-f0-9]+:[a-f0-9]+$/.test(aliceRow.password_hash), 'Expected PBKDF2 password hash');
 
   const feedCheck = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/feed', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/feed', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(feedCheck.status, 200);
@@ -456,9 +457,9 @@ try {
   pwLoginFd.append('login', 'alice_tg');
   pwLoginFd.append('password', 'StrongPass123!');
   const pwLoginRes = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/login', {
+    new Request('https://photogramapp.com/api/auth/login', {
       method: 'POST',
-      headers: { Origin: 'https://photogramapp.pages.dev', 'Sec-Fetch-Site': 'same-origin' },
+      headers: { Origin: 'https://photogramapp.com', 'Sec-Fetch-Site': 'same-origin' },
       body: pwLoginFd,
     }),
     envTg,
@@ -473,11 +474,11 @@ try {
     auth_date: String(nowSec),
   });
   const reloginRes = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?${toQuery(reloginPayload)}`),
+    new Request(`https://photogramapp.com/auth/telegram?${toQuery(reloginPayload)}`),
     envTg,
   );
   assert.equal(reloginRes.status, 302);
-  assert.equal(reloginRes.headers.get('location'), 'https://photogramapp.pages.dev/feed');
+  assert.equal(reloginRes.headers.get('location'), 'https://photogramapp.com/feed');
   assert.ok(cookiePairFromSetCookies(extractSetCookies(reloginRes), 'session'), 'Expected direct session on relogin');
   const aliceAfterRelogin = sqlite.prepare('SELECT display_name, username FROM users WHERE telegram_id = ?').get('100001');
   assert.equal(aliceAfterRelogin.display_name, 'Alice Smith');
@@ -491,14 +492,14 @@ try {
     auth_date: String(nowSec),
   });
   const takenCb = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?${toQuery(takenPayload)}`),
+    new Request(`https://photogramapp.com/auth/telegram?${toQuery(takenPayload)}`),
     envTg,
   );
   assert.equal(takenCb.status, 302);
-  assert.equal(takenCb.headers.get('location'), 'https://photogramapp.pages.dev/auth/telegram/complete');
+  assert.equal(takenCb.headers.get('location'), 'https://photogramapp.com/auth/telegram/complete');
   const bobPendingCookie = cookiePairFromSetCookies(extractSetCookies(takenCb), 'pg_tg_pending');
   const bobWelcome = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/auth/telegram/complete', { headers: { Cookie: `${bobPendingCookie}; lang=ru` } }),
+    new Request('https://photogramapp.com/auth/telegram/complete', { headers: { Cookie: `${bobPendingCookie}; lang=ru` } }),
     envTg,
   );
   assert.equal(bobWelcome.status, 200);
@@ -512,7 +513,7 @@ try {
   fdConflict.append('password', 'BobPass1234!');
   fdConflict.append('terms', '1');
   const conflictRes = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/complete', {
+    new Request('https://photogramapp.com/api/auth/telegram/complete', {
       method: 'POST',
       headers: { Cookie: bobPendingCookie },
       body: fdConflict,
@@ -527,7 +528,7 @@ try {
   fdBobOk.append('password', 'BobPass1234!');
   fdBobOk.append('terms', '1');
   const bobDone = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/complete', {
+    new Request('https://photogramapp.com/api/auth/telegram/complete', {
       method: 'POST',
       headers: { Cookie: bobPendingCookie },
       body: fdBobOk,
@@ -546,7 +547,7 @@ try {
     auth_date: String(nowSec),
   });
   const nsfwCb = await worker.fetch(
-    new Request(`https://photogramapp.pages.dev/auth/telegram?${toQuery(nsfwPayload)}`),
+    new Request(`https://photogramapp.com/auth/telegram?${toQuery(nsfwPayload)}`),
     envTg,
   );
   const charliePending = cookiePairFromSetCookies(extractSetCookies(nsfwCb), 'pg_tg_pending');
@@ -556,7 +557,7 @@ try {
   fdCharlie.append('password', 'CharliePass99!');
   fdCharlie.append('terms', '1');
   const charlieRes = await worker.fetch(
-    new Request('https://photogramapp.pages.dev/api/auth/telegram/complete', {
+    new Request('https://photogramapp.com/api/auth/telegram/complete', {
       method: 'POST',
       headers: { Cookie: charliePending },
       body: fdCharlie,
@@ -568,6 +569,152 @@ try {
   const charlieRow = sqlite.prepare('SELECT avatar_key FROM users WHERE id = ?').get(charlieJson.user_id);
   assert.ok(!charlieRow.avatar_key, '18+ rejected Telegram avatar must not be saved');
   console.log('9. 18+ moderation rejection of Telegram avatar (graceful skip) PASSED');
+
+  for (const addRoute of ['/login?add=1', '/register?add=1']) {
+    const addPageWhenTgLoggedIn = await worker.fetch(
+      new Request(`https://photogramapp.com${addRoute}`, {
+        headers: { Cookie: aliceSessionCookie },
+      }),
+      envTg,
+    );
+    assert.equal(addPageWhenTgLoggedIn.status, 200);
+    const addHtml = await addPageWhenTgLoggedIn.text();
+    assert.ok(
+      !addHtml.includes('id="telegramLoginWrap"') && !addHtml.includes('data-telegram-login='),
+      `${addRoute} must hide Telegram widget when device already has a Telegram-linked account`,
+    );
+  }
+
+  const addSameTgPayload = signTelegramPayload({
+    id: '100001',
+    first_name: 'Alice',
+    username: 'alice_tg',
+    auth_date: String(nowSec),
+  });
+  const addSameTgRes = await worker.fetch(
+    new Request(`https://photogramapp.com/auth/telegram/add?${toQuery(addSameTgPayload)}`, {
+      headers: { Cookie: aliceSessionCookie },
+    }),
+    envTg,
+  );
+  assert.equal(addSameTgRes.status, 302);
+  assert.equal(addSameTgRes.headers.get('location'), 'https://photogramapp.com/login?add=1&tg_err=already_added');
+
+  const regFd = new FormData();
+  regFd.append('username', 'regular_no_tg');
+  regFd.append('display_name', 'Regular User');
+  regFd.append('password', 'RegularPass123!');
+  regFd.append('terms', '1');
+  const regRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/auth/register', {
+      method: 'POST',
+      headers: { Origin: 'https://photogramapp.com', 'Sec-Fetch-Site': 'same-origin' },
+      body: regFd,
+    }),
+    envTg,
+  );
+  assert.equal(regRes.status, 201);
+  const regularSessionCookie = cookiePairFromSetCookies(extractSetCookies(regRes), 'session');
+  assert.ok(regularSessionCookie, 'Expected regular account session cookie');
+
+  for (const addRoute of ['/login?add=1', '/register?add=1']) {
+    const addPageRegular = await worker.fetch(
+      new Request(`https://photogramapp.com${addRoute}`, {
+        headers: { Cookie: regularSessionCookie },
+      }),
+      envTg,
+    );
+    assert.equal(addPageRegular.status, 200);
+    const addRegularHtml = await addPageRegular.text();
+    assert.ok(
+      addRegularHtml.includes('data-auth-url="https://photogramapp.com/auth/telegram/add"'),
+      `${addRoute} must still show Telegram widget when device has no Telegram-linked account`,
+    );
+  }
+  console.log('10. Hide Telegram widget in add-account mode when device already has Telegram account PASSED');
+
+  const addFromProfileRes = await worker.fetch(
+    new Request('https://photogramapp.com/login?add=1&returnTo=%2Fprofile', {
+      headers: { Cookie: aliceSessionCookie },
+    }),
+    envTg,
+  );
+  assert.equal(addFromProfileRes.status, 200);
+  const addFromProfileHtml = await addFromProfileRes.text();
+  assert.ok(addFromProfileHtml.includes('href="/profile" class="auth-back-link"'), 'Back arrow must return to /profile');
+  assert.ok(addFromProfileHtml.includes('href="/register?add=1&returnTo=%2Fprofile"'), 'Register link must preserve returnTo=/profile');
+
+  const regFromProfileRes = await worker.fetch(
+    new Request('https://photogramapp.com/register?add=1&returnTo=%2Fprofile', {
+      headers: { Cookie: aliceSessionCookie },
+    }),
+    envTg,
+  );
+  assert.equal(regFromProfileRes.status, 200);
+  const regFromProfileHtml = await regFromProfileRes.text();
+  assert.ok(regFromProfileHtml.includes('href="/profile" class="auth-back-link"'), 'Register back arrow must return to /profile');
+  assert.ok(regFromProfileHtml.includes('href="/login?add=1&returnTo=%2Fprofile"'), 'Login link must preserve returnTo=/profile');
+
+  const addFromAccListRes = await worker.fetch(
+    new Request('https://photogramapp.com/login?add=1&returnTo=%2Faccountlist', {
+      headers: { Cookie: aliceSessionCookie },
+    }),
+    envTg,
+  );
+  assert.equal(addFromAccListRes.status, 200);
+  const addFromAccListHtml = await addFromAccListRes.text();
+  assert.ok(addFromAccListHtml.includes('href="/accountlist" class="auth-back-link"'), 'Back arrow from /accountlist must return to /accountlist');
+
+  for (const evilReturn of ['https://evil.com', '//evil.com', '/\\evil.com', '/login?add=1']) {
+    const evilRetRes = await worker.fetch(
+      new Request(`https://photogramapp.com/login?add=1&returnTo=${encodeURIComponent(evilReturn)}`, {
+        headers: { Cookie: aliceSessionCookie },
+      }),
+      envTg,
+    );
+    const evilRetHtml = await evilRetRes.text();
+    assert.ok(evilRetHtml.includes('href="/accountlist" class="auth-back-link"'), `Unsafe returnTo "${evilReturn}" must fall back to /accountlist`);
+  }
+
+  const profileRes = await worker.fetch(
+    new Request('https://photogramapp.com/u/alice_tg', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  assert.equal(profileRes.status, 200);
+  const profileHtml = await profileRes.text();
+  assert.ok(profileHtml.includes('href="/login?add=1&amp;returnTo=%2Fprofile"'), 'Profile switcher Add Account must pass returnTo=/profile');
+
+  const accListRes = await worker.fetch(
+    new Request('https://photogramapp.com/accountlist', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  const accListHtml = await accListRes.text();
+  assert.ok(accListHtml.includes('href="/login?add=1&amp;returnTo=%2Faccountlist"'), 'Accountlist Add Account must pass returnTo=/accountlist');
+  assert.ok(accListHtml.includes('href="/settings" class="settings-back-btn"'), 'Accountlist back arrow must return to /settings');
+  console.log('11. Exact-origin Back navigation (Profile vs AccountList vs Settings) & Open-Redirect guard PASSED');
+
+  const wwwRedir = await worker.fetch(new Request('https://www.photogramapp.com/u/alice_tg?tab=1'), envTg);
+  assert.equal(wwwRedir.status, 301);
+  assert.equal(wwwRedir.headers.get('location'), 'https://photogramapp.com/u/alice_tg?tab=1');
+
+  const pagesRedir = await worker.fetch(new Request('https://photogramapp.pages.dev/login?lang=en'), envTg);
+  assert.equal(pagesRedir.status, 301);
+  assert.equal(pagesRedir.headers.get('location'), 'https://photogramapp.com/login?lang=en');
+
+  const slashOpenRedir = await worker.fetch(new Request('https://photogramapp.pages.dev///evil.com/x'), envTg);
+  assert.equal(slashOpenRedir.status, 301);
+  assert.equal(slashOpenRedir.headers.get('location'), 'https://photogramapp.com/evil.com/x');
+
+  const postRedir = await worker.fetch(
+    new Request('https://photogramapp.pages.dev/api/auth/login', { method: 'POST' }),
+    envTg,
+  );
+  assert.equal(postRedir.status, 308);
+  assert.equal(postRedir.headers.get('location'), 'https://photogramapp.com/api/auth/login');
+
+  const previewRes = await worker.fetch(new Request('https://abc12345.photogramapp.pages.dev/login'), envTg);
+  assert.equal(previewRes.status, 200);
+  console.log('12. Canonical domain 301/308 redirects (www + pages.dev -> photogramapp.com) & preview preservation PASSED');
 
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {

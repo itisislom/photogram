@@ -1,6 +1,6 @@
 # Photogram
 
-> A high-performance, edge-native, zero-framework social platform, real-time end-to-end encrypted messenger, and Progressive Web Application (PWA). Engineered with pure TypeScript, Cloudflare Pages & Workers, Durable Objects WebSocket Hibernation, Neon PostgreSQL, and Cloudflare R2.
+> Live at **[https://photogramapp.com](https://photogramapp.com)** — a high-performance, edge-native, zero-framework social platform, real-time end-to-end encrypted messenger, and Progressive Web Application (PWA). Engineered with pure TypeScript, Cloudflare Pages & Workers, Durable Objects WebSocket Hibernation, Neon PostgreSQL, and Cloudflare R2.
 
 ---
 
@@ -74,7 +74,7 @@
   - Transfers available encrypted message cache and Account History Key (never active Signal sessions, PreKeys, or Identity KeyPair) between approved devices using ephemeral ECDH P-256 + `HKDF-SHA-256` + `AES-256-GCM` authenticated with both devices' ECDSA P-256 keys, `transferId`, QR payload (`PGX1:...`), and 6-digit verification code.
   - Approving a new device automatically triggers a zero-click encrypted history handoff scoped strictly to recently approved `device_id`s, with instant in-place re-decryption of open chats/sidebar previews and automatic cloud `message_history_copies` backfill.
   - Verifies device membership against signed `e2ee_device_lists`, enforces single-use completion, and removes expired R2 transfer blobs (`cleanupExpiredTransfers`).
-- **Opt-In Link Previews**: Disabled by default for new users (`users.link_previews_enabled = 0`) with explicit Settings disclosure that enabled previews send URLs to the Photogram server. When disabled, neither outgoing URL lookups nor incoming preview image fetches are made (enforced with HTTP `403` on the server).
+- **Configurable Link Previews**: Enabled by default for new users (`users.link_previews_enabled = 1`) with an explicit Settings toggle and disclosure that enabled previews send URLs to the Photogram server. When disabled by the user, neither outgoing URL lookups nor incoming preview image fetches are made (enforced with HTTP `403` on the server).
 - **Rich Chat UX**: Voice messages with tap-to-record, waveform rendering, and listened indicators; KLIPY GIF picker (`#appGifPickerSheet`) with encrypted GIF sending and previews; emoji reactions; replies; photo editing/replacement; Telegram-style upward infinite scroll for older chat messages with anchor-locked scroll preservation; Telegram-style conversation history clearing (`POST /api/messages/conversation/clear`, self or both while keeping the chat in the list); read receipts (single/double checkmarks); real-time activity indicators (`typing`, `recording voice`, `choosing a photo`) and live `Online` / `Offline` partner presence; YouTube embed modal with clickable timecodes; shared posts that return directly to the originating chat and exact scroll position (including auto-loading older pages) on close or Back.
 
 ### 2. Real-Time Messaging via Durable Objects WebSocket Hibernation
@@ -103,7 +103,7 @@
 
 ### 6. Security Controls
 - **Passwords, Telegram Login & Sessions**: PBKDF2-SHA256 salted password hashes with timing-safe verification; optional Telegram Login Widget authentication (`src/telegramAuth.ts`, `/auth/telegram`, `/auth/telegram/complete`) with server-side `HMAC-SHA256` (`timingSafeEqual`) & 5-minute replay checks, signed `HttpOnly` pending cookie (`pg_tg_pending`), SSRF-hardened Telegram CDN avatar import with 18+ Workers AI moderation, best-effort `bio` import via Bot API `getChat`, mandatory User Agreement + password setup for E2EE history sync, and 1-click re-login for existing Telegram-linked accounts; `HttpOnly`, `Secure`, `SameSite=Lax` session cookies; session revocation on password change and lost-device recovery; server-enforced 1-hour new-device session cooldown (`NEW_DEVICE_COOLDOWN`, `403` + `Retry-After`) computed from `sessions.created_at` blocking password change, account deletion, E2EE lost-device recovery, and password-based backup deletion from fresh logins while preserving immediate control on older trusted sessions.
-- **Request & Media Hardening**: Atomic rate limiting (`auth_rate_limits`), CSRF checks (`Origin` / `Sec-Fetch-Site`), strict allowlisted R2 `/media/*` access control with DM attachment membership verification, SSRF-hardened Link Preview proxy with raster magic-byte verification, and security headers (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, and strict per-request trusted-only cryptographic nonce CSP with zero `'unsafe-inline'` in `script-src`).
+- **Request & Media Hardening**: Canonical domain enforcement (`301`/`308` redirect from `www.photogramapp.com` and `photogramapp.pages.dev` to `https://photogramapp.com` with leading-slash normalization), atomic rate limiting (`auth_rate_limits`), CSRF checks (`Origin` / `Sec-Fetch-Site`), strict allowlisted R2 `/media/*` access control with DM attachment membership verification, SSRF-hardened Link Preview proxy with raster magic-byte verification, and security headers (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, and strict per-request trusted-only cryptographic nonce CSP with zero `'unsafe-inline'` in `script-src`).
 - **Known Security Trade-offs & Threat Model**: Key Transparency is not implemented (first-contact verification relies on TOFU + optional Safety Number/QR comparison). Compromising the Neon DB or R2 storage alone yields only encrypted ciphertext and metadata, whereas compromising the web server delivering application JS executes within the web origin; leaking a Recovery Key exposes backed-up history but not active Double Ratchet session keys.
 
 ---
@@ -147,7 +147,8 @@ Photogram/
 │   │   │   ├── 2026-11-29_post_edited_at.sql
 │   │   │   ├── 2026-11-29_post_music.sql
 │   │   │   ├── 2026-11-29_post_music_trim.sql
-│   │   │   └── 2026-12-06_telegram_auth.sql
+│   │   │   ├── 2026-12-06_telegram_auth.sql
+│   │   │   └── 2026-12-06_link_previews_default_on.sql
 │   ├── functions/
 │   │   ├── itunes/
 │   │   │   └── index.ts                # iTunes chart/search/lookup/stream/cover handlers

@@ -240,7 +240,7 @@ export async function sendPushToUser(
   try {
     const pubKey = (env.VAPID_PUBLIC_KEY || '').trim();
     const privKey = (env.VAPID_PRIVATE_KEY || '').trim();
-    const subject = (env.VAPID_SUBJECT || 'mailto:admin@photogramapp.pages.dev').trim();
+    const subject = (env.VAPID_SUBJECT || 'mailto:admin@photogramapp.com').trim();
     if (!pubKey || !privKey) return;
 
     const pref = await env.DB.prepare('SELECT notifications_enabled FROM users WHERE id = ?')

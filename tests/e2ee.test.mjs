@@ -185,7 +185,7 @@ const env = {
   },
 };
 
-const base = 'https://photogramapp.pages.dev';
+const base = 'https://photogramapp.com';
 
 async function registerUser(username, displayName, password) {
   const fd = new FormData();
@@ -254,8 +254,19 @@ const clientsToClose = [];
 
 const aliceAcc = await registerUser('alice_e2ee', 'Alice', 'StrongPass123!');
 const bobAcc = await registerUser('bob_e2ee', 'Bob', 'StrongPass456!');
-assert.strictEqual(aliceAcc.linkPreviewsDefault, 0);
-assert.strictEqual(bobAcc.linkPreviewsDefault, 0);
+assert.strictEqual(aliceAcc.linkPreviewsDefault, 1);
+assert.strictEqual(bobAcc.linkPreviewsDefault, 1);
+
+const toggleOffRes = await worker.fetch(
+  new Request(`${base}/api/settings/link-previews`, {
+    method: 'POST',
+    headers: { Cookie: `session=${aliceAcc.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  }),
+  env,
+);
+assert.strictEqual(toggleOffRes.status, 200);
+assert.strictEqual(Number(sqlite.prepare('SELECT link_previews_enabled FROM users WHERE id = ?').get(aliceAcc.userId).link_previews_enabled), 0);
 
 const lpOffRes = await worker.fetch(
   new Request(`${base}/api/messages/link-preview?url=${encodeURIComponent('https://example.com')}`, {
@@ -282,18 +293,7 @@ const toggleOnRes = await worker.fetch(
 );
 assert.strictEqual(toggleOnRes.status, 200);
 assert.strictEqual(Number(sqlite.prepare('SELECT link_previews_enabled FROM users WHERE id = ?').get(aliceAcc.userId).link_previews_enabled), 1);
-
-const toggleOffRes = await worker.fetch(
-  new Request(`${base}/api/settings/link-previews`, {
-    method: 'POST',
-    headers: { Cookie: `session=${aliceAcc.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled: false }),
-  }),
-  env,
-);
-assert.strictEqual(toggleOffRes.status, 200);
-assert.strictEqual(Number(sqlite.prepare('SELECT link_previews_enabled FROM users WHERE id = ?').get(aliceAcc.userId).link_previews_enabled), 0);
-console.log('3. Link preview default-OFF & server enforcement + toggle PASSED');
+console.log('3. Link preview default-ON & server enforcement when disabled + toggle PASSED');
 
 const aliceBackend = createMemoryBackend();
 const bobBackend = createMemoryBackend();
@@ -1106,7 +1106,7 @@ for (const lang of ['ru', 'en', 'uz', 'kz']) {
     } else if (route === '/messages') {
       assert.ok(html.includes('id="dmSafetyModal"'));
       assert.ok(html.includes('id="dmRecoverModal"'));
-      assert.ok(html.includes('"linkPreviewsEnabled":false'));
+      assert.ok(html.includes('"linkPreviewsEnabled":true'));
       assert.ok(html.includes('e2eeNotForThisDevice'));
       assert.ok(html.includes('e2eeSentFromOtherDevice'));
     }

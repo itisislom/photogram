@@ -11,10 +11,14 @@ export function registerPage(
   addMode = false,
   telegramBotUsername = '',
   telegramAuthUrl = '',
+  backHref = '/accountlist',
 ): string {
-  const loginHref = addMode ? '/login?add=1' : '/login';
+  const safeBackHref = backHref || '/accountlist';
+  const returnQuery = safeBackHref !== '/accountlist' ? `&returnTo=${encodeURIComponent(safeBackHref)}` : '';
+  const loginHref = addMode ? `/login?add=1${returnQuery}` : '/login';
+  const backLabel = safeBackHref === '/accountlist' ? t.auth.backToAccounts : t.post.back;
   const backLinkHtml = addMode
-    ? `<a href="/accountlist" class="auth-back-link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg><span>${esc(t.auth.backToAccounts)}</span></a>`
+    ? `<a href="${esc(safeBackHref)}" class="auth-back-link" id="authBackLink"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg><span>${esc(backLabel)}</span></a>`
     : '';
   const tgLang = t.code === 'kz' ? 'kk' : t.code;
   const telegramBlockHtml = telegramBotUsername && telegramAuthUrl

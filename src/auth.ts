@@ -498,7 +498,7 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
 
   try {
     await env.DB.prepare(
-      'INSERT INTO users (username, email, password_hash, display_name) VALUES (?, ?, ?, ?)',
+      'INSERT INTO users (username, email, password_hash, display_name, link_previews_enabled) VALUES (?, ?, ?, ?, 1)',
     )
       .bind(username, email, pwHash, displayName || username)
       .run();
