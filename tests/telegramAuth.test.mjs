@@ -1169,6 +1169,14 @@ try {
   );
   console.log('19. DM sidebar tabs bar hides during user search PASSED');
 
+  const appCssText = fs.readFileSync(path.join(root, 'src/styles.ts'), 'utf8');
+  assert.ok(
+    appCssText.includes('.dm-msg-row.mine .dm-msg-bubble.img-only {')
+      && appCssText.includes('.dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-time {'),
+    'Own textless GIF/image bubble must override .mine accent background and white timestamp color',
+  );
+  console.log('20. Own textless GIF/image bubble transparent CSS override PASSED');
+
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {
   globalThis.fetch = originalFetch;

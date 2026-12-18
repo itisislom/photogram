@@ -6562,9 +6562,11 @@ body.dm-lock-scroll {
   border-bottom-left-radius: 5px;
 }
 
-.dm-msg-bubble.img-only {
+.dm-msg-bubble.img-only,
+.dm-msg-row.mine .dm-msg-bubble.img-only {
   padding: 4px;
   background: transparent;
+  color: var(--text-primary);
 }
 
 .dm-msg-text {
@@ -6662,18 +6664,15 @@ body.dm-lock-scroll {
   line-height: 1.3;
 }
 
-.dm-msg-bubble.img-only .dm-msg-time {
+.dm-msg-bubble.img-only .dm-msg-time,
+.dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-time {
   color: var(--text-secondary);
   padding: 2px 4px 0;
 }
 
-.dm-msg-bubble.img-only .dm-msg-status.is-read {
-  color: var(--accent, #0095f6);
-}
-
-.dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-time,
+.dm-msg-bubble.img-only .dm-msg-status.is-read,
 .dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-status.is-read {
-  color: #FFFFFF;
+  color: var(--accent-color, var(--accent, #0095f6));
 }
 
 .dm-seen-indicator {
