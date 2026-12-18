@@ -74,7 +74,8 @@
   - Transfers available encrypted message cache and Account History Key (never active Signal sessions, PreKeys, or Identity KeyPair) between approved devices using ephemeral ECDH P-256 + `HKDF-SHA-256` + `AES-256-GCM` authenticated with both devices' ECDSA P-256 keys, `transferId`, QR payload (`PGX1:...`), and 6-digit verification code.
   - Approving a new device automatically triggers a zero-click encrypted history handoff scoped strictly to recently approved `device_id`s, with instant in-place re-decryption of open chats/sidebar previews and automatic cloud `message_history_copies` backfill.
   - Verifies device membership against signed `e2ee_device_lists`, enforces single-use completion, and removes expired R2 transfer blobs (`cleanupExpiredTransfers`).
-- **Configurable Link Previews**: Enabled by default for new users (`users.link_previews_enabled = 1`) with an explicit Settings toggle and disclosure that enabled previews send URLs to the Photogram server. When disabled by the user, neither outgoing URL lookups nor incoming preview image fetches are made (enforced with HTTP `403` on the server).
+- **Configurable Link Previews & Open Graph**: Enabled by default for new users (`users.link_previews_enabled = 1`) with an explicit Settings toggle and disclosure that enabled previews send URLs to the Photogram server. When disabled by the user, neither outgoing URL lookups nor incoming preview image fetches are made (enforced with HTTP `403` on the server). Bare-domain `photogramapp.com` links in DMs resolve localized in-process metadata (4 languages) and serve `/icon.jpg` alongside Open Graph/Twitter card tags.
+- **Message Requests (`src/requests.ts`, `src/pages/requests.ts`)**: Instagram-style `/requests` inbox and `/requests/:username` preview for incoming messages from non-followed accounts (excluded from the main chat list, unread count, presence, and read receipts until accepted), configurable `always` / `never` policy modal directly from `/requests` and `/settings` (`users.message_requests_policy`), follow bypass, server-enforced 1-message sender lock (`403 REQUEST_PENDING` blocking extra sends, edits, and deletes until acceptance, with real-time `request.accepted` unlock), E2EE decryption with `history_copy`, sidebar previews, and pending-device status banners.
 - **Rich Chat UX**: Voice messages with tap-to-record, waveform rendering, and listened indicators; KLIPY GIF picker (`#appGifPickerSheet`) with encrypted GIF sending and previews; emoji reactions; replies; photo editing/replacement; Telegram-style upward infinite scroll for older chat messages with anchor-locked scroll preservation; Telegram-style conversation history clearing (`POST /api/messages/conversation/clear`, self or both while keeping the chat in the list); read receipts (single/double checkmarks); real-time activity indicators (`typing`, `recording voice`, `choosing a photo`) and live `Online` / `Offline` partner presence; YouTube embed modal with clickable timecodes; shared posts that return directly to the originating chat and exact scroll position (including auto-loading older pages) on close or Back.
 
 ### 2. Real-Time Messaging via Durable Objects WebSocket Hibernation
@@ -148,7 +149,8 @@ Photogram/
 │   │   │   ├── 2026-11-29_post_music.sql
 │   │   │   ├── 2026-11-29_post_music_trim.sql
 │   │   │   ├── 2026-12-06_telegram_auth.sql
-│   │   │   └── 2026-12-06_link_previews_default_on.sql
+│   │   │   ├── 2026-12-06_link_previews_default_on.sql
+│   │   │   └── 2026-12-18_message_requests.sql
 │   ├── functions/
 │   │   ├── itunes/
 │   │   │   └── index.ts                # iTunes chart/search/lookup/stream/cover handlers
@@ -164,6 +166,7 @@ Photogram/
 │   │   ├── layout.ts                   # App shell, SPA router, realtime WS client, @mention autocomplete, post music player, avatar zoom/cropper, carousel & telemetry
 │   │   ├── feed.ts / explore.ts / exploremusic.ts / exploretag.ts / profile.ts
 │   │   ├── messages.ts                 # E2EE messenger UI, voice recorder, GIF picker, Safety Number/QR
+│   │   ├── requests.ts                 # Message Requests inbox, E2EE preview decryption & policy modal
 │   │   ├── settings.ts                 # Theme, language, notifications, App Permissions, Link Previews, Devices, Backup & Delete Account
 │   │   ├── activity.ts / accountlist.ts / notifications.ts
 │   │   ├── choosemusic.ts / commentsModal.ts / gifPicker.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
@@ -171,7 +174,7 @@ Photogram/
 │   ├── activity.ts / auth.ts / telegramAuth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts
 │   ├── index.ts                        # Main Cloudflare Pages Worker router
 │   ├── linkPreview.ts                  # Opt-in SSRF-hardened link metadata & image proxy
-│   ├── messages.ts / notifications.ts / posts.ts / profile.ts
+│   ├── messages.ts / requests.ts / notifications.ts / posts.ts / profile.ts
 │   ├── push.ts / realtime.ts / recommendations.ts / security.ts
 │   ├── styles.ts / types.ts / assets.ts / iconJpgBase64.ts
 ├── tests/
@@ -180,7 +183,7 @@ Photogram/
 │   ├── push.test.mjs                   # Web Push RFC 8291 encryption, adaptive badge SVG & Service Worker suite
 │   ├── historySync.test.mjs            # Zero-knowledge cloud history sync, multi-device & hacker security suite
 │   ├── moderation.test.mjs             # Workers AI moderation, ADMIN_PERMISSIONS, account deletion, exploremusic, exploretag, KLIPY GIF, cooldown & recommendations suite
-│   └── telegramAuth.test.mjs           # Telegram Login HMAC, SSRF, avatar moderation, signup & relogin suite
+│   └── telegramAuth.test.mjs           # Telegram Login, canonical redirects, link previews, logout guard & Message Requests suite
 ├── workers/
 │   └── realtime/
 │       ├── src/index.ts                # Durable Object UserHub (WebSocket Hibernation)

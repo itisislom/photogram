@@ -716,6 +716,459 @@ try {
   assert.equal(previewRes.status, 200);
   console.log('12. Canonical domain 301/308 redirects (www + pages.dev -> photogramapp.com) & preview preservation PASSED');
 
+  const profDeepRes = await worker.fetch(
+    new Request('https://photogramapp.com/u/alice_tg?post=1&comment=2&from=notifications', {
+      headers: { Cookie: aliceSessionCookie },
+    }),
+    envTg,
+  );
+  assert.equal(profDeepRes.status, 200);
+  const profDeepHtml = await profDeepRes.text();
+  const bindIdx = profDeepHtml.indexOf('window.pgBindPlainEditable(viewCommentInput');
+  const openDeepIdx = profDeepHtml.indexOf('openPost(targetPostBtn');
+  assert.ok(bindIdx > 0 && openDeepIdx > 0 && bindIdx < openDeepIdx, 'pgBindPlainEditable must bind viewCommentInput before openPost on notification deep link');
+  assert.ok(profDeepHtml.includes("typeof existingValDesc.get !== 'function'"), 'pgBindPlainEditable must replace plain own data value property');
+  console.log('13. Notification deep-link comment reply input binding order & value-getter guard PASSED');
+
+  const fetchCountBeforeLp = fetchedUrls.length;
+  const expectedDescs = {
+    ru: 'Делитесь фото, музыкой и личными сообщениями',
+    en: 'Share photos, music, and private messages',
+    uz: 'Suratlar, musiqa va shaxsiy xabarlarni ulashing',
+    kz: 'Фотосуреттермен, музыкамен және жеке хабарламалармен бөлісіңіз',
+  };
+  for (const [lang, expectedDesc] of Object.entries(expectedDescs)) {
+    const target = lang === 'en' ? 'https://www.photogramapp.com' : 'https://photogramapp.com';
+    const lpRes = await worker.fetch(
+      new Request(`https://photogramapp.com/api/messages/link-preview?url=${encodeURIComponent(target)}`, {
+        headers: { Cookie: `${aliceSessionCookie}; lang=${lang}` },
+      }),
+      envTg,
+    );
+    assert.equal(lpRes.status, 200);
+    const lpData = await lpRes.json();
+    assert.equal(lpData.ok, true);
+    assert.equal(lpData.preview.title, 'Photogram');
+    assert.equal(lpData.preview.description, expectedDesc);
+    assert.equal(lpData.preview.image, 'https://photogramapp.com/icon.jpg');
+    assert.equal(lpData.preview.url, 'https://photogramapp.com/');
+  }
+
+  const lpAcceptLangRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/link-preview?url=https%3A%2F%2Fphotogramapp.com', {
+      headers: { Cookie: aliceSessionCookie, 'Accept-Language': 'uz-UZ,uz;q=0.9' },
+    }),
+    envTg,
+  );
+  const lpAcceptData = await lpAcceptLangRes.json();
+  assert.equal(lpAcceptData.preview.description, expectedDescs.uz);
+
+  const lpImgRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/link-preview-img?url=https%3A%2F%2Fphotogramapp.com%2Ficon.jpg', {
+      headers: { Cookie: aliceSessionCookie },
+    }),
+    envTg,
+  );
+  assert.equal(lpImgRes.status, 200);
+  assert.equal(lpImgRes.headers.get('content-type'), 'image/jpeg');
+  const lpImgBytes = new Uint8Array(await lpImgRes.arrayBuffer());
+  assert.ok(lpImgBytes.length > 1000 && lpImgBytes[0] === 0xff && lpImgBytes[1] === 0xd8 && lpImgBytes[2] === 0xff, 'Expected valid JPEG icon bytes');
+  assert.equal(fetchedUrls.length, fetchCountBeforeLp, 'Photogram self-preview & icon must not trigger external fetch');
+
+  const botLoginRes = await worker.fetch(
+    new Request('https://photogramapp.com/login', {
+      headers: { 'User-Agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)' },
+    }),
+    envTg,
+  );
+  const botLoginHtml = await botLoginRes.text();
+  assert.ok(botLoginHtml.includes('property="og:title" content="Photogram"'), 'Crawler OG title must be Photogram');
+  assert.ok(botLoginHtml.includes(`property="og:description" content="${expectedDescs.en}"`), 'Crawler without Accept-Language must receive English OG description');
+  assert.ok(botLoginHtml.includes('property="og:image" content="https://photogramapp.com/icon.jpg"'), 'Crawler must receive og:image');
+
+  const ruBotLoginRes = await worker.fetch(
+    new Request('https://photogramapp.com/login', {
+      headers: { 'User-Agent': 'TelegramBot (like TwitterBot)', 'Accept-Language': 'ru-RU,ru;q=0.9' },
+    }),
+    envTg,
+  );
+  const ruBotLoginHtml = await ruBotLoginRes.text();
+  assert.ok(ruBotLoginHtml.includes(`property="og:description" content="${expectedDescs.ru}"`), 'Crawler with Accept-Language: ru must receive Russian OG description');
+  console.log('14. Localized Photogram link preview (4 langs + Accept-Language + in-process icon) & Open Graph tags PASSED');
+
+  const reqUnauth = await worker.fetch(new Request('https://photogramapp.com/requests'), envTg);
+  assert.equal(reqUnauth.status, 302);
+  for (const lang of ['ru', 'en', 'uz', 'kz']) {
+    const reqRes = await worker.fetch(
+      new Request('https://photogramapp.com/requests', { headers: { Cookie: `${aliceSessionCookie}; lang=${lang}` } }),
+      envTg,
+    );
+    assert.equal(reqRes.status, 200);
+    const reqHtml = await reqRes.text();
+    const reqCsp = reqRes.headers.get('content-security-policy') || '';
+    assert.ok(reqHtml.includes('id="dmRequestsList"'), '/requests missing list');
+    assert.ok(reqHtml.includes('href="/messages" class="dm-requests-back-btn"'), '/requests missing back link to /messages');
+    assert.ok(reqHtml.includes('id="dmRequestsManageBtn"') && reqHtml.includes('id="msgRequestsModal"'), '/requests missing inline manage modal trigger');
+    assertScriptsNonceAndSyntax(reqHtml, reqCsp, `/requests (${lang})`);
+  }
+  const reqSubRes = await worker.fetch(
+    new Request('https://photogramapp.com/requests/someuser', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  assert.equal(reqSubRes.status, 302);
+  assert.equal(reqSubRes.headers.get('location'), 'https://photogramapp.com/requests');
+
+  const msgEntryRes = await worker.fetch(
+    new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  assert.equal(msgEntryRes.status, 200);
+  const msgEntryHtml = await msgEntryRes.text();
+  assert.ok(msgEntryHtml.includes('id="dmRequestsEntryLink"') && msgEntryHtml.includes('href="/requests"'), '/messages missing Requests entry link');
+
+  const setReqRes = await worker.fetch(
+    new Request('https://photogramapp.com/settings?open=requests&returnTo=%2Frequests', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  assert.equal(setReqRes.status, 200);
+  const setReqHtml = await setReqRes.text();
+  assert.ok(setReqHtml.includes('id="settingsMsgRequestsBtn"'), '/settings missing Message Requests row');
+  assert.ok(setReqHtml.includes('id="msgRequestsModal"'), '/settings missing Message Requests modal');
+  assert.ok(setReqHtml.includes('id="msgReqOptAlways" value="always" checked'), 'Default policy radio must be always');
+  assert.ok(setReqHtml.includes('id="msgReqOptNever" value="never"'), '/settings missing never option');
+  assert.ok(setReqHtml.includes('href="/requests" class="settings-back-btn"'), '/settings?returnTo=%2Frequests must return to /requests');
+
+  const setEvilRes = await worker.fetch(
+    new Request('https://photogramapp.com/settings?returnTo=https%3A%2F%2Fevil.com', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  const setEvilHtml = await setEvilRes.text();
+  assert.ok(setEvilHtml.includes('href="/profile" class="settings-back-btn"'), '/settings unsafe returnTo must fall back to /profile');
+  console.log('15. Message Requests Phase 1 frontend (/requests, /messages entry, /settings modal & returnTo) PASSED');
+
+  const reqMigSql = fs.readFileSync(path.join(root, 'src/db/migrations/2026-12-18_message_requests.sql'), 'utf8');
+  for (const col of ['message_requests_policy', 'request_status', 'request_sender_id']) {
+    assert.ok(pgSchema.includes(col) && sqliteSchema.includes(col) && reqMigSql.includes(col), `Missing ${col} in schema/migration`);
+  }
+  assert.ok(!/\bDROP\b|\bTRUNCATE\b/i.test(reqMigSql), 'Message requests migration must be non-destructive');
+
+  const bobSessionCookie = cookiePairFromSetCookies(extractSetCookies(bobDone), 'session');
+  const charlieSessionCookie = cookiePairFromSetCookies(extractSetCookies(charlieRes), 'session');
+  const bobId = (await bobDone.json()).user_id;
+  const charlieId = charlieJson.user_id;
+  const aliceId = completeJson.user_id;
+
+  const badPolicyRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/settings/message-requests', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ policy: 'everyone' }),
+    }),
+    envTg,
+  );
+  assert.equal(badPolicyRes.status, 400);
+
+  const setNeverRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/settings/message-requests', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ policy: 'never' }),
+    }),
+    envTg,
+  );
+  assert.equal(setNeverRes.status, 200);
+  const bobSettingsAfter = await (await worker.fetch(new Request('https://photogramapp.com/settings', { headers: { Cookie: bobSessionCookie } }), envTg)).text();
+  assert.ok(bobSettingsAfter.includes('id="msgReqOptNever" value="never" checked'), 'Bob settings must reflect persisted never policy');
+
+  const aliceToBobPage = await (await worker.fetch(new Request('https://photogramapp.com/messages/bob_new_tg', { headers: { Cookie: aliceSessionCookie } }), envTg)).text();
+  assert.ok(aliceToBobPage.includes('id="dmReqDisabledNotice">'), 'Expected visible disabled notice when recipient policy is never');
+
+  const aliceStartBobBlocked = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/start', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ user_id: bobId }),
+    }),
+    envTg,
+  );
+  assert.equal(aliceStartBobBlocked.status, 403);
+  assert.equal((await aliceStartBobBlocked.json()).code, 'REQUESTS_DISABLED');
+
+  sqlite.prepare('INSERT INTO follows (follower_id, following_id) VALUES (?, ?)').run(bobId, aliceId);
+  const aliceStartBobAllowed = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/start', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ user_id: bobId }),
+    }),
+    envTg,
+  );
+  assert.equal(aliceStartBobAllowed.status, 200);
+  assert.equal((await aliceStartBobAllowed.json()).request_status, 'accepted');
+
+  const aliceStartCharlie = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/start', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ user_id: charlieId }),
+    }),
+    envTg,
+  );
+  assert.equal(aliceStartCharlie.status, 200);
+  const acData = await aliceStartCharlie.json();
+  assert.equal(acData.request_status, 'pending');
+  const pendingConvId = acData.conversation_id;
+
+  const insMsg = sqlite.prepare(
+    "INSERT INTO messages (conversation_id, sender_id, body, image_key, is_encrypted, sender_device_id, ciphertext_envelope) VALUES (?, ?, 'hi charlie', '', 0, 0, '')",
+  ).run(pendingConvId, aliceId);
+  sqlite.prepare("UPDATE conversations SET last_message_id = ?, last_message_at = datetime('now') WHERE id = ?").run(Number(insMsg.lastInsertRowid), pendingConvId);
+
+  const charlieConvs = await (await worker.fetch(new Request('https://photogramapp.com/api/messages/conversations', { headers: { Cookie: charlieSessionCookie } }), envTg)).json();
+  assert.ok(!charlieConvs.conversations.some((c) => c.id === pendingConvId), 'Pending incoming request must stay out of main /messages list');
+  const charlieUnread = await (await worker.fetch(new Request('https://photogramapp.com/api/messages/unread', { headers: { Cookie: charlieSessionCookie } }), envTg)).json();
+  assert.equal(Number(charlieUnread.count || charlieUnread.unread || 0), 0, 'Pending incoming request must not increment main unread badge');
+
+  const charlieReqs = await (await worker.fetch(new Request('https://photogramapp.com/api/requests', { headers: { Cookie: charlieSessionCookie } }), envTg)).json();
+  assert.equal(charlieReqs.count, 1);
+  assert.equal(charlieReqs.requests[0].other_username, 'alice_tg');
+
+  const charlieOpenViaMsg = await worker.fetch(new Request('https://photogramapp.com/messages/alice_tg', { headers: { Cookie: charlieSessionCookie } }), envTg);
+  assert.equal(charlieOpenViaMsg.status, 302);
+  assert.equal(charlieOpenViaMsg.headers.get('location'), 'https://photogramapp.com/requests/alice_tg');
+
+  const charlieOpenReqPage = await worker.fetch(new Request('https://photogramapp.com/requests/alice_tg', { headers: { Cookie: charlieSessionCookie } }), envTg);
+  assert.equal(charlieOpenReqPage.status, 200);
+  const charlieReqHtml = await charlieOpenReqPage.text();
+  assert.ok(charlieReqHtml.includes('id="dmReqAcceptBtn"') && charlieReqHtml.includes('id="dmReqDeleteBtn"'), 'Request page must render Accept & Delete buttons');
+
+  await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/read', {
+      method: 'POST',
+      headers: { Cookie: charlieSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ conversation_id: pendingConvId }),
+    }),
+    envTg,
+  );
+  const msgReadRow = sqlite.prepare('SELECT read_at FROM messages WHERE id = ?').get(Number(insMsg.lastInsertRowid));
+  assert.equal(msgReadRow.read_at, null, 'Pending request message must NOT be marked read before acceptance');
+
+  for (const attackerCookie of [aliceSessionCookie, bobSessionCookie]) {
+    const idorAccept = await worker.fetch(
+      new Request('https://photogramapp.com/api/requests/accept', {
+        method: 'POST',
+        headers: { Cookie: attackerCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+        body: JSON.stringify({ conversation_id: pendingConvId }),
+      }),
+      envTg,
+    );
+    assert.equal(idorAccept.status, 403, 'Sender or third party must NOT accept a pending request');
+  }
+
+  const acceptRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/requests/accept', {
+      method: 'POST',
+      headers: { Cookie: charlieSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ conversation_id: pendingConvId }),
+    }),
+    envTg,
+  );
+  assert.equal(acceptRes.status, 200);
+  assert.equal((await acceptRes.json()).redirect, '/messages/alice_tg');
+
+  const charlieConvsAfter = await (await worker.fetch(new Request('https://photogramapp.com/api/messages/conversations', { headers: { Cookie: charlieSessionCookie } }), envTg)).json();
+  assert.ok(charlieConvsAfter.conversations.some((c) => c.id === pendingConvId), 'Accepted request must move to main /messages list');
+  const charlieReqsAfter = await (await worker.fetch(new Request('https://photogramapp.com/api/requests', { headers: { Cookie: charlieSessionCookie } }), envTg)).json();
+  assert.equal(charlieReqsAfter.count, 0);
+
+  const bobStartCharlie = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/start', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ user_id: charlieId }),
+    }),
+    envTg,
+  );
+  const bcConvId = (await bobStartCharlie.json()).conversation_id;
+  const delRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/requests/delete', {
+      method: 'POST',
+      headers: { Cookie: charlieSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ conversation_id: bcConvId }),
+    }),
+    envTg,
+  );
+  assert.equal(delRes.status, 200);
+  const charlieReqsAfterDel = await (await worker.fetch(new Request('https://photogramapp.com/api/requests', { headers: { Cookie: charlieSessionCookie } }), envTg)).json();
+  assert.equal(charlieReqsAfterDel.count, 0);
+  console.log('16. Message Requests Phase 2 backend (policy, follow bypass, pending gating, no read_at, IDOR, accept, delete) PASSED');
+
+  const settingsLogoutCheck = await (await worker.fetch(new Request('https://photogramapp.com/settings', { headers: { Cookie: aliceSessionCookie } }), envTg)).text();
+  const unsubStart = settingsLogoutCheck.indexOf('window.unsubscribePushNotifications = async function()');
+  const unsubChunk = settingsLogoutCheck.slice(unsubStart, unsubStart + 1400);
+  assert.ok(unsubChunk.includes('getRegistration()') && !unsubChunk.includes('serviceWorker.ready'), 'unsubscribePushNotifications must not hang on navigator.serviceWorker.ready');
+  console.log('17. Logout/account-remove non-blocking Service Worker unsubscribe guard PASSED');
+
+  sqlite.prepare('DELETE FROM conversations WHERE id = ?').run(bcConvId);
+  const insDev = sqlite.prepare(
+    `INSERT OR IGNORE INTO e2ee_devices (user_id, device_id, registration_id, identity_key_pub, signed_prekey_id, signed_prekey_pub, signed_prekey_sig, approval_status, is_primary)
+     VALUES (?, ?, 1, 'PUBKEY', 1, 'SPK', 'SIG', 'approved', 1)`,
+  );
+  insDev.run(bobId, 101);
+  insDev.run(charlieId, 201);
+
+  const send1Res = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/send', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({
+        target_user_id: charlieId,
+        sender_device_id: 101,
+        envelopes: [{ u: charlieId, d: 201, t: 3, b: 'AAAA' }],
+      }),
+    }),
+    envTg,
+  );
+  assert.equal(send1Res.status, 201, 'First pending request message must succeed');
+  const send1Json = await send1Res.json();
+  assert.equal(send1Json.request_status, 'pending');
+  const reqMsg1Id = Number(send1Json.message.id);
+  const reqConvId = Number(send1Json.conversation_id);
+
+  sqlite.prepare(
+    `INSERT INTO message_history_copies (message_id, user_id, conversation_id, key_version, edit_version, iv_b64, ciphertext_b64)
+     VALUES (?, ?, ?, 1, 0, 'IVTEST123456', 'CTTEST123456')`,
+  ).run(reqMsg1Id, charlieId, reqConvId);
+
+  const charlieEncReqHtml = await (
+    await worker.fetch(new Request('https://photogramapp.com/requests/bob_new_tg', { headers: { Cookie: charlieSessionCookie } }), envTg)
+  ).text();
+  assert.ok(charlieEncReqHtml.includes('CTTEST123456'), '/requests page must attach history_copy to encrypted request messages');
+  assert.ok(charlieEncReqHtml.includes('"previews":['), '/requests page must pass encrypted sidebar preview metadata');
+  assert.ok(charlieEncReqHtml.includes('id="dmReqE2eeBanner"'), '/requests page must render pending device E2EE banner slot');
+  assert.ok(charlieEncReqHtml.includes('e2eeNotForThisDevice'), '/requests page must pass NOT_FOR_THIS_DEVICE fallback text');
+
+  const bobPendingPage = await (
+    await worker.fetch(new Request('https://photogramapp.com/messages/charlie_tg', { headers: { Cookie: bobSessionCookie } }), envTg)
+  ).text();
+  assert.ok(bobPendingPage.includes('id="dmComposeForm" style="display:none;"'), 'Sender composer must be hidden while pending request awaits acceptance');
+  assert.ok(bobPendingPage.includes('id="dmReqDisabledNotice">'), 'Sender pending notice must be visible');
+  assert.ok(bobPendingPage.includes('"requestPendingAwaiting":true'), 'Client state must flag requestPendingAwaiting=true');
+
+  const bobListPending = await (
+    await worker.fetch(new Request(`https://photogramapp.com/api/messages/list?conversation_id=${reqConvId}`, { headers: { Cookie: bobSessionCookie } }), envTg)
+  ).json();
+  assert.equal(bobListPending.request_status, 'pending');
+  assert.equal(bobListPending.request_pending_awaiting, true);
+
+  const send2Res = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/send', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({
+        conversation_id: reqConvId,
+        sender_device_id: 101,
+        envelopes: [{ u: charlieId, d: 201, t: 3, b: 'BBBB' }],
+      }),
+    }),
+    envTg,
+  );
+  assert.equal(send2Res.status, 403, 'Second message while request pending must be blocked');
+  assert.equal((await send2Res.json()).code, 'REQUEST_PENDING');
+
+  const editPendingRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/edit', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({
+        message_id: reqMsg1Id,
+        sender_device_id: 101,
+        envelopes: [{ u: charlieId, d: 201, t: 3, b: 'CCCC' }],
+      }),
+    }),
+    envTg,
+  );
+  assert.equal(editPendingRes.status, 403, 'Edit while request pending must be blocked');
+  assert.equal((await editPendingRes.json()).code, 'REQUEST_PENDING');
+
+  for (const forBoth of [true, false]) {
+    const delPendingRes = await worker.fetch(
+      new Request('https://photogramapp.com/api/messages/delete', {
+        method: 'POST',
+        headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+        body: JSON.stringify({ message_id: reqMsg1Id, for_both: forBoth }),
+      }),
+      envTg,
+    );
+    assert.equal(delPendingRes.status, 403, `Delete (for_both=${forBoth}) while request pending must be blocked`);
+    assert.equal((await delPendingRes.json()).code, 'REQUEST_PENDING');
+  }
+
+  const acceptBcRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/requests/accept', {
+      method: 'POST',
+      headers: { Cookie: charlieSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ conversation_id: reqConvId }),
+    }),
+    envTg,
+  );
+  assert.equal(acceptBcRes.status, 200);
+
+  const bobListAccepted = await (
+    await worker.fetch(new Request(`https://photogramapp.com/api/messages/list?conversation_id=${reqConvId}`, { headers: { Cookie: bobSessionCookie } }), envTg)
+  ).json();
+  assert.equal(bobListAccepted.request_status, 'accepted');
+  assert.equal(bobListAccepted.request_pending_awaiting, false);
+
+  const sendAfterAccept = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/send', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({
+        conversation_id: reqConvId,
+        sender_device_id: 101,
+        envelopes: [{ u: charlieId, d: 201, t: 3, b: 'DDDD' }],
+      }),
+    }),
+    envTg,
+  );
+  assert.equal(sendAfterAccept.status, 201);
+  const sendAfterJson = await sendAfterAccept.json();
+  assert.equal(sendAfterJson.request_status, 'accepted');
+  const reqMsg2Id = Number(sendAfterJson.message.id);
+
+  const editAfterAccept = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/edit', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({
+        message_id: reqMsg1Id,
+        sender_device_id: 101,
+        envelopes: [{ u: charlieId, d: 201, t: 3, b: 'EEEE' }],
+      }),
+    }),
+    envTg,
+  );
+  assert.equal(editAfterAccept.status, 200);
+
+  const delAfterAccept = await worker.fetch(
+    new Request('https://photogramapp.com/api/messages/delete', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' },
+      body: JSON.stringify({ message_id: reqMsg2Id, for_both: true }),
+    }),
+    envTg,
+  );
+  assert.equal(delAfterAccept.status, 200);
+  console.log('18. Pending request 1-message sender lock (send/edit/delete 403 -> unlock on accept) & /requests E2EE history_copy/preview/banner PASSED');
+
+  assert.ok(
+    bobPendingPage.includes("var sidebarTabsBar = document.getElementById('dmSidebarTabsBar');")
+      && bobPendingPage.includes("sidebarTabsBar.style.display = 'none';"),
+    'DM sidebar tabs bar must hide when search results are visible',
+  );
+  console.log('19. DM sidebar tabs bar hides during user search PASSED');
+
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {
   globalThis.fetch = originalFetch;

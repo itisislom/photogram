@@ -5,6 +5,7 @@ import { renderLangSwitcherHtml } from '../languages';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { getLegalCardsHtml } from './useraccept';
+import { renderMsgRequestsModalHtml, renderMsgRequestsModalScript } from './requests';
 
 const BACK_ARROW_ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>`;
 const CHEVRON_RIGHT_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
@@ -22,10 +23,13 @@ const BACKUP_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none"
 const CAMERA_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
 const MIC_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`;
 const MEDIA_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+const MSG_REQ_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="9" y1="10" x2="15" y2="10"/></svg>`;
 
-export function settingsPage(currentUser: User, t: Translations = ru, theme?: string): string {
+export function settingsPage(currentUser: User, t: Translations = ru, theme?: string, backHref: string = '/profile'): string {
   const usernameSafe = escapeHtml(currentUser.username);
   const displayNameSafe = escapeHtml(currentUser.display_name || currentUser.username);
+  const currentMsgReqPolicy = currentUser.message_requests_policy === 'never' ? 'never' : 'always';
+  const currentMsgReqLabel = currentMsgReqPolicy === 'never' ? t.security.msgRequestsNever : t.security.msgRequestsAlways;
   const initial = (currentUser.display_name || currentUser.username).charAt(0).toUpperCase();
 
   const avatarHtml = currentUser.avatar_key
@@ -35,7 +39,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
   const body = `
 <div class="app-layout">
   <header class="settings-top-bar">
-    <a href="/profile" class="settings-back-btn" aria-label="${escapeHtml(t.common.close)}">
+    <a href="${escapeHtml(backHref || '/profile')}" class="settings-back-btn" id="settingsBackBtn" aria-label="${escapeHtml(t.common.close)}">
       ${BACK_ARROW_ICON}
     </a>
     <h1 class="settings-title">${escapeHtml(t.nav.settings)}</h1>
@@ -173,6 +177,16 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
 
     <section class="settings-group">
       <div class="settings-group-header">${escapeHtml(t.security.sectionTitle)}</div>
+      <button type="button" class="settings-row settings-row-interactive" id="settingsMsgRequestsBtn">
+        <div class="settings-row-left">
+          <div class="settings-row-icon">${MSG_REQ_ICON}</div>
+          <div class="settings-row-text">
+            <span class="settings-row-title">${escapeHtml(t.security.msgRequestsTitle)}</span>
+            <span class="settings-row-sub" id="settingsMsgRequestsValue">${escapeHtml(currentMsgReqLabel)}</span>
+          </div>
+        </div>
+        <div class="settings-account-arrow">${CHEVRON_RIGHT_ICON}</div>
+      </button>
       <div class="settings-row settings-toggle-row">
         <div class="settings-row-left">
           <div class="settings-row-icon">${LINK_ICON}</div>
@@ -377,6 +391,8 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
       </div>
     </div>
   </div>
+
+  ${renderMsgRequestsModalHtml(t, currentMsgReqPolicy)}
 
   <div class="modal-backdrop" id="devicesModal">
     <div class="modal-content" style="max-width: 520px; max-height: 86dvh; display: flex; flex-direction: column;">
@@ -1442,6 +1458,8 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
       }
     });
   }
+
+  ${renderMsgRequestsModalScript(t, 'settingsMsgRequestsBtn', 'settingsMsgRequestsValue')}
 
   var devicesModal = document.getElementById('devicesModal');
   var openDevicesBtn = document.getElementById('settingsDevicesBtn');

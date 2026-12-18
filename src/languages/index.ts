@@ -33,6 +33,22 @@ export function normalizeLang(raw?: string | null): LangCode | null {
   return null;
 }
 
+const LINK_PREVIEW_BOT_RE =
+  /facebookexternalhit|facebot|telegrambot|whatsapp|discordbot|twitterbot|slackbot|linkedinbot|vkshare|pinterest|applebot|instagrambot|meta-externalagent|skypeuripreview|viber|line-poker/i;
+
+export function getSitePreviewMeta(lang: LangCode): { title: string; description: string } {
+  if (lang === 'en') {
+    return { title: 'Photogram', description: 'Share photos, music, and private messages' };
+  }
+  if (lang === 'uz') {
+    return { title: 'Photogram', description: 'Suratlar, musiqa va shaxsiy xabarlarni ulashing' };
+  }
+  if (lang === 'kz') {
+    return { title: 'Photogram', description: 'Фотосуреттермен, музыкамен және жеке хабарламалармен бөлісіңіз' };
+  }
+  return { title: 'Photogram', description: 'Делитесь фото, музыкой и личными сообщениями' };
+}
+
 export function detectLanguage(request: Request): LangCode {
   const cookieHeader = request.headers.get('Cookie') || '';
   const match = cookieHeader.match(/(?:^|;\s*)lang=([a-zA-Z-]+)/);
@@ -49,6 +65,11 @@ export function detectLanguage(request: Request): LangCode {
       const detected = normalizeLang(code);
       if (detected) return detected;
     }
+  }
+
+  const ua = request.headers.get('User-Agent') || '';
+  if (ua && LINK_PREVIEW_BOT_RE.test(ua)) {
+    return 'en';
   }
 
   return 'ru';

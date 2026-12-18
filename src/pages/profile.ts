@@ -1672,6 +1672,17 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
     };
   };
 
+  if (viewCommentInput && window.pgBindPlainEditable) {
+    window.pgBindPlainEditable(viewCommentInput, {
+      onEnter: function() {
+        submitProfileComment();
+      }
+    });
+  }
+  if (viewCommentInput && window.pgBindMentionAutocomplete) {
+    window.pgBindMentionAutocomplete(viewCommentInput, { anchor: document.getElementById('viewPostCommentForm') || viewCommentInput });
+  }
+
   try {
     var pendingProfSnap = window.__pgPendingRestore;
     if (pendingProfSnap && pendingProfSnap.kind === 'profile-post' && pendingProfSnap.postId) {
@@ -1833,17 +1844,6 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
 
   if (viewReplyCancelBtn) {
     viewReplyCancelBtn.addEventListener('click', cancelReplyMode);
-  }
-
-  if (viewCommentInput && window.pgBindPlainEditable) {
-    window.pgBindPlainEditable(viewCommentInput, {
-      onEnter: function() {
-        submitProfileComment();
-      }
-    });
-  }
-  if (viewCommentInput && window.pgBindMentionAutocomplete) {
-    window.pgBindMentionAutocomplete(viewCommentInput, { anchor: document.getElementById('viewPostCommentForm') || viewCommentInput });
   }
 
   if (viewCommentInput) {

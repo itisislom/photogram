@@ -20,6 +20,14 @@ import {
   validateInlineHistoryCopy,
 } from './historySync';
 import {
+  evaluateSendRequestPolicy,
+  getPendingRequestsCount,
+  hasSenderSentInConversation,
+  isIncomingPendingRequest,
+  isUserFollowing,
+  normalizeMessageRequestsPolicy,
+} from './requests';
+import {
   acquireCooldownAtomic,
   checkContentLength,
   consumeRateLimitAtomic,
@@ -145,11 +153,12 @@ export async function getTotalUnreadCount(env: Env, userId: number): Promise<num
          (c.user1_id = ? AND m.id > c.user1_cleared_before_id AND m.deleted_for_user1 = 0)
          OR (c.user2_id = ? AND m.id > c.user2_cleared_before_id AND m.deleted_for_user2 = 0)
        )
+       AND NOT (c.request_status = 'pending' AND c.request_sender_id IS NOT NULL AND c.request_sender_id != ?)
        AND m.sender_id != ?
        AND m.read_at IS NULL
        AND m.deleted_at IS NULL`,
   )
-    .bind(userId, userId, userId)
+    .bind(userId, userId, userId, userId)
     .first<{ cnt: number }>();
   return Number(row?.cnt || 0);
 }
@@ -196,12 +205,13 @@ export async function getUserConversations(env: Env, userId: number): Promise<Co
          ORDER BY m2.id DESC
          LIMIT 1
        )
-     WHERE (c.user1_id = ? AND c.user1_hidden = 0)
-        OR (c.user2_id = ? AND c.user2_hidden = 0)
+     WHERE ((c.user1_id = ? AND c.user1_hidden = 0)
+        OR (c.user2_id = ? AND c.user2_hidden = 0))
+       AND NOT (c.request_status = 'pending' AND c.request_sender_id IS NOT NULL AND c.request_sender_id != ?)
      ORDER BY c.last_message_at DESC, c.id DESC
      LIMIT 60`,
   )
-    .bind(userId, userId, userId, userId, userId, userId, userId, userId)
+    .bind(userId, userId, userId, userId, userId, userId, userId, userId, userId)
     .all<{
       id: number;
       last_message_at: string;
@@ -260,16 +270,38 @@ export async function getOrCreateConversation(
   env: Env,
   userId: number,
   targetUserId: number,
-): Promise<{ id: number; rateLimited?: boolean }> {
+): Promise<{
+  id: number;
+  rateLimited?: boolean;
+  requestsDisabled?: boolean;
+  requestStatus?: 'accepted' | 'pending';
+  requestSenderId?: number | null;
+}> {
   const [u1, u2] = canonicalPair(userId, targetUserId);
   const existing = await env.DB.prepare(
-    'SELECT id FROM conversations WHERE user1_id = ? AND user2_id = ?',
+    'SELECT id, request_status, request_sender_id FROM conversations WHERE user1_id = ? AND user2_id = ?',
   )
     .bind(u1, u2)
-    .first<{ id: number }>();
+    .first<{ id: number; request_status?: string | null; request_sender_id?: number | null }>();
+
+  const decision = await evaluateSendRequestPolicy(env, userId, targetUserId, existing || null);
+  if (!decision.allowed) {
+    return { id: 0, requestsDisabled: true };
+  }
 
   if (existing) {
-    return { id: Number(existing.id) };
+    if (decision.autoAccept) {
+      await env.DB.prepare(
+        "UPDATE conversations SET request_status = 'accepted', request_sender_id = NULL WHERE id = ?",
+      )
+        .bind(existing.id)
+        .run();
+    }
+    return {
+      id: Number(existing.id),
+      requestStatus: decision.status,
+      requestSenderId: decision.requestSenderId,
+    };
   }
 
   const allowed = await consumeRateLimitAtomic(env, `dm:new:user:${userId}`, NEW_CHAT_LIMIT_PER_HOUR, 3600);
@@ -278,18 +310,22 @@ export async function getOrCreateConversation(
   }
 
   await env.DB.prepare(
-    'INSERT OR IGNORE INTO conversations (user1_id, user2_id) VALUES (?, ?)',
+    'INSERT OR IGNORE INTO conversations (user1_id, user2_id, request_status, request_sender_id) VALUES (?, ?, ?, ?)',
   )
-    .bind(u1, u2)
+    .bind(u1, u2, decision.status, decision.requestSenderId)
     .run();
 
   const created = await env.DB.prepare(
-    'SELECT id FROM conversations WHERE user1_id = ? AND user2_id = ?',
+    'SELECT id, request_status, request_sender_id FROM conversations WHERE user1_id = ? AND user2_id = ?',
   )
     .bind(u1, u2)
-    .first<{ id: number }>();
+    .first<{ id: number; request_status?: string | null; request_sender_id?: number | null }>();
 
-  return { id: created ? Number(created.id) : 0 };
+  return {
+    id: created ? Number(created.id) : 0,
+    requestStatus: created?.request_status === 'pending' ? 'pending' : 'accepted',
+    requestSenderId: created?.request_sender_id ? Number(created.request_sender_id) : null,
+  };
 }
 
 export async function getConversationForUser(
@@ -303,9 +339,11 @@ export async function getConversationForUser(
   user1_cleared_before_id: number;
   user2_cleared_before_id: number;
   cleared_before_id: number;
+  request_status: 'accepted' | 'pending';
+  request_sender_id: number | null;
 } | null> {
   const row = await env.DB.prepare(
-    'SELECT id, user1_id, user2_id, user1_cleared_before_id, user2_cleared_before_id FROM conversations WHERE id = ? AND (user1_id = ? OR user2_id = ?)',
+    'SELECT id, user1_id, user2_id, user1_cleared_before_id, user2_cleared_before_id, request_status, request_sender_id FROM conversations WHERE id = ? AND (user1_id = ? OR user2_id = ?)',
   )
     .bind(conversationId, userId, userId)
     .first<{
@@ -314,6 +352,8 @@ export async function getConversationForUser(
       user2_id: number;
       user1_cleared_before_id?: number;
       user2_cleared_before_id?: number;
+      request_status?: string | null;
+      request_sender_id?: number | null;
     }>();
   if (!row) return null;
   const u1 = Number(row.user1_id);
@@ -327,6 +367,8 @@ export async function getConversationForUser(
     user1_cleared_before_id: u1Cleared,
     user2_cleared_before_id: u2Cleared,
     cleared_before_id: u1 === Number(userId) ? u1Cleared : u2Cleared,
+    request_status: row.request_status === 'pending' ? 'pending' : 'accepted',
+    request_sender_id: row.request_sender_id ? Number(row.request_sender_id) : null,
   };
 }
 
@@ -550,6 +592,10 @@ export async function getChatPageData(
   hasMore: boolean;
   lastReadOwnId: number;
   partnerOnline?: boolean;
+  requestsCount: number;
+  requestsDisabled?: boolean;
+  requestPendingAwaiting?: boolean;
+  redirectToRequest?: string;
   notFound?: boolean;
 }> {
   let activeConversationId: number | null = null;
@@ -558,19 +604,30 @@ export async function getChatPageData(
   let hasMore = false;
   let lastReadOwnId = 0;
   let partnerOnline = false;
+  let requestsDisabled = false;
+  let requestPendingAwaiting = false;
+  let hidePresenceForPending = false;
 
   const convsPromise = getUserConversations(env, currentUser.id);
+  const reqCountPromise = getPendingRequestsCount(env, currentUser.id);
 
   if (targetUsername) {
     const cleanTarget = targetUsername.toLowerCase().trim();
     const partner = await env.DB.prepare(
-      'SELECT id, username, display_name, avatar_key, is_verified FROM users WHERE LOWER(username) = LOWER(?)',
+      'SELECT id, username, display_name, avatar_key, is_verified, message_requests_policy FROM users WHERE LOWER(username) = LOWER(?)',
     )
       .bind(cleanTarget)
-      .first<{ id: number; username: string; display_name: string; avatar_key: string; is_verified?: number | boolean }>();
+      .first<{
+        id: number;
+        username: string;
+        display_name: string;
+        avatar_key: string;
+        is_verified?: number | boolean;
+        message_requests_policy?: string | null;
+      }>();
 
     if (!partner || Number(partner.id) === Number(currentUser.id)) {
-      const conversations = await convsPromise;
+      const [conversations, requestsCount] = await Promise.all([convsPromise, reqCountPromise]);
       return {
         conversations,
         activeConversationId: null,
@@ -578,6 +635,7 @@ export async function getChatPageData(
         messages: [],
         hasMore: false,
         lastReadOwnId: 0,
+        requestsCount,
         notFound: true,
       };
     }
@@ -592,7 +650,7 @@ export async function getChatPageData(
 
     const [u1, u2] = canonicalPair(currentUser.id, activePartner.id);
     const existingConv = await env.DB.prepare(
-      'SELECT id, user1_id, user2_id, user1_cleared_before_id, user2_cleared_before_id FROM conversations WHERE user1_id = ? AND user2_id = ?',
+      'SELECT id, user1_id, user2_id, user1_cleared_before_id, user2_cleared_before_id, request_status, request_sender_id FROM conversations WHERE user1_id = ? AND user2_id = ?',
     )
       .bind(u1, u2)
       .first<{
@@ -601,7 +659,40 @@ export async function getChatPageData(
         user2_id: number;
         user1_cleared_before_id?: number;
         user2_cleared_before_id?: number;
+        request_status?: string | null;
+        request_sender_id?: number | null;
       }>();
+
+    if (existingConv && isIncomingPendingRequest(existingConv, currentUser.id)) {
+      const [conversations, requestsCount] = await Promise.all([convsPromise, reqCountPromise]);
+      return {
+        conversations,
+        activeConversationId: null,
+        activePartner: null,
+        messages: [],
+        hasMore: false,
+        lastReadOwnId: 0,
+        requestsCount,
+        redirectToRequest: `/requests/${encodeURIComponent(partner.username)}`,
+      };
+    }
+
+    if (existingConv && existingConv.request_status === 'pending') {
+      hidePresenceForPending = true;
+      const partnerPolicy = normalizeMessageRequestsPolicy(partner.message_requests_policy);
+      const partnerFollows = await isUserFollowing(env, activePartner.id, currentUser.id);
+      if (partnerPolicy === 'never' && !partnerFollows) {
+        requestsDisabled = true;
+      } else if (Number(existingConv.request_sender_id || 0) === Number(currentUser.id) && !partnerFollows) {
+        requestPendingAwaiting = await hasSenderSentInConversation(env, Number(existingConv.id), currentUser.id);
+      }
+    } else if (!existingConv) {
+      const partnerPolicy = normalizeMessageRequestsPolicy(partner.message_requests_policy);
+      if (partnerPolicy === 'never' && !(await isUserFollowing(env, activePartner.id, currentUser.id))) {
+        requestsDisabled = true;
+        hidePresenceForPending = true;
+      }
+    }
 
     if (existingConv) {
       activeConversationId = Number(existingConv.id);
@@ -648,9 +739,10 @@ export async function getChatPageData(
     }
   }
 
-  const [conversations, resolvedOnline] = await Promise.all([
+  const [conversations, requestsCount, resolvedOnline] = await Promise.all([
     convsPromise,
-    activePartner ? getUserOnlineStatus(env, activePartner.id) : Promise.resolve(false),
+    reqCountPromise,
+    activePartner && !hidePresenceForPending ? getUserOnlineStatus(env, activePartner.id) : Promise.resolve(false),
   ]);
   partnerOnline = resolvedOnline;
   if (activeConversationId) {
@@ -659,7 +751,7 @@ export async function getChatPageData(
     }
   }
   const authItems = conversations.map((c) => ({ conv_id: c.id, partner_user_id: c.other_user_id }));
-  if (activeConversationId && activePartner && !authItems.some((a) => a.conv_id === activeConversationId)) {
+  if (activeConversationId && activePartner && !hidePresenceForPending && !authItems.some((a) => a.conv_id === activeConversationId)) {
     authItems.push({ conv_id: activeConversationId, partner_user_id: activePartner.id });
   }
   await runBackground(ctx, () => authorizeRealtimeConversations(env, currentUser.id, authItems));
@@ -671,6 +763,9 @@ export async function getChatPageData(
     hasMore,
     lastReadOwnId,
     partnerOnline,
+    requestsCount,
+    requestsDisabled,
+    requestPendingAwaiting,
   };
 }
 
@@ -721,15 +816,28 @@ export async function handleStartConversation(request: Request, env: Env): Promi
   if (Number(partner.id) === Number(user.id)) return jsonError(t.messages.errSelfMessage, 400);
 
   const conv = await getOrCreateConversation(env, user.id, Number(partner.id));
+  if (conv.requestsDisabled) {
+    return jsonResponse({ error: t.security.msgRequestsDisabledNotice, code: 'REQUESTS_DISABLED' }, 403);
+  }
   if (conv.rateLimited) return jsonError(t.messages.errRateLimit, 429);
   if (!conv.id) return jsonError(t.common.networkError, 500);
 
-  await Promise.all([
-    authorizeRealtimeConversation(env, user.id, conv.id, Number(partner.id)),
-    authorizeRealtimeConversation(env, Number(partner.id), conv.id, user.id),
-  ]);
+  if (conv.requestStatus !== 'pending') {
+    await Promise.all([
+      authorizeRealtimeConversation(env, user.id, conv.id, Number(partner.id)),
+      authorizeRealtimeConversation(env, Number(partner.id), conv.id, user.id),
+    ]);
+  }
 
-  return jsonResponse({ success: true, conversation_id: conv.id, username: partner.username }, 200);
+  return jsonResponse(
+    {
+      success: true,
+      conversation_id: conv.id,
+      username: partner.username,
+      request_status: conv.requestStatus || 'accepted',
+    },
+    200,
+  );
 }
 
 export async function handleGetMessages(
@@ -766,14 +874,26 @@ export async function handleGetMessages(
     return jsonResponse({ success: true, messages, has_more: hasMore }, 200);
   }
 
+  const isPendingIncoming = isIncomingPendingRequest(conv, user.id);
+  const isOutgoingPending = conv.request_status === 'pending' && Number(conv.request_sender_id || 0) === Number(user.id);
   const partnerIdForPresence = conv.user1_id === Number(user.id) ? conv.user2_id : conv.user1_id;
-  const [loaded, lastReadOwnId, partnerOnline] = await Promise.all([
+  const [loaded, lastReadOwnId, partnerOnline, partnerPolicyRow, partnerFollowsSender, senderAlreadySent] = await Promise.all([
     getConversationMessages(env, convId, user.id, undefined, PAGE_SIZE, conv.cleared_before_id, viewerSlot),
     getLastReadOwnMessageId(env, convId, user.id, conv.cleared_before_id, viewerSlot),
-    getUserOnlineStatus(env, partnerIdForPresence),
+    conv.request_status === 'pending' ? Promise.resolve(false) : getUserOnlineStatus(env, partnerIdForPresence),
+    isOutgoingPending
+      ? env.DB.prepare('SELECT message_requests_policy FROM users WHERE id = ?')
+          .bind(partnerIdForPresence)
+          .first<{ message_requests_policy?: string | null }>()
+      : Promise.resolve(null),
+    isOutgoingPending ? isUserFollowing(env, partnerIdForPresence, user.id) : Promise.resolve(false),
+    isOutgoingPending ? hasSenderSentInConversation(env, convId, user.id) : Promise.resolve(false),
   ]);
+  const requestsDisabledForList =
+    isOutgoingPending && !partnerFollowsSender && normalizeMessageRequestsPolicy(partnerPolicyRow?.message_requests_policy) === 'never';
+  const requestPendingAwaitingForList = isOutgoingPending && !partnerFollowsSender && !requestsDisabledForList && senderAlreadySent;
 
-  if (wantMarkRead) {
+  if (wantMarkRead && !isPendingIncoming) {
     const partnerId = partnerIdForPresence;
     const partnerSlot: 1 | 2 = viewerSlot === 1 ? 2 : 1;
     const partnerCleared =
@@ -808,6 +928,9 @@ export async function handleGetMessages(
       has_more: loaded.hasMore,
       last_read_own_id: lastReadOwnId,
       partner_online: partnerOnline,
+      request_status: conv.request_status,
+      requests_disabled: requestsDisabledForList,
+      request_pending_awaiting: requestPendingAwaitingForList,
     },
     200,
   );
@@ -1015,6 +1138,7 @@ export async function handlePollMessages(request: Request, env: Env, url: URL): 
       last_read_own_id: lastReadOwnId,
       unread_total: unreadTotal,
       partner_online: partnerOnline,
+      request_status: conv.request_status,
     },
     200,
   );
@@ -1110,21 +1234,42 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
 
   let resolvedConvId = 0;
   let recipientUserId = 0;
+  let isPendingForRecipient = false;
   if (convId > 0) {
     if (!existingConv) return jsonError(t.common.authRequired, 403);
     resolvedConvId = existingConv.id;
     recipientUserId = existingConv.user1_id === user.id ? existingConv.user2_id : existingConv.user1_id;
+    const sendDecision = await evaluateSendRequestPolicy(env, user.id, recipientUserId, existingConv);
+    if (!sendDecision.allowed) {
+      return jsonResponse({ error: t.security.msgRequestsDisabledNotice, code: 'REQUESTS_DISABLED' }, 403);
+    }
+    if (sendDecision.autoAccept) {
+      await env.DB.prepare(
+        "UPDATE conversations SET request_status = 'accepted', request_sender_id = NULL WHERE id = ?",
+      )
+        .bind(resolvedConvId)
+        .run();
+    }
+    isPendingForRecipient = sendDecision.status === 'pending' && Number(sendDecision.requestSenderId) === Number(user.id);
   } else if (targetUserId > 0) {
     if (targetUserId === user.id) return jsonError(t.messages.errSelfMessage, 400);
     const partner = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(targetUserId).first<{ id: number }>();
     if (!partner) return jsonError(t.explore.noResults, 404);
     const created = await getOrCreateConversation(env, user.id, targetUserId);
+    if (created.requestsDisabled) {
+      return jsonResponse({ error: t.security.msgRequestsDisabledNotice, code: 'REQUESTS_DISABLED' }, 403);
+    }
     if (created.rateLimited) return jsonError(t.messages.errRateLimit, 429);
     if (!created.id) return jsonError(t.common.networkError, 500);
     resolvedConvId = created.id;
     recipientUserId = targetUserId;
+    isPendingForRecipient = created.requestStatus === 'pending' && Number(created.requestSenderId) === Number(user.id);
   } else {
     return jsonError(t.common.networkError, 400);
+  }
+
+  if (isPendingForRecipient && (await hasSenderSentInConversation(env, resolvedConvId, user.id))) {
+    return jsonResponse({ error: t.security.msgRequestsAwaitingAccept, code: 'REQUEST_PENDING' }, 403);
   }
 
   const allowedRecipients = new Set<number>([recipientUserId, user.id]);
@@ -1277,18 +1422,7 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
 
     await runBackground(ctx, async () => {
       const recipientUnread = await getTotalUnreadCount(env, recipientUserId);
-      await Promise.all([
-        emitUserEvent(env, recipientUserId, {
-          type: 'message.new',
-          conversation_id: resolvedConvId,
-          message: recipientMsgPayload,
-          sender: senderMeta,
-          unread_total: recipientUnread,
-        }),
-        emitUserEvent(env, recipientUserId, {
-          type: 'unread.updated',
-          messages: recipientUnread,
-        }),
+      const realtimeTasks: Array<Promise<unknown>> = [
         emitUserEvent(
           env,
           user.id,
@@ -1300,9 +1434,33 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
           },
           { excludeSession: senderSessionKey },
         ),
-        authorizeRealtimeConversation(env, user.id, resolvedConvId, recipientUserId),
-        authorizeRealtimeConversation(env, recipientUserId, resolvedConvId, user.id),
-      ]);
+      ];
+      if (isPendingForRecipient) {
+        realtimeTasks.push(
+          emitUserEvent(env, recipientUserId, {
+            type: 'request.new',
+            conversation_id: resolvedConvId,
+            sender: senderMeta,
+          }),
+        );
+      } else {
+        realtimeTasks.push(
+          emitUserEvent(env, recipientUserId, {
+            type: 'message.new',
+            conversation_id: resolvedConvId,
+            message: recipientMsgPayload,
+            sender: senderMeta,
+            unread_total: recipientUnread,
+          }),
+          emitUserEvent(env, recipientUserId, {
+            type: 'unread.updated',
+            messages: recipientUnread,
+          }),
+          authorizeRealtimeConversation(env, user.id, resolvedConvId, recipientUserId),
+          authorizeRealtimeConversation(env, recipientUserId, resolvedConvId, user.id),
+        );
+      }
+      await Promise.all(realtimeTasks);
 
       const dmPushAllowed = await acquireCooldownAtomic(env, `push:dm:${recipientUserId}:${user.id}`, 5);
       if (dmPushAllowed) {
@@ -1336,7 +1494,9 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
             kind: 'dm',
             title: senderTitle,
             body: bodyText,
-            url: `/messages/${encodeURIComponent(user.username)}`,
+            url: isPendingForRecipient
+              ? `/requests/${encodeURIComponent(user.username)}`
+              : `/messages/${encodeURIComponent(user.username)}`,
             tag: `dm-${resolvedConvId}`,
             icon: senderIcon,
             image: sharedPostThumb,
@@ -1352,6 +1512,7 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
       success: true,
       conversation_id: resolvedConvId,
       message: senderMsgPayload,
+      request_status: isPendingForRecipient ? 'pending' : 'accepted',
       ...(updatedSharesCount !== undefined ? { shares_count: updatedSharesCount } : {}),
     },
     201,
@@ -1373,6 +1534,11 @@ export async function handleMarkRead(request: Request, env: Env, ctx?: Execution
 
   const conv = await getConversationForUser(env, convId, user.id);
   if (!conv) return jsonError(t.common.authRequired, 403);
+
+  if (isIncomingPendingRequest(conv, user.id)) {
+    const unreadTotal = await getTotalUnreadCount(env, user.id);
+    return jsonResponse({ success: true, unread_total: unreadTotal, last_read_own_id: 0 }, 200);
+  }
 
   const viewerSlot: 1 | 2 = conv.user1_id === Number(user.id) ? 1 : 2;
   const marked = await markConversationRead(env, convId, user.id, conv.cleared_before_id, viewerSlot);
@@ -1716,7 +1882,8 @@ export async function handleDeleteMessage(request: Request, env: Env, ctx?: Exec
 
   const msg = await env.DB.prepare(
     `SELECT m.id, m.conversation_id, m.sender_id, m.image_key, m.deleted_for_user1, m.deleted_for_user2,
-            c.user1_id, c.user2_id, c.user1_cleared_before_id, c.user2_cleared_before_id
+            c.user1_id, c.user2_id, c.user1_cleared_before_id, c.user2_cleared_before_id,
+            c.request_status, c.request_sender_id
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
      WHERE m.id = ?
@@ -1739,9 +1906,14 @@ export async function handleDeleteMessage(request: Request, env: Env, ctx?: Exec
       user2_id: number;
       user1_cleared_before_id?: number;
       user2_cleared_before_id?: number;
+      request_status?: string | null;
+      request_sender_id?: number | null;
     }>();
 
   if (!msg) return jsonError(t.common.networkError, 404);
+  if (msg.request_status === 'pending' && Number(msg.request_sender_id || 0) === Number(user.id)) {
+    return jsonResponse({ error: t.security.msgRequestsAwaitingAccept, code: 'REQUEST_PENDING' }, 403);
+  }
 
   if (forBoth) {
     const updated = await env.DB.prepare(
@@ -2098,7 +2270,7 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
 
   const msg = await env.DB.prepare(
     `SELECT m.id, m.conversation_id, m.sender_id, m.is_encrypted, m.image_key, m.edit_version,
-            c.user1_id, c.user2_id
+            c.user1_id, c.user2_id, c.request_status, c.request_sender_id
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
      WHERE m.id = ?
@@ -2120,9 +2292,14 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
       edit_version?: number;
       user1_id: number;
       user2_id: number;
+      request_status?: string | null;
+      request_sender_id?: number | null;
     }>();
 
   if (!msg) return jsonError(t.common.networkError, 404);
+  if (msg.request_status === 'pending' && Number(msg.request_sender_id || 0) === Number(user.id)) {
+    return jsonResponse({ error: t.security.msgRequestsAwaitingAccept, code: 'REQUEST_PENDING' }, 403);
+  }
 
   const isLegacyPlaintext = !Boolean(msg.is_encrypted);
   const nextVersion = Number(msg.edit_version || 0) + 1;

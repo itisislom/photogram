@@ -31,6 +31,7 @@ export interface User {
   is_verified?: number | boolean;
   notifications_enabled?: number | boolean;
   link_previews_enabled?: number | boolean;
+  message_requests_policy?: 'always' | 'never' | string;
   created_at: string;
 }
 

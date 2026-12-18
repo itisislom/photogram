@@ -28,6 +28,14 @@ import {
 } from './activity';
 import { accountListPage } from './pages/accountlist';
 import { messagesPage } from './pages/messages';
+import { requestsPage } from './pages/requests';
+import {
+  getRequestsPageData,
+  handleAcceptMessageRequest,
+  handleDeleteMessageRequest,
+  handleListMessageRequests,
+  handleUpdateMessageRequestsPolicy,
+} from './requests';
 import { notificationsPage } from './pages/notifications';
 import {
   getUserNotifications,
@@ -603,7 +611,9 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
     if (pathname === '/settings' && method === 'GET') {
       const user = await getUserFromRequest(env, request);
       if (!user) return redirect('/login', request, setLangCookie);
-      return html(() => settingsPage(user, t, userTheme), setLangCookie, isHttps);
+      const settingsBackHref = sanitizeAuthReturnTo(url.searchParams.get('returnTo'), request, url, '/profile');
+      const safeSettingsBack = url.searchParams.has('returnTo') ? settingsBackHref : '/profile';
+      return html(() => settingsPage(user, t, userTheme, safeSettingsBack), setLangCookie, isHttps);
     }
 
     if ((pathname === '/activity' || pathname === '/activity.ts') && method === 'GET') {
@@ -637,6 +647,25 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       return html(() => messagesPage(chatData, user, t, userTheme, userTimeZone), setLangCookie, isHttps);
     }
 
+    if ((pathname === '/requests' || pathname === '/requests.ts') && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (!user) return redirect('/login', request, setLangCookie);
+      const reqData = await getRequestsPageData(env, user);
+      return html(() => requestsPage(reqData, user, t, userTheme, userTimeZone), setLangCookie, isHttps);
+    }
+
+    if (pathname.startsWith('/requests/') && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (!user) return redirect('/login', request, setLangCookie);
+      const decodedTarget = safeDecode(pathname.slice('/requests/'.length));
+      if (decodedTarget === null) return new Response('Bad Request', { status: 400 });
+      const targetUsername = decodedTarget.replace(/\/+$/, '').trim();
+      if (!targetUsername) return redirect('/requests', request, setLangCookie);
+      const reqData = await getRequestsPageData(env, user, targetUsername);
+      if (reqData.notFound) return redirect('/requests', request, setLangCookie);
+      return html(() => requestsPage(reqData, user, t, userTheme, userTimeZone), setLangCookie, isHttps);
+    }
+
     if ((pathname === '/notifications' || pathname === '/notifications.ts') && method === 'GET') {
       const user = await getUserFromRequest(env, request);
       if (!user) return redirect('/login', request, setLangCookie);
@@ -653,6 +682,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const targetUsername = decodedTarget.replace(/\/+$/, '').trim();
       if (!targetUsername) return redirect('/messages', request, setLangCookie);
       const chatData = await getChatPageData(env, user, targetUsername, ctx);
+      if (chatData.redirectToRequest) return redirect(chatData.redirectToRequest, request, setLangCookie);
       if (chatData.notFound) return redirect('/messages', request, setLangCookie);
       return html(() => messagesPage(chatData, user, t, userTheme, userTimeZone), setLangCookie, isHttps);
     }
@@ -1304,6 +1334,22 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/settings/link-previews' && method === 'POST') {
       return handleToggleLinkPreviews(request, env);
+    }
+
+    if (pathname === '/api/settings/message-requests' && method === 'POST') {
+      return handleUpdateMessageRequestsPolicy(request, env);
+    }
+
+    if (pathname === '/api/requests' && method === 'GET') {
+      return handleListMessageRequests(request, env);
+    }
+
+    if (pathname === '/api/requests/accept' && method === 'POST') {
+      return handleAcceptMessageRequest(request, env, ctx);
+    }
+
+    if (pathname === '/api/requests/delete' && method === 'POST') {
+      return handleDeleteMessageRequest(request, env);
     }
 
     if (pathname === '/api/activity' && method === 'GET') {

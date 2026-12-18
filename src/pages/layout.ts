@@ -1,4 +1,4 @@
-import { Translations, ru, renderLangScript } from '../languages';
+import { Translations, ru, renderLangScript, getSitePreviewMeta } from '../languages';
 import { renderLikeListHtml, renderLikeListScript } from './likelist';
 import { renderGifPickerHtml, renderGifPickerScript } from './gifPicker';
 
@@ -39,7 +39,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261206-v69';
+export const APP_STYLE_VERSION = '20261218-v71';
 
 let activeCspNonce = '';
 
@@ -69,6 +69,10 @@ export function layout(title: string, body: string, script: string = '', t: Tran
   const themeAttr = theme === 'dark' || theme === 'light' ? ` data-theme="${theme}" style="color-scheme: ${theme}; background-color: ${bgHex};"` : '';
   const metaThemeColor = theme === 'dark' ? '#000000' : '#FFFFFF';
   const statusBarStyle = theme === 'dark' ? 'black-translucent' : 'default';
+  const siteMeta = getSitePreviewMeta(t.code);
+  const ogTitle = title === t.auth.loginTitle || title === t.auth.registerTitle ? siteMeta.title : title;
+  const ogDesc = siteMeta.description;
+  const ogImage = 'https://photogramapp.com/icon.jpg';
 
   return `<!DOCTYPE html>
 <html lang="${langCode}" translate="no" class="notranslate"${themeAttr}>
@@ -83,7 +87,20 @@ export function layout(title: string, body: string, script: string = '', t: Tran
 <meta name="apple-mobile-web-app-status-bar-style" content="${statusBarStyle}">
 <meta name="apple-mobile-web-app-title" content="Photogram">
 <meta name="application-name" content="Photogram">
-<meta name="description" content="Photogram">
+<meta name="description" content="${esc(ogDesc)}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Photogram">
+<meta property="og:url" content="https://photogramapp.com/">
+<meta property="og:title" content="${esc(ogTitle)}">
+<meta property="og:description" content="${esc(ogDesc)}">
+<meta property="og:image" content="${ogImage}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="${esc(ogTitle)}">
+<meta name="twitter:description" content="${esc(ogDesc)}">
+<meta name="twitter:image" content="${ogImage}">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="alternate icon" href="/icon.jpg">
 <link rel="apple-touch-icon" href="/icon.jpg">
@@ -1719,7 +1736,8 @@ window.pgBindPlainEditable = function(el, opts) {
       moveCaretToEnd();
     }
   }
-  if (!Object.getOwnPropertyDescriptor(el, 'value')) {
+  var existingValDesc = Object.getOwnPropertyDescriptor(el, 'value');
+  if (!existingValDesc || typeof existingValDesc.get !== 'function') {
     Object.defineProperty(el, 'value', {
       configurable: true,
       get: function() {
@@ -3463,7 +3481,10 @@ ${renderGifPickerScript(t)}
       if (!keyData || !keyData.public_key) return false;
 
       var expectedKey = urlBase64ToUint8Array(keyData.public_key);
-      var reg = await navigator.serviceWorker.ready;
+      var reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise(function(resolve) { setTimeout(function() { resolve(null); }, 3000); })
+      ]);
       if (!reg || !reg.pushManager) return false;
       var sub = await reg.pushManager.getSubscription();
       if (sub && sub.options && sub.options.applicationServerKey) {
@@ -3503,24 +3524,37 @@ ${renderGifPickerScript(t)}
   };
 
   window.unsubscribePushNotifications = async function() {
+    var withTimeout = function(p, ms) {
+      return Promise.race([
+        Promise.resolve(p).catch(function() { return null; }),
+        new Promise(function(resolve) { setTimeout(function() { resolve(null); }, ms); })
+      ]);
+    };
     try {
       var endpoint = '';
-      if ('serviceWorker' in navigator) {
-        var reg = await navigator.serviceWorker.ready;
+      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistration === 'function') {
+        var reg = await withTimeout(navigator.serviceWorker.getRegistration(), 1200);
         if (reg && reg.pushManager) {
-          var sub = await reg.pushManager.getSubscription();
+          var sub = await withTimeout(reg.pushManager.getSubscription(), 1200);
           if (sub) {
             endpoint = sub.endpoint || '';
-            await sub.unsubscribe();
+            await withTimeout(sub.unsubscribe(), 1500);
           }
         }
       }
-      await fetch('/api/push/unsubscribe', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ endpoint: endpoint })
-      });
+      var ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var tid = ac ? setTimeout(function() { try { ac.abort(); } catch (ae) {} }, 1800) : null;
+      try {
+        await fetch('/api/push/unsubscribe', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: endpoint }),
+          signal: ac ? ac.signal : undefined
+        });
+      } finally {
+        if (tid) clearTimeout(tid);
+      }
     } catch (e) {}
   };
 
@@ -3552,7 +3586,10 @@ ${renderGifPickerScript(t)}
     if (!uid || uid <= 0) return;
     try {
       if (window.PhotogramE2EE && typeof window.PhotogramE2EE.wipeLocalData === 'function') {
-        await window.PhotogramE2EE.wipeLocalData(uid);
+        await Promise.race([
+          window.PhotogramE2EE.wipeLocalData(uid).catch(function() {}),
+          new Promise(function(resolve) { setTimeout(resolve, 2000); })
+        ]);
         return;
       }
     } catch (e) {}

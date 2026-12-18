@@ -7,9 +7,10 @@ CREATE TABLE IF NOT EXISTS users (
     bio           TEXT    NOT NULL DEFAULT '',
     avatar_key    TEXT    NOT NULL DEFAULT '',
     is_verified           INTEGER NOT NULL DEFAULT 0,
-    notifications_enabled INTEGER NOT NULL DEFAULT 1,
-    link_previews_enabled INTEGER NOT NULL DEFAULT 1,
-    telegram_id           TEXT    DEFAULT NULL,
+    notifications_enabled   INTEGER NOT NULL DEFAULT 1,
+    link_previews_enabled   INTEGER NOT NULL DEFAULT 1,
+    message_requests_policy TEXT    NOT NULL DEFAULT 'always',
+    telegram_id             TEXT    DEFAULT NULL,
     created_at            TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -212,6 +213,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     user2_cleared_before_id INTEGER NOT NULL DEFAULT 0,
     user1_hidden            INTEGER NOT NULL DEFAULT 0,
     user2_hidden            INTEGER NOT NULL DEFAULT 0,
+    request_status          TEXT    NOT NULL DEFAULT 'accepted',
+    request_sender_id       INTEGER DEFAULT NULL,
     created_at              TEXT    NOT NULL DEFAULT (datetime('now')),
     CHECK (user1_id < user2_id),
     UNIQUE (user1_id, user2_id),

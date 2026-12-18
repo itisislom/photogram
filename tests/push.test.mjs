@@ -340,6 +340,9 @@ for (const u of [alice, bob]) {
   `).run(u.id, dummyKey.toString('base64'), dummySpk.toString('base64'), dummySig.toString('base64'));
 }
 
+sqlite.prepare('INSERT OR IGNORE INTO follows (follower_id, following_id) VALUES (?, ?)').run(alice.id, bob.id);
+sqlite.prepare('INSERT OR IGNORE INTO follows (follower_id, following_id) VALUES (?, ?)').run(bob.id, alice.id);
+
 const envPayload = [
   { u: alice.id, d: 1, t: 3, b: Buffer.from('ciphertext-for-alice').toString('base64') },
   { u: bob.id, d: 1, t: 3, b: Buffer.from('ciphertext-for-bob').toString('base64') },

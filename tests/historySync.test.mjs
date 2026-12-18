@@ -522,6 +522,8 @@ assert.strictEqual(bigBatchRes.status, 400, 'Batch > 50 copies must be rejected'
 console.log('5. Hacker tests (Zero-Knowledge DB, IDOR read/write, AAD swap, downgrade, 409 overwrite, CSRF, weak KDF, batch cap) PASSED');
 
 const legacyUser = await registerUser('legacy_phone', 'LegacyPass123!');
+sqlite.prepare('INSERT OR IGNORE INTO follows (follower_id, following_id) VALUES (?, ?)').run(bob.id, legacyUser.id);
+sqlite.prepare('INSERT OR IGNORE INTO follows (follower_id, following_id) VALUES (?, ?)').run(legacyUser.id, bob.id);
 const legacyOldPhone = makeClient(legacyUser.id, legacyUser.cookie);
 await legacyOldPhone.ensureInitialized();
 assert.strictEqual(await legacyOldPhone.hasHistoryKey(), false, 'Old phone starts WITHOUT accountHistoryKey');

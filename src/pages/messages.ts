@@ -127,6 +127,9 @@ export interface MessagesPageData {
   hasMore: boolean;
   lastReadOwnId: number;
   partnerOnline?: boolean;
+  requestsCount?: number;
+  requestsDisabled?: boolean;
+  requestPendingAwaiting?: boolean;
 }
 
 export function messagesPage(
@@ -137,6 +140,12 @@ export function messagesPage(
   timeZone: string = 'UTC',
 ): string {
   const { conversations, activeConversationId, activePartner, messages, hasMore, lastReadOwnId, partnerOnline } = data;
+  const requestsCount = Math.max(0, Number(data.requestsCount || 0));
+  const requestsDisabled = Boolean(data.requestsDisabled);
+  const requestPendingAwaiting = !requestsDisabled && Boolean(data.requestPendingAwaiting);
+  const composerLocked = requestsDisabled || requestPendingAwaiting;
+  const composerLockText = requestsDisabled ? t.security.msgRequestsDisabledNotice : t.security.msgRequestsAwaitingAccept;
+  const reqCountBadgeHtml = requestsCount > 0 ? ` <span class="dm-requests-count-badge" id="dmRequestsCountBadge">${requestsCount > 99 ? '99+' : requestsCount}</span>` : '';
   const hasActive = Boolean(activePartner);
 
   const convListHtml = conversations.length > 0
@@ -352,7 +361,7 @@ export function messagesPage(
       <button type="button" class="dm-attach-clear" id="dmAttachClearBtn" aria-label="${escapeHtml(t.common.close)}">${CLOSE_ICON}</button>
     </div>
 
-    <div class="dm-composer" id="dmComposeForm">
+    <div class="dm-composer" id="dmComposeForm"${composerLocked ? ' style="display:none;"' : ''}>
       <input type="file" id="dmImageInput" style="display:none;">
       <button type="button" class="dm-attach-btn" id="dmAttachBtn" aria-label="${escapeHtml(t.messages.photoLabel)}" title="${escapeHtml(t.messages.photoLabel)}">${PHOTO_ICON}</button>
       <div class="dm-input pg-ce-input" id="dmMessageInput" contenteditable="plaintext-only" role="textbox" aria-multiline="true" inputmode="text" enterkeyhint="send" data-placeholder="${escapeHtml(t.messages.inputPlaceholder)}" data-maxlength="2000" aria-label="${escapeHtml(t.messages.inputPlaceholder)}"></div>
@@ -367,6 +376,7 @@ export function messagesPage(
       <button type="button" class="dm-send-btn" id="dmSendBtn" aria-label="${escapeHtml(t.messages.send)}" title="${escapeHtml(t.messages.send)}" style="display:none;" disabled>${SEND_COMMENT_ICON}</button>
       <button type="button" class="dm-voice-btn" id="dmVoiceBtn" aria-label="${escapeHtml(t.messages.voiceLabel)}" title="${escapeHtml(t.messages.voiceHoldHint)}">${MIC_ICON}</button>
     </div>
+    <div class="dm-req-disabled-notice" id="dmReqDisabledNotice"${composerLocked ? '' : ' style="display:none;"'}>${escapeHtml(composerLockText)}</div>
     </div>
     <div class="dm-thread-empty" id="dmThreadEmptyWrap" style="display:none;">
       <div class="dm-empty-icon">${CHAT_BIG_ICON}</div>
@@ -437,7 +447,7 @@ export function messagesPage(
       <button type="button" class="dm-attach-clear" id="dmAttachClearBtn" aria-label="${escapeHtml(t.common.close)}">${CLOSE_ICON}</button>
     </div>
 
-    <div class="dm-composer" id="dmComposeForm">
+    <div class="dm-composer" id="dmComposeForm"${composerLocked ? ' style="display:none;"' : ''}>
       <input type="file" id="dmImageInput" style="display:none;">
       <button type="button" class="dm-attach-btn" id="dmAttachBtn" aria-label="${escapeHtml(t.messages.photoLabel)}" title="${escapeHtml(t.messages.photoLabel)}">${PHOTO_ICON}</button>
       <div class="dm-input pg-ce-input" id="dmMessageInput" contenteditable="plaintext-only" role="textbox" aria-multiline="true" inputmode="text" enterkeyhint="send" data-placeholder="${escapeHtml(t.messages.inputPlaceholder)}" data-maxlength="2000" aria-label="${escapeHtml(t.messages.inputPlaceholder)}"></div>
@@ -452,6 +462,7 @@ export function messagesPage(
       <button type="button" class="dm-send-btn" id="dmSendBtn" aria-label="${escapeHtml(t.messages.send)}" title="${escapeHtml(t.messages.send)}" style="display:none;" disabled>${SEND_COMMENT_ICON}</button>
       <button type="button" class="dm-voice-btn" id="dmVoiceBtn" aria-label="${escapeHtml(t.messages.voiceLabel)}" title="${escapeHtml(t.messages.voiceHoldHint)}">${MIC_ICON}</button>
     </div>
+    <div class="dm-req-disabled-notice" id="dmReqDisabledNotice"${composerLocked ? '' : ' style="display:none;"'}>${escapeHtml(composerLockText)}</div>
     </div>
     <div class="dm-thread-empty" id="dmThreadEmptyWrap">
       <div class="dm-empty-icon">${CHAT_BIG_ICON}</div>
@@ -476,6 +487,12 @@ export function messagesPage(
         </div>
       </div>
       <div class="dm-search-results" id="dmSearchResults" style="display:none;"></div>
+      <div class="dm-sidebar-tabs-bar" id="dmSidebarTabsBar">
+        <span class="dm-sidebar-tabs-title">${escapeHtml(t.messages.title)}</span>
+        <a href="/requests" class="dm-sidebar-requests-link" id="dmRequestsEntryLink">
+          <span>${escapeHtml(t.security.msgRequestsLinkLabel)}</span>${reqCountBadgeHtml}
+        </a>
+      </div>
       <div class="dm-conv-list" id="dmConvList">
         ${convListHtml}
       </div>
@@ -639,6 +656,10 @@ export function messagesPage(
     activePartnerId: activePartner ? activePartner.id : 0,
     activePartnerUsername: activePartner ? activePartner.username : '',
     partnerOnline: Boolean(partnerOnline),
+    requestsDisabled,
+    requestPendingAwaiting,
+    msgRequestsDisabledNotice: t.security.msgRequestsDisabledNotice,
+    msgRequestsAwaitingAccept: t.security.msgRequestsAwaitingAccept,
     lastMsgId,
     oldestMsgId,
     hasMoreOlder: Boolean(hasMore),
@@ -931,6 +952,19 @@ export function messagesPage(
   var threadSubtitleEl = document.getElementById('dmThreadSubtitle');
   var seenEl = document.getElementById('dmSeenIndicator');
   var formEl = document.getElementById('dmComposeForm');
+  var reqDisabledNoticeEl = document.getElementById('dmReqDisabledNotice');
+  function syncComposerLockUi() {
+    var locked = Boolean(state.requestsDisabled || state.requestPendingAwaiting);
+    if (formEl) formEl.style.display = locked ? 'none' : '';
+    if (reqDisabledNoticeEl) {
+      reqDisabledNoticeEl.textContent = state.requestsDisabled
+        ? (state.msgRequestsDisabledNotice || '')
+        : (state.msgRequestsAwaitingAccept || '');
+      reqDisabledNoticeEl.style.display = locked ? '' : 'none';
+    }
+    if (locked && typeof cancelEditMode === 'function') cancelEditMode();
+    if (locked && typeof cancelReplyMode === 'function') cancelReplyMode();
+  }
   var inputEl = document.getElementById('dmMessageInput');
   var sendBtn = document.getElementById('dmSendBtn');
   var voiceBtn = document.getElementById('dmVoiceBtn');
@@ -957,6 +991,7 @@ export function messagesPage(
   var searchClearBtn = document.getElementById('dmSearchClearBtn');
   var searchResults = document.getElementById('dmSearchResults');
   var convListEl = document.getElementById('dmConvList');
+  var sidebarTabsBar = document.getElementById('dmSidebarTabsBar');
   var lightbox = document.getElementById('dmPhotoLightbox');
   var lightboxImg = document.getElementById('dmLightboxImg');
   var lightboxCloseBtn = document.getElementById('dmLightboxCloseBtn');
@@ -1267,12 +1302,21 @@ export function messagesPage(
   var linkPreviewCache = {};
   var linkPreviewInflight = {};
   var YT_ID_CLIENT_RE = /^[A-Za-z0-9_-]{11}$/;
-  var URL_TOKEN_RE = /https?:\\/\\/[^\\s<>"'\`]+/gi;
+  var URL_TOKEN_RE = /(?:https?:\\/\\/[^\\s<>"'\`]+|\\b(?:www\\.)?photogramapp\\.com(?:\\/[^\\s<>"'\`]*)?)/gi;
+
+  function isUrlTokenBoundaryValid(text, idx, token) {
+    if (/^https?:\\/\\//i.test(token)) return true;
+    if (idx <= 0) return true;
+    return !/[a-z0-9@._\\-\\/]/i.test(text.charAt(idx - 1));
+  }
 
   function sanitizeClientHttpUrl(raw) {
     if (!raw || typeof raw !== 'string') return '';
     var s = raw.trim().replace(/[.,!?;:)\\]]+$/, '');
     if (!s || s.length > 2048) return '';
+    if (/^(?:www\\.)?photogramapp\\.com(?:\\/|$)/i.test(s)) {
+      s = 'https://' + s;
+    }
     try {
       var u = new URL(s);
       if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
@@ -1287,8 +1331,13 @@ export function messagesPage(
   function extractFirstUrl(text) {
     if (!text || typeof text !== 'string') return '';
     URL_TOKEN_RE.lastIndex = 0;
-    var m = URL_TOKEN_RE.exec(text);
-    return m ? sanitizeClientHttpUrl(m[0]) : '';
+    var m;
+    while ((m = URL_TOKEN_RE.exec(text)) !== null) {
+      if (!isUrlTokenBoundaryValid(text, m.index, m[0])) continue;
+      var clean = sanitizeClientHttpUrl(m[0]);
+      if (clean) return clean;
+    }
+    return '';
   }
 
   function parseClientYtStart(raw) {
@@ -1455,6 +1504,7 @@ export function messagesPage(
     var um;
     while ((um = URL_TOKEN_RE.exec(text)) !== null) {
       var rawToken = um[0];
+      if (!isUrlTokenBoundaryValid(text, um.index, rawToken)) continue;
       var cleanHref = sanitizeClientHttpUrl(rawToken);
       var displayToken = rawToken.replace(/[.,!?;:)\\]]+$/, '');
       var trailing = rawToken.slice(displayToken.length);
@@ -3989,8 +4039,16 @@ export function messagesPage(
           cancelReplyMode();
           appendMessageIfNew(data.message, true, enc.payload, sentLocalPreview);
           updateSidebarPreview(state.activeConversationId, state.currentUserId, enc.payload.text, Boolean(enc.payload.media));
+          if (data.request_status === 'pending') {
+            state.requestPendingAwaiting = true;
+            syncComposerLockUi();
+          }
         } else {
           if (sentLocalPreview) { try { URL.revokeObjectURL(sentLocalPreview); } catch (e3) {} }
+          if (res.status === 403 && data && data.code === 'REQUEST_PENDING') {
+            state.requestPendingAwaiting = true;
+            syncComposerLockUi();
+          }
           if (window.showAppToast) window.showAppToast((data && data.error) || state.networkError);
         }
       } catch (err) {
@@ -4073,8 +4131,16 @@ export function messagesPage(
         cancelReplyMode();
         appendMessageIfNew(data.message, true, enc.payload, '');
         updateSidebarPreview(state.activeConversationId, state.currentUserId, '', true, 'gif');
-      } else if (window.showAppToast) {
-        window.showAppToast((data && data.error) || state.networkError);
+        if (data.request_status === 'pending') {
+          state.requestPendingAwaiting = true;
+          syncComposerLockUi();
+        }
+      } else {
+        if (res.status === 403 && data && data.code === 'REQUEST_PENDING') {
+          state.requestPendingAwaiting = true;
+          syncComposerLockUi();
+        }
+        if (window.showAppToast) window.showAppToast((data && data.error) || state.networkError);
       }
     } catch (err) {
       if (window.showAppToast) window.showAppToast(state.networkError);
@@ -4443,8 +4509,16 @@ export function messagesPage(
         cancelReplyMode();
         appendMessageIfNew(data.message, true, enc.payload, sentLocalUrl);
         updateSidebarPreview(state.activeConversationId, state.currentUserId, '', true, 'voice');
+        if (data.request_status === 'pending') {
+          state.requestPendingAwaiting = true;
+          syncComposerLockUi();
+        }
       } else {
         if (sentLocalUrl) { try { URL.revokeObjectURL(sentLocalUrl); } catch (e3) {} }
+        if (res.status === 403 && data && data.code === 'REQUEST_PENDING') {
+          state.requestPendingAwaiting = true;
+          syncComposerLockUi();
+        }
         if (window.showAppToast) window.showAppToast((data && data.error) || state.networkError);
       }
     } catch (err) {
@@ -4949,8 +5023,9 @@ export function messagesPage(
         b.classList.remove('is-selected');
       }
     });
+    var isReqLocked = Boolean(state.requestPendingAwaiting || state.requestsDisabled);
     if (msgReplyBtn) {
-      var canReplyMsg = !row.querySelector('.dm-msg-decrypt-err');
+      var canReplyMsg = !isReqLocked && !row.querySelector('.dm-msg-decrypt-err');
       msgReplyBtn.style.display = canReplyMsg ? 'flex' : 'none';
     }
     if (msgCopyBtn) {
@@ -4967,8 +5042,11 @@ export function messagesPage(
       var rowKindCtx = row.getAttribute('data-msg-kind') || '';
       var isVoiceRow = rowKindCtx === 'voice' || Boolean(row.querySelector('.dm-voice-msg, .voice-bubble'));
       var isPostRow = rowKindCtx === 'post' || Boolean(row.querySelector('.shared-post-bubble'));
-      var canEditMsg = row.classList.contains('mine') && !isVoiceRow && !isPostRow && !row.querySelector('.dm-msg-decrypt-err');
+      var canEditMsg = !isReqLocked && row.classList.contains('mine') && !isVoiceRow && !isPostRow && !row.querySelector('.dm-msg-decrypt-err');
       msgEditBtn.style.display = canEditMsg ? 'flex' : 'none';
+    }
+    if (msgDeleteBtn) {
+      msgDeleteBtn.style.display = isReqLocked ? 'none' : 'flex';
     }
     if (msgActionList) {
       msgActionList.style.display = 'flex';
@@ -6277,6 +6355,7 @@ export function messagesPage(
       var q = this.value.trim();
       if (q.length > 0) {
         if (searchClearBtn) searchClearBtn.style.display = 'flex';
+        if (sidebarTabsBar) sidebarTabsBar.style.display = 'none';
         convListEl.style.display = 'none';
         searchResults.style.display = 'flex';
         clearTimeout(searchTimer);
@@ -6294,6 +6373,7 @@ export function messagesPage(
         if (searchClearBtn) searchClearBtn.style.display = 'none';
         searchResults.style.display = 'none';
         searchResults.innerHTML = '';
+        if (sidebarTabsBar) sidebarTabsBar.style.display = '';
         convListEl.style.display = 'flex';
       }
     });
@@ -6304,6 +6384,7 @@ export function messagesPage(
         searchClearBtn.style.display = 'none';
         searchResults.style.display = 'none';
         searchResults.innerHTML = '';
+        if (sidebarTabsBar) sidebarTabsBar.style.display = '';
         convListEl.style.display = 'flex';
         searchInput.focus();
       });
@@ -6348,6 +6429,10 @@ export function messagesPage(
       if (d && d.success) {
         if (typeof d.partner_online === 'boolean') {
           setPartnerOnline(d.partner_online);
+        }
+        if (d.request_status === 'accepted' && state.requestPendingAwaiting) {
+          state.requestPendingAwaiting = false;
+          syncComposerLockUi();
         }
         var nearBottom = !scrollEl || (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 140);
         if (Array.isArray(d.messages) && d.messages.length > 0) {
@@ -6922,6 +7007,15 @@ export function messagesPage(
       return;
     }
 
+    if (ev.type === 'request.accepted') {
+      var aConvId = Number(ev.conversation_id || 0);
+      if (aConvId > 0 && aConvId === Number(state.activeConversationId) && state.requestPendingAwaiting) {
+        state.requestPendingAwaiting = false;
+        syncComposerLockUi();
+      }
+      return;
+    }
+
     if (ev.type === 'message.deleted') {
       var dConvId = Number(ev.conversation_id || 0);
       var dMsgId = Number(ev.message_id || 0);
@@ -7180,6 +7274,8 @@ export function messagesPage(
       oldestMsgId: Number(state.oldestMsgId || 0),
       lastReadOwnId: Number(state.lastReadOwnId || 0),
       hasMore: Boolean(state.hasMoreOlder),
+      requestsDisabled: Boolean(state.requestsDisabled),
+      requestPendingAwaiting: Boolean(state.requestPendingAwaiting),
       savedAt: Date.now()
     };
   }
@@ -7356,6 +7452,9 @@ export function messagesPage(
       state.oldestMsgId = cached.oldestMsgId;
       state.hasMoreOlder = Boolean(cached.hasMore);
       state.lastReadOwnId = cached.lastReadOwnId;
+      state.requestsDisabled = Boolean(cached.requestsDisabled);
+      state.requestPendingAwaiting = Boolean(cached.requestPendingAwaiting);
+      syncComposerLockUi();
       setOlderLoaderVisible(false);
       updateSeenUI();
       if (scrollEl) scrollToBottom();
@@ -7394,6 +7493,10 @@ export function messagesPage(
         if (listEl) while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
         return false;
       }
+
+      state.requestsDisabled = Boolean(data.requests_disabled);
+      state.requestPendingAwaiting = !state.requestsDisabled && Boolean(data.request_pending_awaiting);
+      syncComposerLockUi();
 
       var msgs = data.messages;
       var c = await ensureE2eeReady();

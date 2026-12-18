@@ -1,6 +1,8 @@
 import { Env } from './types';
 import { getUserFromRequest } from './auth';
 import { consumeRateLimitAtomic, readJsonWithLimit } from './security';
+import { detectLanguage, getSitePreviewMeta } from './languages';
+import { getIconJpgBytes } from './assets';
 
 export interface LinkPreviewResult {
   url: string;
@@ -429,10 +431,39 @@ async function resolveYouTubePreview(
   };
 }
 
-async function resolveGenericPreview(targetUrl: URL): Promise<LinkPreviewResult | null> {
+const PHOTOGRAM_PREVIEW_HOSTS = new Set([
+  'photogramapp.com',
+  'www.photogramapp.com',
+  'photogramapp.pages.dev',
+]);
+
+function isPhotogramPreviewHost(url: URL): boolean {
+  return PHOTOGRAM_PREVIEW_HOSTS.has(url.hostname.toLowerCase().replace(/\.$/, ''));
+}
+
+function buildPhotogramSelfPreview(targetUrl: URL, request: Request): LinkPreviewResult {
+  const lang = detectLanguage(request);
+  const meta = getSitePreviewMeta(lang);
+  const cleanPath = '/' + targetUrl.pathname.replace(/^\/+/, '');
+  return {
+    url: `https://photogramapp.com${cleanPath}${targetUrl.search}`,
+    siteName: 'Photogram',
+    title: meta.title,
+    description: meta.description,
+    image: 'https://photogramapp.com/icon.jpg',
+  };
+}
+
+function sanitizeAcceptLanguageHeader(raw: string | null): string {
+  if (!raw) return 'en-US,en;q=0.9';
+  const cleaned = raw.replace(/[\r\n\u0000-\u001F\u007F]/g, '').trim().slice(0, 128);
+  return cleaned || 'en-US,en;q=0.9';
+}
+
+async function resolveGenericPreview(targetUrl: URL, acceptLanguage: string): Promise<LinkPreviewResult | null> {
   const fetched = await fetchWithSafeRedirects(targetUrl, {
     Accept: 'text/html,application/xhtml+xml',
-    'Accept-Language': 'en-US,en;q=0.8,ru;q=0.6',
+    'Accept-Language': acceptLanguage,
     'User-Agent': 'Mozilla/5.0 (compatible; PhotogramBot/1.0)',
   });
   if (!fetched || !fetched.res.ok) return null;
@@ -553,10 +584,23 @@ export async function handleLinkPreview(request: Request, env: Env, url: URL): P
     });
   }
 
+  if (isPhotogramPreviewHost(validated)) {
+    const selfPreview = buildPhotogramSelfPreview(validated, request);
+    return new Response(JSON.stringify({ ok: true, preview: selfPreview }), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'private, max-age=300',
+        Vary: 'Cookie, Accept-Language',
+      },
+    });
+  }
+
+  const acceptLanguage = sanitizeAcceptLanguageHeader(request.headers.get('Accept-Language'));
   const yt = extractYouTubeInfo(validated);
   const preview = yt
     ? await resolveYouTubePreview(validated, yt.videoId, yt.startSec)
-    : await resolveGenericPreview(validated);
+    : await resolveGenericPreview(validated, acceptLanguage);
 
   if (!preview) {
     return new Response(JSON.stringify({ ok: false, preview: null }), {
@@ -590,6 +634,18 @@ export async function handleLinkPreviewImage(request: Request, env: Env, url: UR
   const validated = validateExternalUrl(rawTarget);
   if (!validated) {
     return new Response('Bad Request', { status: 400 });
+  }
+
+  if (isPhotogramPreviewHost(validated) && validated.pathname === '/icon.jpg') {
+    return new Response(getIconJpgBytes(), {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/jpeg',
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'",
+      },
+    });
   }
 
   const fetched = await fetchWithSafeRedirects(validated, {
