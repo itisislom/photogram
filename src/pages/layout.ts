@@ -4885,6 +4885,9 @@ ${trustedScriptOpen()}
     if (window.__pgCleanupExploreTag) {
       try { window.__pgCleanupExploreTag(); } catch (e) {}
     }
+    if (window.__pgPostModalCleanup) {
+      try { window.__pgPostModalCleanup(); } catch (e) {}
+    }
     var ids = [
       'viewPostModal',
       'picsModal',

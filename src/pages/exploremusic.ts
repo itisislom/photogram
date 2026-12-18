@@ -4,6 +4,7 @@ import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { layout, escapeHtml, safeJsonForScript, postMediaUrl } from './layout';
 import { renderBottomNav } from './nav';
+import { renderPostModalHtml, renderPostModalScript } from './postModal';
 
 export interface ExploreMusicPageData {
   trackId: string;
@@ -155,6 +156,7 @@ export function exploreMusicPage(
   </main>
 
   ${renderBottomNav('explore', t)}
+  ${renderPostModalHtml(t, Boolean(_currentUser && _currentUser.id))}
 </div>`;
 
   const clientCfg = safeJsonForScript({
@@ -181,6 +183,7 @@ export function exploreMusicPage(
   });
 
   const script = `
+${renderPostModalScript({ currentUserId: Number(_currentUser?.id || 0), interceptPostLinks: true }, t)}
 (function() {
   if (window.__pgStopExploreMusicAudio) {
     try { window.__pgStopExploreMusicAudio(); } catch (e) {}

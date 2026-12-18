@@ -1,6 +1,7 @@
 import { NotificationItem, User } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, postMediaUrl } from './layout';
 import { renderBottomNav } from './nav';
+import { renderPostModalHtml, renderPostModalScript } from './postModal';
 import { Translations, ru, formatLocalizedShortDate } from '../languages';
 
 const BACK_ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>`;
@@ -146,6 +147,7 @@ export function notificationsPage(
   </main>
 
   ${renderBottomNav('feed', t)}
+  ${renderPostModalHtml(t, true)}
 </div>`;
 
   const clientI18n = safeJsonForScript({
@@ -157,6 +159,7 @@ export function notificationsPage(
   });
 
   const script = `
+${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLinks: true }, t)}
 (function() {
   var i18n = ${clientI18n};
   if (window.updateNotificationsBadge) window.updateNotificationsBadge(0);
@@ -166,6 +169,7 @@ export function notificationsPage(
       if (e.target && e.target.closest && e.target.closest('a, button')) return;
       var href = row.getAttribute('data-href') || '';
       if (!href || href.charAt(0) !== '/' || href.indexOf('//') === 0) return;
+      if (window.openPostModalByUrl && window.openPostModalByUrl(href)) return;
       if (window.spaNavigate) window.spaNavigate(href);
       else window.location.href = href;
     });

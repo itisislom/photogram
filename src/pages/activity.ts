@@ -2,6 +2,7 @@ import { User } from '../types';
 import { ActivitySection, ActivitySummary } from '../activity';
 import { layout, escapeHtml, safeJsonForScript } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
+import { renderPostModalHtml, renderPostModalScript } from './postModal';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 
@@ -225,6 +226,7 @@ export function activityPage(
   </div>
 
   ${renderBottomNav('profile', t)}
+  ${renderPostModalHtml(t, true)}
 
   <div class="modal-backdrop" id="activityConfirmModal">
     <div class="modal-content">
@@ -242,6 +244,7 @@ export function activityPage(
 </div>`;
 
   const script = `
+${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLinks: true }, t)}
 (function() {
   var cfg = ${safeJsonForScript(clientConfig)};
   var i18n = cfg.i18n;

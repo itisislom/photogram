@@ -4,6 +4,7 @@ import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge } from './la
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { SEND_COMMENT_ICON, REPLY_ARROW_ICON } from './commentsModal';
 import { GIF_BUTTON_ICON } from './gifPicker';
+import { renderPostModalHtml, renderPostModalScript } from './postModal';
 import { Translations, LangCode, ru, formatLocalizedShortDate, formatLocalizedTime, getClientDateFormat, formatCompactCount, getCompactCountUnits } from '../languages';
 
 const BACK_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>`;
@@ -504,6 +505,7 @@ export function messagesPage(
   </div>
 
   ${renderBottomNav('messages', t)}
+  ${renderPostModalHtml(t, true)}
 
   <div class="modal-backdrop dm-lightbox-backdrop" id="dmPhotoLightbox">
     <div class="dm-lightbox-inner">
@@ -747,6 +749,7 @@ export function messagesPage(
   });
 
   const script = `
+${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLinks: true }, t)}
 (function() {
   if (window.__dmPollTimer) {
     clearInterval(window.__dmPollTimer);

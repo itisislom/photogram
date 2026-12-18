@@ -974,6 +974,96 @@ export async function handleToggleLike(request: Request, env: Env): Promise<Resp
   }, 200);
 }
 
+export async function handleGetPost(request: Request, env: Env): Promise<Response> {
+  const currentUser = await getUserFromRequest(env, request);
+  const rlKey = currentUser ? `postget:u:${currentUser.id}` : `postget:ip:${getClientIp(request)}`;
+  const allowed = await consumeRateLimitAtomic(env, rlKey, 120, 60);
+  if (!allowed) {
+    return jsonError('Too many requests', 429);
+  }
+  const url = new URL(request.url);
+  const postId = parsePositiveId(url.searchParams.get('id'));
+  if (!postId) {
+    return jsonError('Invalid post id', 400);
+  }
+  const viewerId = currentUser ? Number(currentUser.id) : 0;
+  const row = await env.DB.prepare(
+    `SELECT p.id, p.user_id, p.image_key,
+            COALESCE(p.image_width, 0) AS image_width,
+            COALESCE(p.image_height, 0) AS image_height,
+            p.caption, p.created_at, p.edited_at,
+            p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
+            COALESCE(p.shares_count, 0) AS shares_count,
+            u.username, u.display_name, u.avatar_key, u.is_verified,
+            (SELECT COUNT(*) FROM likes WHERE post_id = p.id) AS likes_count,
+            (SELECT COUNT(*) FROM comments WHERE post_id = p.id) AS comments_count,
+            EXISTS(SELECT 1 FROM likes WHERE post_id = p.id AND user_id = ?) AS is_liked
+     FROM posts p
+     JOIN users u ON p.user_id = u.id
+     WHERE p.id = ?
+     LIMIT 1`,
+  )
+    .bind(viewerId, postId)
+    .first<FeedPost & { likes_count: number; comments_count: number; shares_count: number; is_liked: number | boolean }>();
+
+  if (!row) {
+    return jsonError('Post not found', 404);
+  }
+
+  const [withMedia] = await attachPostMedia(env, [row]);
+  const toFullUrl = (key: string): string => {
+    const base = `/media/${encodeURIComponent(key)}`;
+    if (!key || !key.endsWith('.webp')) return base;
+    return `${base}?v=full`;
+  };
+  const mediaUrls = Array.isArray(withMedia?.media) && withMedia.media.length > 1
+    ? withMedia.media.map((m) => toFullUrl(m.image_key))
+    : [];
+  const isOwner = Boolean(currentUser && Number(currentUser.id) === Number(row.user_id));
+  const canEdit = Boolean(isOwner || (currentUser && hasAdminPermission(currentUser, env, 'posts.edit')));
+  const canDelete = Boolean(isOwner || (currentUser && hasAdminPermission(currentUser, env, 'posts.delete')));
+
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      post: {
+        id: Number(row.id),
+        author_id: Number(row.user_id),
+        author_username: row.username,
+        author_avatar: row.avatar_key || '',
+        author_verified: Boolean(row.is_verified),
+        image_key: row.image_key,
+        img: toFullUrl(row.image_key),
+        media: mediaUrls,
+        image_width: Number(row.image_width) || 0,
+        image_height: Number(row.image_height) || 0,
+        caption: row.caption || '',
+        created_at: row.created_at,
+        edited: Boolean(row.edited_at),
+        music_id: row.music_id || '',
+        music_title: row.music_title || '',
+        music_artist: row.music_artist || '',
+        music_cover: row.music_cover || '',
+        music_start: row.music_start !== null && row.music_start !== undefined ? row.music_start : null,
+        music_end: row.music_end !== null && row.music_end !== undefined ? row.music_end : null,
+        likes_count: Number(row.likes_count) || 0,
+        comments_count: Number(row.comments_count) || 0,
+        shares_count: Number(row.shares_count) || 0,
+        is_liked: Boolean(row.is_liked),
+        can_edit: canEdit,
+        can_delete: canDelete,
+      },
+    }),
+    {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'private, no-store',
+      },
+    },
+  );
+}
+
 export async function getFeedPosts(env: Env, viewerId: number): Promise<FeedPost[]> {
   try {
     const rows = await env.DB.prepare(

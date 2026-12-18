@@ -87,7 +87,7 @@
 - Time-decay scoring with seamless archive tail pagination across Feed, Explore (`all`, `recent`, `popular`, tag filters), Related Posts, Similar Accounts, and Who to Follow, backed by batched client `IntersectionObserver` telemetry (`POST /api/telemetry`).
 
 ### 4. Social Feed, Profiles, Comments & Media
-- Mobile-first Instagram-grade UI in Light and Dark themes with consistent desktop vertical column borders across Feed, Profile, ExploreMusic, ExploreTag, and sublist views, and universal exact-origin SPA Back navigation restoring open Pics Mode slides, Profile post modals, Comments sheets, loaded grids, and scroll positions.
+- Mobile-first Instagram-grade UI in Light and Dark themes with consistent desktop vertical column borders across Feed, Profile, ExploreMusic, ExploreTag, and sublist views, universal exact-origin SPA Back navigation restoring open Pics Mode slides, Profile post modals, Comments sheets, loaded grids, and scroll positions, and a shared in-place post modal (`src/pages/postModal.ts`, backed by `GET /api/posts/get`) so opening a post from Messages, Notifications, Activity, ExploreMusic, or ExploreTag renders directly over the current page without navigating away.
 - Double-tap heart reaction on posts, mobile two-finger pinch-to-zoom with snap-back animation, long-press circular profile avatar zoom preview (`#avatarZoomOverlay`), and fullscreen vertical Pics Mode.
 - Threaded comments with replies, author likes, pinning, unified context-menu actions (long-press on mobile / right-click on desktop), `ADMIN_PERMISSIONS` (`comments.delete` / `*`) moderation delete support, Instagram-style `@username` mention autocomplete across comments, messenger chats, and post captions, KLIPY GIF comments (`src/functions/klipy/index.ts`, `src/pages/gifPicker.ts`) via server-proxied trending/search bottom sheet (`GET /api/klipy/trending`, `GET /api/klipy/search`) with touch + mouse swipe-down dismiss, and responsive like lists (`src/pages/likelist.ts` — centered desktop modal and mobile bottom sheet with tap/swipe-down grabber across Feed, Profile, Explore Pics Mode, and Comments).
 - Hashtag discovery (`src/pages/exploretag.ts`): clickable `#hashtags` across Latin, Cyrillic, and Kazakh scripts in Feed, Profile, Explore Pics Mode, and comments opening `/exploretag?tag=<tag>` (`/hashtag`, `GET /api/exploretag`) with exact tag matching, cover preview, post count, empty state, and paginated 3-column grid.
@@ -169,7 +169,7 @@ Photogram/
 │   │   ├── requests.ts                 # Message Requests inbox, E2EE preview decryption & policy modal
 │   │   ├── settings.ts                 # Theme, language, notifications, App Permissions, Link Previews, Devices, Backup & Delete Account
 │   │   ├── activity.ts / accountlist.ts / notifications.ts
-│   │   ├── choosemusic.ts / commentsModal.ts / gifPicker.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
+│   │   ├── choosemusic.ts / commentsModal.ts / postModal.ts / gifPicker.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
 │   │   ├── sublist.ts / subslist.ts / nav.ts / login.ts / register.ts / telegramComplete.ts / useraccept.ts / error.ts
 │   ├── activity.ts / auth.ts / telegramAuth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts
 │   ├── index.ts                        # Main Cloudflare Pages Worker router

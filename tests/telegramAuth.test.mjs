@@ -1177,6 +1177,39 @@ try {
   );
   console.log('20. Own textless GIF/image bubble transparent CSS override PASSED');
 
+  const badPostRes = await worker.fetch(new Request('https://photogramapp.com/api/posts/get?id=abc'), envTg);
+  assert.equal(badPostRes.status, 400);
+  const missPostRes = await worker.fetch(new Request('https://photogramapp.com/api/posts/get?id=999999'), envTg);
+  assert.equal(missPostRes.status, 404);
+  const insPost = sqlite.prepare(
+    "INSERT INTO posts (user_id, image_key, caption, image_width, image_height) VALUES (?, 'posts/test_modal.webp', 'Modal caption', 1080, 1350)",
+  ).run(aliceId);
+  const testPostId = Number(insPost.lastInsertRowid);
+  const getPostBob = await (
+    await worker.fetch(new Request(`https://photogramapp.com/api/posts/get?id=${testPostId}`, { headers: { Cookie: bobSessionCookie } }), envTg)
+  ).json();
+  assert.equal(getPostBob.ok, true);
+  assert.equal(getPostBob.post.id, testPostId);
+  assert.equal(getPostBob.post.author_username, 'alice_tg');
+  assert.equal(getPostBob.post.img, `/media/${encodeURIComponent('posts/test_modal.webp')}?v=full`);
+  assert.equal(getPostBob.post.can_edit, false);
+  assert.equal(getPostBob.post.can_delete, false);
+  const getPostAlice = await (
+    await worker.fetch(new Request(`https://photogramapp.com/api/posts/get?id=${testPostId}`, { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).json();
+  assert.equal(getPostAlice.post.can_edit, true);
+  assert.equal(getPostAlice.post.can_delete, true);
+
+  for (const pagePath of ['/messages', '/notifications', '/activity', '/exploremusic?trackId=123', '/exploretag?tag=test', '/u/alice_tg']) {
+    const pHtml = await (
+      await worker.fetch(new Request(`https://photogramapp.com${pagePath}`, { headers: { Cookie: bobSessionCookie } }), envTg)
+    ).text();
+    assert.ok(pHtml.includes('id="viewPostModal"'), `${pagePath} must render #viewPostModal`);
+    assert.ok(pHtml.includes('window.openPostModalById'), `${pagePath} must expose openPostModalById`);
+    assert.ok((pHtml.match(/id="appShareSheet"/g) || []).length === 1, `${pagePath} must render #appShareSheet exactly once`);
+  }
+  console.log('21. Shared in-place post modal (GET /api/posts/get, permissions, 6 pages, no duplicate share sheet) PASSED');
+
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {
   globalThis.fetch = originalFetch;
