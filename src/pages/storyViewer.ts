@@ -126,76 +126,116 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var swipingDown = false;
   var swipeDy = 0;
 
-  var storyCache = { byUserId: {}, byUsername: {} };
+  var storyCache = { byUserId: {}, byUsername: {}, ownStories: [], followedGroups: [], fetchedAt: 0 };
+  var ringCache = { byUserId: {}, byUsername: {} };
+  var checkedRingAt = { uid: {}, uname: {} };
+  var localSeenIds = {};
+  var activeFeedPromise = null;
+  var activeRingsPromise = null;
   var hydrateTimer = null;
 
   function isStoryActive(it, now) {
-    if (!it || (!it.dataUrl && !it.imageUrl)) return false;
+    if (!it || (!it.dataUrl && !it.imageUrl && !it.imageKey)) return false;
     var created = Number(it.createdAt || 0);
     if (!Number.isFinite(created) || created <= 0) return false;
     var exp = Number(it.expiresAt || (created + STORY_TTL_MS));
     return now < exp && (now - created) < STORY_TTL_MS;
   }
 
-  function getSeenStorageKey() {
-    var uid = Number(window.__pgStoriesCurrentUserId || window.__pgE2eeUserId || 0);
-    return 'pg_story_seen_v1:' + String(uid);
+  function isStorySeenItem(it) {
+    if (!it) return false;
+    var sid = it.id ? String(it.id) : '';
+    return Boolean(it.viewedByMe || (sid && localSeenIds[sid]));
   }
 
-  function loadSeenMap() {
-    try {
-      var raw = localStorage.getItem(getSeenStorageKey());
-      if (!raw) return {};
-      var parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return {};
-      var now = Date.now();
-      var cleaned = {};
-      var changed = false;
-      Object.keys(parsed).forEach(function(k) {
-        var ts = Number(parsed[k] || 0);
-        if (Number.isFinite(ts) && ts > 0 && (now - ts) < 48 * 3600 * 1000) {
-          cleaned[k] = ts;
-        } else {
-          changed = true;
-        }
-      });
-      if (changed) {
-        try { localStorage.setItem(getSeenStorageKey(), JSON.stringify(cleaned)); } catch (se) {}
-      }
-      return cleaned;
-    } catch (e) {
-      return {};
+  function syncRingSeenForList(uid, uname, list) {
+    var allSeen = areAllStoriesSeen(list);
+    var latestCreatedAt = 0;
+    for (var i = 0; i < list.length; i++) {
+      var cr = Number(list[i] && list[i].createdAt || 0);
+      if (cr > latestCreatedAt) latestCreatedAt = cr;
     }
+    var rObj = {
+      userId: Number(uid || 0),
+      username: String(uname || '').toLowerCase(),
+      allSeen: allSeen,
+      count: list.length,
+      latestCreatedAt: latestCreatedAt
+    };
+    if (uid) ringCache.byUserId[String(uid)] = rObj;
+    if (rObj.username) ringCache.byUsername[rObj.username] = rObj;
   }
 
-  function markStorySeen(storyId) {
+  function storeUserStoriesInCache(uid, uname, list) {
+    var now = Date.now();
+    var fresh = Array.isArray(list) ? list.filter(function(it) { return isStoryActive(it, now); }) : [];
+    var uidStr = uid ? String(uid) : '';
+    var unameLow = uname ? String(uname).trim().toLowerCase() : '';
+    if (fresh.length > 0) {
+      if (!uidStr && fresh[0].authorId) uidStr = String(fresh[0].authorId);
+      if (!unameLow && fresh[0].authorUsername) unameLow = String(fresh[0].authorUsername).trim().toLowerCase();
+      if (uidStr) storyCache.byUserId[uidStr] = fresh;
+      if (unameLow) storyCache.byUsername[unameLow] = fresh;
+      syncRingSeenForList(uidStr, unameLow, fresh);
+    } else {
+      if (uidStr) {
+        delete storyCache.byUserId[uidStr];
+        delete ringCache.byUserId[uidStr];
+      }
+      if (unameLow) {
+        delete storyCache.byUsername[unameLow];
+        delete ringCache.byUsername[unameLow];
+      }
+    }
+    var tNow = Date.now();
+    if (uidStr) checkedRingAt.uid[uidStr] = tNow;
+    if (unameLow) checkedRingAt.uname[unameLow] = tNow;
+  }
+
+  function markStorySeen(storyId, itemRef) {
     var sid = String(storyId || '').trim();
     if (!sid) return;
-    var map = loadSeenMap();
-    if (!map[sid]) {
-      map[sid] = Date.now();
-      try { localStorage.setItem(getSeenStorageKey(), JSON.stringify(map)); } catch (e) {}
-    }
-    applyRingsToRoot(document);
+    localSeenIds[sid] = true;
+    if (itemRef) itemRef.viewedByMe = true;
+    Object.keys(storyCache.byUserId).forEach(function(uidKey) {
+      var list = storyCache.byUserId[uidKey];
+      if (!Array.isArray(list)) return;
+      var touched = false;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && String(list[i].id) === sid) {
+          list[i].viewedByMe = true;
+          touched = true;
+        }
+      }
+      if (touched && list.length > 0) {
+        syncRingSeenForList(uidKey, list[0].authorUsername || '', list);
+      }
+    });
+    applyRingsToRoot(document, true);
     try { window.dispatchEvent(new CustomEvent('pg:story-seen-updated', { detail: { storyId: sid } })); } catch (evErr) {}
+    var curUid = Number(window.__pgStoriesCurrentUserId || window.__pgE2eeUserId || 0);
+    if (curUid > 0 && /^[0-9]+$/.test(sid)) {
+      fetch('/api/stories/view', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ story_id: Number(sid) })
+      }).catch(function() {});
+    }
   }
 
   function areAllStoriesSeen(list) {
     if (!Array.isArray(list) || !list.length) return false;
-    var map = loadSeenMap();
     for (var i = 0; i < list.length; i++) {
-      var sid = list[i] && list[i].id ? String(list[i].id) : '';
-      if (!sid || !map[sid]) return false;
+      if (!isStorySeenItem(list[i])) return false;
     }
     return true;
   }
 
   function findFirstUnseenIndex(list) {
     if (!Array.isArray(list) || !list.length) return 0;
-    var map = loadSeenMap();
     for (var i = 0; i < list.length; i++) {
-      var sid = list[i] && list[i].id ? String(list[i].id) : '';
-      if (sid && !map[sid]) return i;
+      if (!isStorySeenItem(list[i])) return i;
     }
     return 0;
   }
@@ -206,95 +246,128 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     return curUid > 0 ? (Number(item.authorId || 0) === curUid) : Boolean(item.id && String(item.id).indexOf('local_') === 0);
   }
 
-  function openStoriesDb() {
-    return new Promise(function(resolve, reject) {
-      if (typeof indexedDB === 'undefined') return reject(new Error('no_idb'));
-      var req = indexedDB.open('pg_stories_front', 1);
-      req.onupgradeneeded = function() {
-        var db = req.result;
-        if (!db.objectStoreNames.contains('draft')) db.createObjectStore('draft');
-        if (!db.objectStoreNames.contains('thumb')) db.createObjectStore('thumb');
-        if (!db.objectStoreNames.contains('published')) db.createObjectStore('published');
-      };
-      req.onsuccess = function() { resolve(req.result); };
-      req.onerror = function() { reject(req.error || new Error('idb_err')); };
-    });
-  }
-
-  async function loadAllActiveStoriesMap() {
-    var byUserId = {};
-    var byUsername = {};
-    try {
-      var db = await openStoriesDb();
-      var entries = await new Promise(function(resolve) {
-        var out = [];
-        var tx = db.transaction('published', 'readonly');
-        var store = tx.objectStore('published');
-        var curReq = store.openCursor();
-        curReq.onsuccess = function(ev) {
-          var cursor = ev.target && ev.target.result;
-          if (cursor) {
-            out.push({ key: String(cursor.key || ''), val: cursor.value });
-            cursor.continue();
-          } else {
-            try { db.close(); } catch (e) {}
-            resolve(out);
-          }
-        };
-        curReq.onerror = function() {
-          try { db.close(); } catch (e) {}
-          resolve(out);
-        };
-      });
-      var now = Date.now();
-      var prunedWrites = [];
-      for (var i = 0; i < entries.length; i++) {
-        var rec = entries[i];
-        var rawList = Array.isArray(rec.val) ? rec.val : [];
-        var fresh = rawList.filter(function(it) {
-          return isStoryActive(it, now);
-        });
-        if (fresh.length !== rawList.length) {
-          prunedWrites.push({ key: rec.key, list: fresh });
-        }
-        if (!fresh.length) continue;
-        var uid = String(fresh[0].authorId || rec.key.replace(/^u_/, '') || '');
-        if (uid) byUserId[uid] = fresh;
-        var uname = String(fresh[0].authorUsername || '').trim().toLowerCase();
-        if (uname) byUsername[uname] = fresh;
-      }
-      if (prunedWrites.length > 0) {
-        try {
-          var dbW = await openStoriesDb();
-          await new Promise(function(resolve) {
-            var txW = dbW.transaction('published', 'readwrite');
-            var stW = txW.objectStore('published');
-            for (var pi = 0; pi < prunedWrites.length; pi++) {
-              if (prunedWrites[pi].list.length > 0) stW.put(prunedWrites[pi].list, prunedWrites[pi].key);
-              else stW.delete(prunedWrites[pi].key);
-            }
-            txW.oncomplete = function() { try { dbW.close(); } catch (e) {} resolve(); };
-            txW.onerror = function() { try { dbW.close(); } catch (e) {} resolve(); };
-          });
-        } catch (pe) {}
-      }
-    } catch (e) {}
-    storyCache = { byUserId: byUserId, byUsername: byUsername };
+  function seedServerFeed(ownList, groups) {
+    var own = Array.isArray(ownList) ? ownList.slice() : [];
+    var grps = Array.isArray(groups) ? groups.slice() : [];
+    storyCache.ownStories = own;
+    storyCache.followedGroups = grps;
+    storyCache.byUserId = {};
+    storyCache.byUsername = {};
+    ringCache.byUserId = {};
+    ringCache.byUsername = {};
+    storyCache.fetchedAt = Date.now();
+    var curUid = Number(window.__pgStoriesCurrentUserId || window.__pgE2eeUserId || 0);
+    if (own.length > 0) {
+      storeUserStoriesInCache(own[0].authorId || curUid, own[0].authorUsername || '', own);
+    } else if (curUid > 0) {
+      checkedRingAt.uid[String(curUid)] = Date.now();
+    }
+    for (var i = 0; i < grps.length; i++) {
+      var g = grps[i];
+      if (!g || !Array.isArray(g.stories) || !g.stories.length) continue;
+      var u = g.user || {};
+      storeUserStoriesInCache(u.id || g.stories[0].authorId, u.username || g.stories[0].authorUsername, g.stories);
+    }
+    applyRingsToRoot(document, true);
     return storyCache;
   }
 
+  async function loadAllActiveStoriesMap(forceRefresh) {
+    if (activeFeedPromise && !forceRefresh) return activeFeedPromise;
+    if (!forceRefresh && storyCache.fetchedAt && (Date.now() - storyCache.fetchedAt) < 15000) {
+      return storyCache;
+    }
+    var curUid = Number(window.__pgStoriesCurrentUserId || window.__pgE2eeUserId || 0);
+    if (curUid <= 0 && !forceRefresh) {
+      return storyCache;
+    }
+    activeFeedPromise = (async function() {
+      try {
+        var res = await fetch('/api/stories/feed', {
+          method: 'GET',
+          credentials: 'same-origin'
+        });
+        if (res.ok) {
+          var d = await res.json().catch(function() { return null; });
+          if (d && d.success) {
+            if (d.currentUserId) window.__pgStoriesCurrentUserId = Number(d.currentUserId);
+            seedServerFeed(d.ownStories || [], d.followedGroups || []);
+          }
+        }
+      } catch (e) {}
+      activeFeedPromise = null;
+      return storyCache;
+    })();
+    return activeFeedPromise;
+  }
+
   async function saveStoriesForUser(userId, list) {
-    try {
-      var db = await openStoriesDb();
-      var key = 'u_' + String(userId || 0);
-      await new Promise(function(resolve) {
-        var tx = db.transaction('published', 'readwrite');
-        tx.objectStore('published').put(list, key);
-        tx.oncomplete = function() { try { db.close(); } catch (e) {} resolve(); };
-        tx.onerror = function() { try { db.close(); } catch (e) {} resolve(); };
-      });
-    } catch (e) {}
-    await loadAllActiveStoriesMap();
+    var uidNum = Number(userId || 0);
+    var curUid = Number(window.__pgStoriesCurrentUserId || window.__pgE2eeUserId || 0);
+    var prevList = storyCache.byUserId[String(uidNum)] || [];
+    var uname = (Array.isArray(list) && list.length && list[0].authorUsername)
+      ? list[0].authorUsername
+      : (prevList.length && prevList[0].authorUsername ? prevList[0].authorUsername : '');
+    storeUserStoriesInCache(uidNum, uname, Array.isArray(list) ? list : []);
+    if (uidNum > 0 && uidNum === curUid) {
+      storyCache.ownStories = storyCache.byUserId[String(uidNum)] || [];
+    } else if (uidNum > 0 && Array.isArray(storyCache.followedGroups)) {
+      var nextGroups = [];
+      for (var i = 0; i < storyCache.followedGroups.length; i++) {
+        var g = storyCache.followedGroups[i];
+        if (!g || !g.user) continue;
+        if (Number(g.user.id) === uidNum) {
+          var rem = storyCache.byUserId[String(uidNum)] || [];
+          if (rem.length > 0) {
+            g.stories = rem;
+            g.allSeen = areAllStoriesSeen(rem);
+            nextGroups.push(g);
+          }
+        } else {
+          nextGroups.push(g);
+        }
+      }
+      storyCache.followedGroups = nextGroups;
+    }
+    applyRingsToRoot(document, true);
+    return storyCache;
+  }
+
+  async function fetchMissingRings(missingUids, missingUnames) {
+    if (activeRingsPromise) return activeRingsPromise;
+    var uids = missingUids.slice(0, 50);
+    var unames = missingUnames.slice(0, 50);
+    if (!uids.length && !unames.length) return;
+    var tNow = Date.now();
+    for (var i = 0; i < uids.length; i++) checkedRingAt.uid[uids[i]] = tNow;
+    for (var j = 0; j < unames.length; j++) checkedRingAt.uname[unames[j]] = tNow;
+    var qs = [];
+    if (uids.length) qs.push('user_ids=' + encodeURIComponent(uids.join(',')));
+    if (unames.length) qs.push('usernames=' + encodeURIComponent(unames.join(',')));
+    activeRingsPromise = (async function() {
+      try {
+        var res = await fetch('/api/stories/rings?' + qs.join('&'), {
+          method: 'GET',
+          credentials: 'same-origin'
+        });
+        if (res.ok) {
+          var d = await res.json().catch(function() { return null; });
+          if (d && d.success && Array.isArray(d.rings)) {
+            for (var r = 0; r < d.rings.length; r++) {
+              var info = d.rings[r];
+              if (!info || !info.userId) continue;
+              var uKey = String(info.userId);
+              var nKey = String(info.username || '').trim().toLowerCase();
+              ringCache.byUserId[uKey] = info;
+              if (nKey) ringCache.byUsername[nKey] = info;
+            }
+            applyRingsToRoot(document, true);
+          }
+        }
+      } catch (e) {}
+      activeRingsPromise = null;
+    })();
+    return activeRingsPromise;
   }
 
   function extractUsernameFromHref(href) {
@@ -310,7 +383,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     }
   }
 
-  function applyRingsToRoot(rootEl) {
+  function applyRingsToRoot(rootEl, skipFetch) {
     var scope = rootEl || document;
     var candidates = [];
     var seen = typeof Set !== 'undefined' ? new Set() : null;
@@ -326,6 +399,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     scope.querySelectorAll('[data-story-user-id], [data-story-username]').forEach(addCand);
     scope.querySelectorAll('.feed-card-avatar, .feed-rec-avatar, .pics-author-avatar, .search-user-avatar, .post-view-header-avatar, .comment-avatar, .notif-avatar, .sublist-user-avatar').forEach(addCand);
 
+    var missingUidSet = {};
+    var missingUnameSet = {};
+    var nowMs = Date.now();
     for (var i = 0; i < candidates.length; i++) {
       var el = candidates[i];
       var uid = String(el.getAttribute('data-story-user-id') || '').trim();
@@ -335,6 +411,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         if (linkEl) uname = extractUsernameFromHref(linkEl.getAttribute('href') || linkEl.href);
       }
       var list = (uid && storyCache.byUserId[uid]) || (uname && storyCache.byUsername[uname]) || null;
+      var ring = !list ? ((uid && ringCache.byUserId[uid]) || (uname && ringCache.byUsername[uname]) || null) : null;
       if (list && list.length > 0) {
         var resolvedUid = String(list[0].authorId || uid || '');
         el.classList.add('pg-story-avatar-ring');
@@ -344,26 +421,49 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         if (uname || list[0].authorUsername) {
           el.setAttribute('data-pg-story-uname', String(list[0].authorUsername || uname).toLowerCase());
         }
+      } else if (ring && Number(ring.count || 0) > 0) {
+        var ringUid = String(ring.userId || uid || '');
+        el.classList.add('pg-story-avatar-ring');
+        el.classList.toggle('is-seen', Boolean(ring.allSeen));
+        el.setAttribute('data-pg-story-active', '1');
+        if (ringUid) el.setAttribute('data-pg-story-uid', ringUid);
+        if (uname || ring.username) {
+          el.setAttribute('data-pg-story-uname', String(ring.username || uname).toLowerCase());
+        }
       } else {
         el.classList.remove('pg-story-avatar-ring');
         el.classList.remove('is-seen');
         el.removeAttribute('data-pg-story-active');
         el.removeAttribute('data-pg-story-uid');
         el.removeAttribute('data-pg-story-uname');
+        if (!skipFetch) {
+          if (uid && /^[0-9]+$/.test(uid) && (!checkedRingAt.uid[uid] || (nowMs - checkedRingAt.uid[uid]) > 30000)) {
+            missingUidSet[uid] = true;
+          } else if (uname && /^[a-z0-9._]{1,30}$/.test(uname) && (!checkedRingAt.uname[uname] || (nowMs - checkedRingAt.uname[uname]) > 30000)) {
+            missingUnameSet[uname] = true;
+          }
+        }
+      }
+    }
+    if (!skipFetch) {
+      var mUids = Object.keys(missingUidSet);
+      var mUnames = Object.keys(missingUnameSet);
+      if (mUids.length > 0 || mUnames.length > 0) {
+        fetchMissingRings(mUids, mUnames);
       }
     }
   }
 
   async function hydrateAllRings(rootEl) {
-    await loadAllActiveStoriesMap();
-    applyRingsToRoot(rootEl || document);
+    await loadAllActiveStoriesMap(false);
+    applyRingsToRoot(rootEl || document, false);
   }
 
   function scheduleHydrateRings() {
     if (hydrateTimer) clearTimeout(hydrateTimer);
     hydrateTimer = setTimeout(function() {
       hydrateTimer = null;
-      applyRingsToRoot(document);
+      applyRingsToRoot(document, false);
     }, 80);
   }
 
@@ -480,7 +580,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     var item = stories[activeIdx];
     closeMoreMenu();
     if (imgEl) {
-      imgEl.src = item.dataUrl || item.imageUrl || '';
+      imgEl.src = item.dataUrl || item.imageUrl || (item.imageKey ? ('/media/' + encodeURIComponent(item.imageKey)) : '');
     }
     var uname = String(item.authorUsername || '');
     var authorHref = uname ? ('/u/' + encodeURIComponent(uname)) : '/profile';
@@ -535,43 +635,14 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     var isOwn = isOwnStoryItem(item);
     if (deleteBtn) deleteBtn.style.display = isOwn ? 'flex' : 'none';
     if (likeBtn) likeBtn.style.display = isOwn ? 'none' : 'flex';
-    if (item.id) markStorySeen(item.id);
+    if (item.id) markStorySeen(item.id, item);
     if (!Array.isArray(item.viewers)) item.viewers = [];
     if (!Array.isArray(item.likers)) item.likers = [];
-    var viewerProf = window.__pgCurrentUserProfile && Number(window.__pgCurrentUserProfile.id || 0) > 0
-      ? window.__pgCurrentUserProfile
-      : null;
-    if (!isOwn && viewerProf && viewerProf.username) {
-      var vIdx = -1;
-      for (var vi = 0; vi < item.viewers.length; vi++) {
-        if (Number(item.viewers[vi].userId || 0) === Number(viewerProf.id)) {
-          vIdx = vi;
-          break;
-        }
-      }
-      if (vIdx === -1) {
-        item.viewers.unshift({
-          userId: Number(viewerProf.id),
-          username: String(viewerProf.username),
-          displayName: String(viewerProf.displayName || viewerProf.username),
-          avatarKey: String(viewerProf.avatarKey || ''),
-          isVerified: Boolean(viewerProf.isVerified),
-          viewedAt: Date.now(),
-          liked: Boolean(item.liked)
-        });
-        if (typeof optsRef.onStoryMetaUpdate === 'function') {
-          try { optsRef.onStoryMetaUpdate(item); } catch (ue) {}
-        }
-      }
-    }
+    var viewsCount = typeof item.viewersCount === 'number' ? item.viewersCount : item.viewers.length;
     if (viewsBtn) viewsBtn.style.display = isOwn ? 'inline-flex' : 'none';
-    if (viewsCountEl) viewsCountEl.textContent = String(item.viewers.length);
+    if (viewsCountEl) viewsCountEl.textContent = String(viewsCount);
     if (replyPill) replyPill.style.display = isOwn ? 'none' : 'flex';
     var likedByCurrent = Boolean(item.liked);
-    if (viewerProf && item.likers.length > 0) {
-      likedByCurrent = item.likers.some(function(lk) { return Number(lk.userId || 0) === Number(viewerProf.id); });
-      item.liked = likedByCurrent;
-    }
     syncLikeBtn(likedByCurrent);
     renderProgressSegments();
     stopTicker();
@@ -641,63 +712,70 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     closeViewer(false);
   };
 
-  async function openStoriesForOwner(uid, uname) {
-    var list = (uid && storyCache.byUserId[String(uid)]) || (uname && storyCache.byUsername[String(uname).toLowerCase()]) || null;
-    if (!list || !list.length) {
-      await loadAllActiveStoriesMap();
-      list = (uid && storyCache.byUserId[String(uid)]) || (uname && storyCache.byUsername[String(uname).toLowerCase()]) || null;
+  async function openStoriesForOwner(uid, uname, targetStoryId) {
+    var uidStr = uid ? String(uid) : '';
+    var unameStr = uname ? String(uname).trim().toLowerCase() : '';
+    var list = (uidStr && storyCache.byUserId[uidStr]) || (unameStr && storyCache.byUsername[unameStr]) || null;
+    var stale = !storyCache.fetchedAt || (Date.now() - storyCache.fetchedAt) > 5000;
+    var missingTarget = Boolean(targetStoryId && (!list || !list.some(function(it) { return String(it.id) === String(targetStoryId); })));
+    if (!list || !list.length || stale || missingTarget) {
+      var qs = [];
+      if (uidStr && /^[0-9]+$/.test(uidStr)) qs.push('user_id=' + encodeURIComponent(uidStr));
+      if (unameStr) qs.push('username=' + encodeURIComponent(unameStr));
+      if (qs.length > 0) {
+        try {
+          var res = await fetch('/api/stories/user?' + qs.join('&'), {
+            method: 'GET',
+            credentials: 'same-origin'
+          });
+          if (res.ok) {
+            var d = await res.json().catch(function() { return null; });
+            if (d && d.success && Array.isArray(d.stories)) {
+              var resolvedId = Number(d.userId || uidStr || 0);
+              storeUserStoriesInCache(resolvedId, unameStr, d.stories);
+              list = d.stories;
+            }
+          }
+        } catch (fe) {}
+      }
+      if (!list || !list.length) {
+        await loadAllActiveStoriesMap(false);
+        list = (uidStr && storyCache.byUserId[uidStr]) || (unameStr && storyCache.byUsername[unameStr]) || null;
+      }
     }
     if (!list || !list.length) return false;
-    var ownerId = Number(list[0].authorId || uid || 0);
+    var ownerId = Number(list[0].authorId || uidStr || 0);
     var startAt = findFirstUnseenIndex(list);
+    if (targetStoryId) {
+      for (var ti = 0; ti < list.length; ti++) {
+        if (String(list[ti].id) === String(targetStoryId)) {
+          startAt = ti;
+          break;
+        }
+      }
+    }
     return window.openStoryViewer(list, startAt, {
       onDelete: function(_deletedId, remaining) {
         saveStoriesForUser(ownerId, remaining).then(function() {
-          applyRingsToRoot(document);
+          applyRingsToRoot(document, true);
           if (typeof window.__pgOnOwnStoriesChanged === 'function') {
             try { window.__pgOnOwnStoriesChanged(ownerId, remaining); } catch (ce) {}
           }
         });
-      },
-      onToggleLike: function(storyId, liked, updatedStory) {
-        var curList = (storyCache.byUserId[String(ownerId)] || list).slice();
-        for (var i = 0; i < curList.length; i++) {
-          if (curList[i].id === storyId) {
-            curList[i].liked = Boolean(liked);
-            if (updatedStory) {
-              curList[i].likers = Array.isArray(updatedStory.likers) ? updatedStory.likers : curList[i].likers;
-              curList[i].viewers = Array.isArray(updatedStory.viewers) ? updatedStory.viewers : curList[i].viewers;
-            }
-            break;
-          }
-        }
-        saveStoriesForUser(ownerId, curList);
-      },
-      onStoryMetaUpdate: function(updatedStory) {
-        if (!updatedStory || !updatedStory.id) return;
-        var curList = (storyCache.byUserId[String(ownerId)] || list).slice();
-        for (var i = 0; i < curList.length; i++) {
-          if (curList[i].id === updatedStory.id) {
-            curList[i].viewers = Array.isArray(updatedStory.viewers) ? updatedStory.viewers : curList[i].viewers;
-            curList[i].likers = Array.isArray(updatedStory.likers) ? updatedStory.likers : curList[i].likers;
-            break;
-          }
-        }
-        saveStoriesForUser(ownerId, curList);
       }
     });
   }
 
   window.pgStories = {
-    openDb: openStoriesDb,
+    seedServerFeed: seedServerFeed,
     loadAll: loadAllActiveStoriesMap,
     saveForUser: saveStoriesForUser,
     hydrateRings: hydrateAllRings,
     isAllSeen: areAllStoriesSeen,
     firstUnseenIndex: findFirstUnseenIndex,
     markSeen: markStorySeen,
-    openForUser: function(uid, uname) {
-      return openStoriesForOwner(uid, uname);
+    openForUser: function(uid, uname, targetStoryId) {
+      return openStoriesForOwner(uid, uname, targetStoryId);
     }
   };
 
@@ -756,8 +834,27 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       var item = stories[activeIdx];
       if (!item) return;
       closeMoreMenu();
-      var doDelete = function() {
-        var delId = item.id;
+      var doDelete = async function() {
+        var delId = String(item.id || '');
+        if (/^[0-9]+$/.test(delId)) {
+          try {
+            var res = await fetch('/api/stories/delete', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ story_id: Number(delId) })
+            });
+            var d = await res.json().catch(function() { return {}; });
+            if (!res.ok || !d.success) {
+              if (window.showAppToast) window.showAppToast((d && d.error) ? String(d.error) : 'Error');
+              resumePlayback();
+              return;
+            }
+          } catch (delErr) {
+            resumePlayback();
+            return;
+          }
+        }
         stories.splice(activeIdx, 1);
         if (typeof optsRef.onDelete === 'function') {
           try { optsRef.onDelete(delId, stories.slice()); } catch (de) {}
@@ -791,51 +888,72 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       closeMoreMenu();
       pausePlayback();
       if (typeof window.openStoryViewerList === 'function') {
+        var sid = String(item.id || '');
         window.openStoryViewerList({
-          storyId: String(item.id || ''),
+          storyId: sid,
           viewers: Array.isArray(item.viewers) ? item.viewers : [],
           onClose: function() {
             if (isOpen) resumePlayback();
           }
         });
+        if (/^[0-9]+$/.test(sid)) {
+          fetch('/api/stories/viewers?story_id=' + encodeURIComponent(sid), {
+            method: 'GET',
+            credentials: 'same-origin'
+          }).then(function(res) {
+            return res.ok ? res.json().catch(function() { return null; }) : null;
+          }).then(function(d) {
+            if (d && d.success && Array.isArray(d.viewers)) {
+              item.viewers = d.viewers;
+              item.viewersCount = d.viewers.length;
+              if (stories[activeIdx] && String(stories[activeIdx].id) === sid && viewsCountEl) {
+                viewsCountEl.textContent = String(d.viewers.length);
+              }
+              if (typeof window.updateStoryViewerList === 'function') {
+                window.updateStoryViewerList(d.viewers);
+              }
+            }
+          }).catch(function() {});
+        }
       } else {
         resumePlayback();
       }
     });
   }
 
+  var likeBusy = false;
   if (likeBtn) {
-    likeBtn.addEventListener('click', function(e) {
+    likeBtn.addEventListener('click', async function(e) {
       e.stopPropagation();
       var item = stories[activeIdx];
-      if (!item || isOwnStoryItem(item)) return;
-      item.liked = !Boolean(item.liked);
-      if (!Array.isArray(item.likers)) item.likers = [];
-      if (!Array.isArray(item.viewers)) item.viewers = [];
-      var vp = window.__pgCurrentUserProfile && Number(window.__pgCurrentUserProfile.id || 0) > 0
-        ? window.__pgCurrentUserProfile
-        : null;
-      if (vp && vp.username) {
-        var uidNum = Number(vp.id);
-        item.likers = item.likers.filter(function(lk) { return Number(lk.userId || 0) !== uidNum; });
-        if (item.liked) {
-          item.likers.unshift({
-            userId: uidNum,
-            username: String(vp.username),
-            displayName: String(vp.displayName || vp.username),
-            avatarKey: String(vp.avatarKey || ''),
-            isVerified: Boolean(vp.isVerified),
-            likedAt: Date.now()
+      if (!item || isOwnStoryItem(item) || likeBusy) return;
+      var sid = String(item.id || '');
+      var prevLiked = Boolean(item.liked);
+      item.liked = !prevLiked;
+      syncLikeBtn(item.liked);
+      if (/^[0-9]+$/.test(sid)) {
+        likeBusy = true;
+        try {
+          var res = await fetch('/api/stories/like', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ story_id: Number(sid) })
           });
-        }
-        for (var vi = 0; vi < item.viewers.length; vi++) {
-          if (Number(item.viewers[vi].userId || 0) === uidNum) {
-            item.viewers[vi].liked = item.liked;
-            break;
+          var d = await res.json().catch(function() { return null; });
+          if (res.ok && d && d.success) {
+            item.liked = Boolean(d.liked);
+          } else {
+            item.liked = prevLiked;
           }
+        } catch (le) {
+          item.liked = prevLiked;
+        }
+        likeBusy = false;
+        if (stories[activeIdx] && String(stories[activeIdx].id) === sid) {
+          syncLikeBtn(item.liked);
         }
       }
-      syncLikeBtn(item.liked);
       if (typeof optsRef.onToggleLike === 'function') {
         try { optsRef.onToggleLike(item.id, item.liked, item); } catch (le) {}
       }

@@ -2368,6 +2368,10 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     img.alt = author;
     img.loading = 'lazy';
     img.decoding = 'async';
+    img.addEventListener('error', function() {
+      card.classList.add('is-unavailable');
+      card.disabled = true;
+    });
     if (resolvedUrl) {
       img.src = resolvedUrl;
     } else if (e2eeClient && mediaMeta && imageKey) {

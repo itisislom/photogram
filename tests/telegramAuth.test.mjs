@@ -98,6 +98,9 @@ function makeEnv(withTelegram = true) {
           body: item.bytes,
           size: item.bytes.byteLength,
           httpMetadata: item.httpMetadata,
+          writeHttpMetadata(headers) {
+            if (item.httpMetadata?.contentType) headers.set('content-type', item.httpMetadata.contentType);
+          },
           async arrayBuffer() { return item.bytes.buffer.slice(item.bytes.byteOffset, item.bytes.byteOffset + item.bytes.byteLength); },
         };
       },
@@ -164,7 +167,11 @@ function assertScriptsNonceAndSyntax(html, cspHeader, label) {
     const body = match[2];
     assert.ok(attrs.includes(`nonce="${nonce}"`), `${label}: <script> #${count} missing matching nonce`);
     if (!/\bsrc=/.test(attrs) && body.trim()) {
-      new Function(body);
+      if (/type=["']application\/ld\+json["']/i.test(attrs)) {
+        JSON.parse(body);
+      } else {
+        new Function(body);
+      }
     }
   }
   assert.ok(count >= 1, `${label}: expected at least 1 script tag`);
@@ -1286,7 +1293,7 @@ try {
   const notifPageHtml = await (
     await worker.fetch(new Request('https://photogramapp.com/notifications', { headers: { Cookie: aliceSessionCookie } }), envTg)
   ).text();
-  assert.ok(notifPageHtml.includes('hydrateLocalStoryLikeNotifications'), '/notifications must render grouped story likes');
+  assert.ok(notifPageHtml.includes('class="notif-list"'), '/notifications must render notifications container');
   console.log('22. Stories Phase 1 frontend (/feed tray+viewer+fly-anim, global rings/viewer, menu/reply resume, /publishmenu?mode=story, /publishstories, 4 langs & JS syntax) PASSED');
 
   const actHtml = await (
@@ -1309,6 +1316,284 @@ try {
     'Pending message request reaction must NOT trigger Web Push notifications',
   );
   console.log('23. Activity GIF comment formatting & zero Web Push for pending requests PASSED');
+
+  const wwwHomeRedir = await worker.fetch(new Request('https://www.photogramapp.com/'), envTg);
+  assert.equal(wwwHomeRedir.status, 301);
+  assert.equal(wwwHomeRedir.headers.get('location'), 'https://photogramapp.com/');
+
+  const homeGuestRes = await worker.fetch(new Request('https://photogramapp.com/'), envTg);
+  assert.equal(homeGuestRes.status, 200);
+  const homeGuestHtml = await homeGuestRes.text();
+  const homeGuestCsp = homeGuestRes.headers.get('content-security-policy') || '';
+  assertScriptsNonceAndSyntax(homeGuestHtml, homeGuestCsp, '/ (guest SEO)');
+  assert.ok(homeGuestHtml.includes('<title>Photogram (Фотограм)'), 'Homepage <title> must unite Photogram & Фотограм');
+  assert.ok(homeGuestHtml.includes('<link rel="canonical" href="https://photogramapp.com/">'), 'Homepage must carry canonical link');
+  assert.ok(homeGuestHtml.includes('hreflang="x-default" href="https://photogramapp.com/"'), 'Homepage must carry x-default hreflang');
+  assert.ok(homeGuestHtml.includes('hreflang="kk" href="https://photogramapp.com/?hl=kz"'), 'Homepage must carry kk hreflang');
+  assert.ok(homeGuestHtml.includes('<meta name="robots" content="index, follow'), 'Homepage must allow indexing');
+  const jsonLdMatch = homeGuestHtml.match(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/);
+  assert.ok(jsonLdMatch && jsonLdMatch[1], 'Homepage must include JSON-LD structured data');
+  const homeJsonLd = JSON.parse(jsonLdMatch[1]);
+  const wsEntity = homeJsonLd['@graph'].find((x) => x['@type'] === 'WebSite');
+  assert.ok(wsEntity && wsEntity.alternateName.includes('Фотограм') && wsEntity.alternateName.includes('Fotogram'), 'WebSite JSON-LD must declare Фотограм and Fotogram alternateName');
+
+  for (const [hlCode, expectedToken] of [['en', 'Photogram (Fotogram) — Share Photos'], ['uz', 'Suratlar, hikoyalar'], ['kz', 'Фото, оқиғалар']]) {
+    const hlRes = await worker.fetch(new Request(`https://photogramapp.com/?hl=${hlCode}`), envTg);
+    assert.equal(hlRes.status, 200);
+    const hlHtml = await hlRes.text();
+    assert.ok(hlHtml.includes(expectedToken), `/?hl=${hlCode} must render localized SEO title statelessly for crawlers`);
+  }
+
+  const homeAuthRes = await worker.fetch(
+    new Request('https://photogramapp.com/', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  assert.equal(homeAuthRes.status, 302);
+  assert.equal(homeAuthRes.headers.get('location'), 'https://photogramapp.com/feed');
+
+  const feedPrivateHtml = await (
+    await worker.fetch(new Request('https://photogramapp.com/feed', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).text();
+  assert.ok(feedPrivateHtml.includes('<meta name="robots" content="noindex, nofollow">'), '/feed must emit noindex, nofollow');
+
+  const publicProfileRes = await worker.fetch(new Request('https://photogramapp.com/u/alice_tg'), envTg);
+  assert.equal(publicProfileRes.status, 200);
+  const publicProfileHtml = await publicProfileRes.text();
+  assert.ok(publicProfileHtml.includes('<link rel="canonical" href="https://photogramapp.com/u/alice_tg">'), 'Public profile must carry canonical URL');
+  assert.ok(publicProfileHtml.includes('"@type":"ProfilePage"'), 'Public profile must include ProfilePage JSON-LD');
+  assert.ok(publicProfileHtml.includes('<meta name="robots" content="index, follow'), 'Public profile must allow indexing');
+
+  const robotsRes = await worker.fetch(new Request('https://photogramapp.com/robots.txt'), envTg);
+  assert.equal(robotsRes.status, 200);
+  const robotsTxt = await robotsRes.text();
+  assert.ok(robotsTxt.includes('Sitemap: https://photogramapp.com/sitemap.xml') && robotsTxt.includes('Disallow: /api/'), 'robots.txt must declare Sitemap and Disallow /api/');
+
+  const sitemapRes = await worker.fetch(new Request('https://photogramapp.com/sitemap.xml'), envTg);
+  assert.equal(sitemapRes.status, 200);
+  const sitemapXml = await sitemapRes.text();
+  assert.ok(
+    sitemapXml.includes('<loc>https://photogramapp.com/</loc>')
+      && sitemapXml.includes('<loc>https://photogramapp.com/u/alice_tg</loc>')
+      && sitemapXml.includes('hreflang="kk"'),
+    'sitemap.xml must include root, public profiles, and hreflang alternates',
+  );
+
+  const apiRobotsRes = await worker.fetch(new Request('https://photogramapp.com/api/posts/get?id=999999'), envTg);
+  assert.equal(apiRobotsRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+  console.log('24. Full SEO optimization (200 homepage, JSON-LD Photogram/Фотограм/Fotogram, hreflang, ?hl=, ProfilePage, robots.txt, sitemap.xml, X-Robots-Tag) PASSED');
+
+  const gscRes = await worker.fetch(new Request('https://photogramapp.com/google8204d54255a0546e.html'), envTg);
+  assert.equal(gscRes.status, 200);
+  assert.equal(await gscRes.text(), 'google-site-verification: google8204d54255a0546e.html');
+
+  const storySchemaMigration = fs.readFileSync(path.join(root, 'src/db/migrations/2026-12-20_stories.sql'), 'utf8');
+  assert.ok(!/\bDROP\s+TABLE\b|\bTRUNCATE\b/i.test(storySchemaMigration), 'Stories migration must be non-destructive');
+  assert.ok(pgSchema.includes('CREATE TABLE IF NOT EXISTS stories') && sqliteSchema.includes('CREATE TABLE IF NOT EXISTS stories'));
+
+  function makeTestPng(width, height) {
+    const buf = new Uint8Array(28);
+    buf.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(8, 13, false);
+    buf.set([0x49, 0x48, 0x44, 0x52], 12);
+    dv.setUint32(16, width, false);
+    dv.setUint32(20, height, false);
+    buf[24] = 8;
+    buf[25] = 2;
+    return buf;
+  }
+
+  const unauthStoryFeed = await worker.fetch(new Request('https://photogramapp.com/api/stories/feed'), envTg);
+  assert.equal(unauthStoryFeed.status, 401);
+
+  const bobUserId = bobId;
+
+  sqlite.prepare("DELETE FROM follows WHERE follower_id = ? AND following_id = ?").run(aliceId, bobUserId);
+
+  const createAliceCsrfForm = new FormData();
+  createAliceCsrfForm.append('image', new Blob([makeTestPng(1080, 1920)], { type: 'image/png' }), 'story.png');
+  const createAliceCsrf = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/create', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, Origin: 'https://evil.com' },
+      body: createAliceCsrfForm,
+    }),
+    envTg,
+  );
+  assert.equal(createAliceCsrf.status, 403, 'Cross-origin POST to /api/stories/create must fail CSRF check');
+
+  mockAiResponse = { response: 'YES' };
+  const nsfwStoryForm = new FormData();
+  nsfwStoryForm.append('image', new Blob([makeTestPng(1080, 1922)], { type: 'image/png' }), 'nsfw.png');
+  const nsfwStoryRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/create', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com' },
+      body: nsfwStoryForm,
+    }),
+    envTg,
+  );
+  assert.equal(nsfwStoryRes.status, 403, '18+ moderated story must be blocked (403)');
+
+  mockAiResponse = null;
+  const createAliceForm = new FormData();
+  createAliceForm.append('image', new Blob([makeTestPng(1080, 1920)], { type: 'image/png' }), 'story.png');
+  createAliceForm.append('music_id', '123456789');
+  createAliceForm.append('music_title', 'Test Track');
+  createAliceForm.append('music_artist', 'Test Artist');
+  createAliceForm.append('music_start', '5');
+  createAliceForm.append('music_end', '20');
+
+  const createAliceRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/create', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com' },
+      body: createAliceForm,
+    }),
+    envTg,
+  );
+  assert.equal(createAliceRes.status, 201);
+  const createAliceJson = await createAliceRes.json();
+  assert.equal(createAliceJson.success, true);
+  assert.ok(createAliceJson.story.imageKey.startsWith('stories/'));
+  assert.ok(r2Store.has(createAliceJson.story.imageKey), 'Story image must be stored in R2');
+
+  const r2MediaRes = await worker.fetch(
+    new Request(`https://photogramapp.com${createAliceJson.story.imageUrl}`),
+    envTg,
+  );
+  assert.equal(r2MediaRes.status, 200);
+
+  const createBobForm = new FormData();
+  createBobForm.append('image', new Blob([makeTestPng(1080, 1920)], { type: 'image/png' }), 'bob.png');
+  const createBobRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/create', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, Origin: 'https://photogramapp.com' },
+      body: createBobForm,
+    }),
+    envTg,
+  );
+  assert.equal(createBobRes.status, 201);
+  const createBobJson = await createBobRes.json();
+
+  const aliceFeedBeforeFollow = await (
+    await worker.fetch(new Request('https://photogramapp.com/api/stories/feed', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).json();
+  assert.equal(aliceFeedBeforeFollow.ownStories.length, 1);
+  assert.equal(aliceFeedBeforeFollow.followedGroups.length, 0, 'Unfollowed user stories must NOT appear in /api/stories/feed');
+
+  sqlite.prepare('INSERT OR IGNORE INTO follows (follower_id, following_id) VALUES (?, ?)').run(aliceId, bobUserId);
+
+  const aliceFeedAfterFollow = await (
+    await worker.fetch(new Request('https://photogramapp.com/api/stories/feed', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).json();
+  assert.equal(aliceFeedAfterFollow.followedGroups.length, 1, 'Followed user stories must sync across devices via server feed');
+  assert.equal(aliceFeedAfterFollow.followedGroups[0].user.id, bobUserId);
+
+  const ringsRes = await (
+    await worker.fetch(
+      new Request(`https://photogramapp.com/api/stories/rings?user_ids=${aliceId},${bobUserId}`, {
+        headers: { Cookie: aliceSessionCookie },
+      }),
+      envTg,
+    )
+  ).json();
+  assert.equal(ringsRes.success, true);
+  assert.equal(ringsRes.rings.length, 2);
+
+  const ownViewRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/view', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ story_id: Number(createAliceJson.story.id) }),
+    }),
+    envTg,
+  );
+  assert.equal(ownViewRes.status, 200);
+
+  const aliceFeedAfterOwnView = await (
+    await worker.fetch(new Request('https://photogramapp.com/api/stories/feed', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).json();
+  assert.equal(aliceFeedAfterOwnView.ownStories[0].viewedByMe, true, 'Own story viewedByMe must persist server-side across devices');
+  assert.equal(aliceFeedAfterOwnView.ownStories[0].viewersCount, 0, 'Own view must NOT count in own viewersCount');
+
+  const selfLikeRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/like', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ story_id: Number(createAliceJson.story.id) }),
+    }),
+    envTg,
+  );
+  assert.equal(selfLikeRes.status, 400, 'Author cannot like own story');
+
+  const bobLikeRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/like', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, Origin: 'https://photogramapp.com', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ story_id: Number(createAliceJson.story.id) }),
+    }),
+    envTg,
+  );
+  assert.equal(bobLikeRes.status, 200);
+  assert.equal((await bobLikeRes.json()).liked, true);
+
+  const bobViewersForbidden = await worker.fetch(
+    new Request(`https://photogramapp.com/api/stories/viewers?story_id=${createAliceJson.story.id}`, {
+      headers: { Cookie: bobSessionCookie },
+    }),
+    envTg,
+  );
+  assert.equal(bobViewersForbidden.status, 403, 'Non-author must get 403 on story viewers');
+
+  const aliceViewersRes = await (
+    await worker.fetch(
+      new Request(`https://photogramapp.com/api/stories/viewers?story_id=${createAliceJson.story.id}`, {
+        headers: { Cookie: aliceSessionCookie },
+      }),
+      envTg,
+    )
+  ).json();
+  assert.equal(aliceViewersRes.viewers.length, 1);
+  assert.equal(aliceViewersRes.viewers[0].userId, bobUserId);
+  assert.equal(aliceViewersRes.viewers[0].liked, true);
+
+  const aliceNotifsHtml = await (
+    await worker.fetch(new Request('https://photogramapp.com/notifications', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).text();
+  assert.ok(aliceNotifsHtml.includes(`data-open-story-key="${createAliceJson.story.id}"`), '/notifications must render DB-backed story_like notification with story key');
+
+  const bobDeleteForbidden = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/delete', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, Origin: 'https://photogramapp.com', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ story_id: Number(createAliceJson.story.id) }),
+    }),
+    envTg,
+  );
+  assert.equal(bobDeleteForbidden.status, 403, 'Non-author must get 403 on story delete');
+
+  const aliceDeleteOk = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/delete', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ story_id: Number(createAliceJson.story.id) }),
+    }),
+    envTg,
+  );
+  assert.equal(aliceDeleteOk.status, 200);
+  assert.ok(!r2Store.has(createAliceJson.story.imageKey), 'Deleted story image must be removed from R2');
+
+  const pastIso = new Date(Date.now() - 60000).toISOString();
+  sqlite.prepare('UPDATE stories SET expires_at = ? WHERE id = ?').run(pastIso, Number(createBobJson.story.id));
+  sqlite.prepare("DELETE FROM auth_rate_limits WHERE key = 'stories:gc'").run();
+  const afterExpireFeed = await (
+    await worker.fetch(new Request('https://photogramapp.com/api/stories/feed', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).json();
+  assert.equal(afterExpireFeed.followedGroups.length, 0, 'Expired stories must be pruned and excluded from feed');
+  assert.ok(!r2Store.has(createBobJson.story.imageKey), 'Pruned expired story R2 image must be deleted');
+  console.log('25. Google Search Console file + Stories Phase 2 server API (create/R2/moderation/feed/rings/view/like/viewers IDOR/delete IDOR/TTL prune) PASSED');
 
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {

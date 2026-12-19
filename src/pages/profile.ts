@@ -14,6 +14,7 @@ import { renderAccountSwitcherSheetHtml, renderAccountSwitcherSheetScript } from
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { getClientDateFormat, getCompactCountUnits, formatCompactCount } from '../languages';
+import { getProfilePageSeo } from '../seo';
 
 const CAMERA_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>`;
 const MENU_ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`;
@@ -475,7 +476,8 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
 })();
 `;
 
-  return layout(`${t.common.appName} — ${usernameSafe}`, body, script, t, theme);
+  const profileSeo = getProfilePageSeo(user, posts_count, followers_count, following_count, t.code);
+  return layout(profileSeo.title, body, script, t, theme, profileSeo.seo);
 }
 
 export function userNotFoundPage(t: Translations = ru, theme?: string): string {

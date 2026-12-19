@@ -751,28 +751,27 @@ ${renderChooseMusicScript(t)}
     return cv.toDataURL('image/jpeg', quality);
   }
 
-  async function savePublishedStoryLocally(storyObj) {
-    var db = await openStoriesDb();
-    var key = 'u_' + String(cfg.userId || 0);
-    var existing = await new Promise(function(resolve) {
-      var txR = db.transaction('published', 'readonly');
-      var r = txR.objectStore('published').get(key);
-      r.onsuccess = function() { resolve(Array.isArray(r.result) ? r.result : []); };
-      r.onerror = function() { resolve([]); };
-    });
-    var now = Date.now();
-    var fresh = existing.filter(function(it) {
-      return it && (now - Number(it.createdAt || 0)) < 24 * 3600 * 1000;
-    });
-    fresh.push(storyObj);
-    if (fresh.length > 20) fresh = fresh.slice(fresh.length - 20);
-    await new Promise(function(resolve, reject) {
-      var txW = db.transaction(['published', 'draft'], 'readwrite');
-      txW.objectStore('published').put(fresh, key);
-      txW.objectStore('draft').delete('latest');
-      txW.oncomplete = function() { try { db.close(); } catch (e) {} resolve(); };
-      txW.onerror = function() { try { db.close(); } catch (e) {} reject(txW.error); };
-    });
+  function dataUrlToBlob(dataUrl) {
+    var parts = String(dataUrl || '').split(',');
+    if (parts.length < 2) return null;
+    var mimeMatch = parts[0].match(/data:([^;]+);base64/i);
+    var mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+    var bin = atob(parts[1]);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
+  async function clearLatestStoryDraft() {
+    try {
+      var db = await openStoriesDb();
+      await new Promise(function(resolve) {
+        var txW = db.transaction('draft', 'readwrite');
+        txW.objectStore('draft').delete('latest');
+        txW.oncomplete = function() { try { db.close(); } catch (e) {} resolve(); };
+        txW.onerror = function() { try { db.close(); } catch (e) {} resolve(); };
+      });
+    } catch (e) {}
   }
 
   function getPointerList() {
@@ -955,35 +954,37 @@ ${renderChooseMusicScript(t)}
       try {
         var fullDataUrl = renderFramedStoryDataUrl(1080, 0.88);
         if (!fullDataUrl) throw new Error('render');
+        var blob = dataUrlToBlob(fullDataUrl);
+        if (!blob) throw new Error('render');
         var animThumbUrl = renderFramedStoryDataUrl(480, 0.8);
         var rect = stageEl.getBoundingClientRect();
-        var createdNow = Date.now();
-        var storyId = 'local_' + createdNow + '_' + Math.floor(Math.random() * 10000);
-        var storyItem = {
-          id: storyId,
-          dataUrl: fullDataUrl,
-          createdAt: createdNow,
-          expiresAt: createdNow + 24 * 60 * 60 * 1000,
-          authorId: cfg.userId,
-          authorUsername: cfg.username,
-          authorDisplayName: cfg.displayName,
-          authorAvatar: cfg.avatarKey,
-          authorVerified: cfg.isVerified,
-          music: selectedMusic && selectedMusic.id
-            ? {
-                id: String(selectedMusic.id),
-                title: String(selectedMusic.title || ''),
-                artist: String(selectedMusic.artist || ''),
-                cover_hash: String(selectedMusic.cover_hash || ''),
-                start: typeof selectedMusic.start === 'number' ? selectedMusic.start : 0,
-                end: typeof selectedMusic.end === 'number' ? selectedMusic.end : 15
-              }
-            : null,
-          liked: false
-        };
-        await savePublishedStoryLocally(storyItem);
+
+        var fd = new FormData();
+        var ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+        fd.append('image', blob, 'story.' + ext);
+        if (selectedMusic && selectedMusic.id) {
+          fd.append('music_id', String(selectedMusic.id));
+          fd.append('music_title', String(selectedMusic.title || ''));
+          fd.append('music_artist', String(selectedMusic.artist || ''));
+          fd.append('music_cover', String(selectedMusic.cover_hash || ''));
+          fd.append('music_start', String(typeof selectedMusic.start === 'number' ? selectedMusic.start : 0));
+          fd.append('music_end', String(typeof selectedMusic.end === 'number' ? selectedMusic.end : 15));
+        }
+
+        var res = await fetch('/api/stories/create', {
+          method: 'POST',
+          credentials: 'same-origin',
+          body: fd
+        });
+        var data = await res.json().catch(function() { return {}; });
+        if (!res.ok || !data || !data.success || !data.story) {
+          throw new Error((data && data.error) ? String(data.error) : cfg.networkError);
+        }
+
+        await clearLatestStoryDraft();
         var animPayload = {
-          storyId: storyId,
+          storyId: String(data.story.id),
+          story: data.story,
           dataUrl: animThumbUrl || fullDataUrl,
           rect: {
             left: Math.round(rect.left),
@@ -997,6 +998,7 @@ ${renderChooseMusicScript(t)}
         try {
           sessionStorage.setItem('pg_story_publish_anim', JSON.stringify({
             storyId: animPayload.storyId,
+            story: data.story,
             dataUrl: animThumbUrl || '',
             rect: animPayload.rect,
             ts: animPayload.ts
@@ -1008,7 +1010,7 @@ ${renderChooseMusicScript(t)}
         isPublishing = false;
         publishBtn.disabled = false;
         publishBtn.classList.remove('is-busy');
-        if (window.showAppToast) window.showAppToast(cfg.networkError);
+        if (window.showAppToast) window.showAppToast((err && err.message) ? err.message : cfg.networkError);
       }
     });
   }

@@ -2,6 +2,7 @@ import { layout, esc, safeJsonForScript, trustedScriptOpen, EYE_OPEN_ICON, EYE_C
 import { getLegalCardsHtml, renderTranslateBarHtml, getTranslateScript } from './useraccept';
 import { CLOSE_ICON } from './nav';
 import { Translations, ru, renderLangSwitcherHtml } from '../languages';
+import { getRegisterPageSeo } from '../seo';
 
 const LOGO = `<svg viewBox="0 0 24 24" fill="white"><path d="M9.4 4L7.6 6H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-3.6L14.6 4H9.4zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/><circle cx="12" cy="12" r="3"/></svg>`;
 
@@ -273,5 +274,5 @@ export function registerPage(
   ${getTranslateScript(true)}
   `;
 
-  return layout(t.auth.registerTitle, body, script, t, theme);
+  return layout(t.auth.registerTitle, body, script, t, theme, getRegisterPageSeo(t.code, addMode));
 }

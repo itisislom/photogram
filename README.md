@@ -95,7 +95,8 @@
 - Server-side 18+ image moderation (`src/functions/moderation/index.ts`) via Cloudflare Workers AI (`@cf/mistralai/mistral-small-3.1-24b-instruct` + `@cf/meta/llama-4-scout-17b-16e-instruct`) for post creation, post edits, and avatar uploads with 4-language localized rejections, rate limits, and SHA-256 Edge verdict caching.
 - iTunes music integration (`src/functions/itunes/index.ts`, `src/pages/choosemusic.ts`, `src/pages/exploremusic.ts`): trending charts by default, live track search, interactive 44-bar waveform clip trimmer (`5–30 s`, saved as `music_start`/`music_end`), swipe-down sheet dismiss, clickable Instagram-style track subtitle under post headers opening `/exploremusic?trackId=<id>` (streaming preview player, `Download on iTunes`, `Provided courtesy of iTunes`, and paginated grid of posts using the track), and direct Apple CDN media playback with same-origin fallback proxies.
 - Mobile-only fullscreen in-browser camera (`src/pages/publishmenu.ts`, `/publishmenu`) with live format switching (`9:16` default, persisted in `localStorage`), rear-camera torch probing + screen-flash fallback, WYSIWYG capture crop, instant IndexedDB handoff into `/publishpost`, and in-session Camera/Gallery append modal for multi-photo shoots.
-- **Stories (Phase 1 Frontend — `src/pages/publishstories.ts`, `src/pages/storyViewer.ts`, `src/pages/storyViewerList.ts`)**: `/feed` horizontal stories tray showing own story and active (`< 24h`) stories of followed users sorted unseen-newest-first right next to "Your story", story camera mode (`/publishmenu?mode=story`), fullscreen `/publishstories` editor with magnetic center snap, 15-second iTunes music clip trimmer, and draggable/resizable text stickers baked to canvas; global Photogram-gradient avatar rings (`.pg-story-avatar-ring`, turning pure gray once all active stories of a user are seen until a newer story is published), 15-second fullscreen viewer with top/bottom vignette, music playback, E2EE DM sharing (`#appShareSheet`), and author viewers bottom sheet (`storyViewerList.ts`).
+- **Stories (`src/stories.ts`, `src/pages/publishstories.ts`, `src/pages/storyViewer.ts`, `src/pages/storyViewerList.ts`)**: Server-persisted 24-hour stories stored in PostgreSQL/D1 (`stories`, `story_views`, `story_likes`) and Cloudflare R2 (`/media/stories/*`) with Workers AI 18+ moderation, multi-device cross-sync (`/api/stories/feed`, `/api/stories/rings`, `/api/stories/user`), automatic expired story cleanup, `/feed` horizontal tray showing own story and active (`< 24h`) stories of followed users sorted unseen-newest-first right next to "Your story", story camera mode (`/publishmenu?mode=story`), fullscreen `/publishstories` editor with magnetic center snap, 15-second iTunes music clip trimmer, and draggable/resizable text stickers baked to canvas; global Photogram-gradient avatar rings (`.pg-story-avatar-ring`, turning pure gray cross-device once all active stories of a user are seen until a newer story is published), 15-second fullscreen viewer, E2EE DM sharing (`#appShareSheet`), DB-backed grouped `story_like` notifications without Web Push, IDOR-protected deletion (`POST /api/stories/delete`) and author viewers bottom sheet (`GET /api/stories/viewers`, `storyViewerList.ts`).
+- **Technical & Multilingual SEO (`src/seo.ts`)**: `HTTP 200 OK` guest landing page (`/`), unified `Photogram` / `Фотограм` / `Fotogram` Schema.org JSON-LD (`WebSite`, `Organization`, `WebApplication`, `ProfilePage`), stateless `?hl=ru|en|uz|kz` and `<link rel="alternate" hreflang>` alternates, dynamic `/robots.txt` and `/sitemap.xml` (indexing public `/u/:username` profiles), `X-Robots-Tag: noindex, nofollow` on `/api/*` and `/auth/*`, and Google Search Console ownership verification (`public/google8204d54255a0546e.html`).
 - Circular avatar crop modal (`#avatarCropModal`) across profile and edit-profile screens with pinch-to-zoom on mobile, wheel/middle-button/slider zoom on desktop, tap-on-avatar photo change, confirmation-guarded avatar deletion (`POST /api/profile/avatar/delete`), and `ADMIN_PERMISSIONS` (`users.edit` / `*`) support for editing other users' profiles and avatars.
 - Instagram-style profile account switcher bottom sheet (`#accountSwitcherSheet`), dedicated `/accountlist`, 2-step password-verified account deletion (`POST /api/auth/delete-account`), Activity center (`/activity` with formatted GIF comments and reply quotes), Notifications center (`/notifications` with normalized GIF like labels, Instagram-style grouped story likes without Web Push, deep-linking directly to exact posts and highlighted comments/replies, and seamless Back return to `/notifications`), instant in-place 4-language switching in `/settings`, PWA App Permissions panel in `/settings` (Camera, Microphone, Media & persistent storage), and Instagram-style Web Push notifications (VAPID, `src/push.ts`, adaptive monochrome camera badge `/push-badge.svg`, actor avatars, post thumbnails, deep links to exact chats/posts/profiles, and zero duplicate app logos).
 
@@ -130,6 +131,7 @@
 Photogram/
 ├── public/
 │   ├── _headers                        # Static security & cache headers
+│   ├── google8204d54255a0546e.html     # Google Search Console verification file
 │   ├── manifest.webmanifest            # PWA application manifest
 │   ├── push-badge.svg                  # Adaptive monochrome camera badge for OS push status bar
 │   └── sw.js                           # Service Worker & Web Push handler
@@ -151,7 +153,8 @@ Photogram/
 │   │   │   ├── 2026-11-29_post_music_trim.sql
 │   │   │   ├── 2026-12-06_telegram_auth.sql
 │   │   │   ├── 2026-12-06_link_previews_default_on.sql
-│   │   │   └── 2026-12-18_message_requests.sql
+│   │   │   ├── 2026-12-18_message_requests.sql
+│   │   │   └── 2026-12-20_stories.sql
 │   ├── functions/
 │   │   ├── itunes/
 │   │   │   └── index.ts                # iTunes chart/search/lookup/stream/cover handlers
@@ -170,9 +173,9 @@ Photogram/
 │   │   ├── requests.ts                 # Message Requests inbox, E2EE preview decryption & policy modal
 │   │   ├── settings.ts                 # Theme, language, notifications, App Permissions, Link Previews, Devices, Backup & Delete Account
 │   │   ├── activity.ts / accountlist.ts / notifications.ts
-│   │   ├── choosemusic.ts / commentsModal.ts / postModal.ts / gifPicker.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / editprofile.ts
+│   │   ├── choosemusic.ts / commentsModal.ts / postModal.ts / gifPicker.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / publishstories.ts / storyViewer.ts / storyViewerList.ts / editprofile.ts
 │   │   ├── sublist.ts / subslist.ts / nav.ts / login.ts / register.ts / telegramComplete.ts / useraccept.ts / error.ts
-│   ├── activity.ts / auth.ts / telegramAuth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts
+│   ├── activity.ts / auth.ts / telegramAuth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts / seo.ts / stories.ts
 │   ├── index.ts                        # Main Cloudflare Pages Worker router
 │   ├── linkPreview.ts                  # Opt-in SSRF-hardened link metadata & image proxy
 │   ├── messages.ts / requests.ts / notifications.ts / posts.ts / profile.ts

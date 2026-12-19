@@ -1,4 +1,5 @@
 import { Translations, ru, renderLangScript, getSitePreviewMeta } from '../languages';
+import { SeoPageOptions, renderSeoHeadTags } from '../seo';
 import { renderLikeListHtml, renderLikeListScript } from './likelist';
 import { renderGifPickerHtml, renderGifPickerScript } from './gifPicker';
 import { renderStoryViewerHtml, renderStoryViewerScript } from './storyViewer';
@@ -42,7 +43,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261220-v84';
+export const APP_STYLE_VERSION = '20261220-v85';
 
 let activeCspNonce = '';
 
@@ -66,7 +67,14 @@ export function renderVerifiedBadge(size: number = 13.5): string {
   return `<svg class="verified-badge" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" style="margin-left: 2px; vertical-align: middle; flex-shrink: 0; display: inline-flex;" aria-label="Verified"><circle cx="12" cy="12" r="9.8" fill="#29B6F6"/><path fill="#FFFFFF" d="M10.43 14.8L7.49 11.86l1.16-1.16 1.78 1.78 5.26-5.26L16.85 8.38z"/></svg>`;
 }
 
-export function layout(title: string, body: string, script: string = '', t: Translations = ru, theme?: string): string {
+export function layout(
+  title: string,
+  body: string,
+  script: string = '',
+  t: Translations = ru,
+  theme?: string,
+  seo?: SeoPageOptions,
+): string {
   const langCode = t.code;
   const bgHex = theme === 'dark' ? '#000000' : '#FFFFFF';
   const themeAttr = theme === 'dark' || theme === 'light' ? ` data-theme="${theme}" style="color-scheme: ${theme}; background-color: ${bgHex};"` : '';
@@ -75,7 +83,7 @@ export function layout(title: string, body: string, script: string = '', t: Tran
   const siteMeta = getSitePreviewMeta(t.code);
   const ogTitle = title === t.auth.loginTitle || title === t.auth.registerTitle ? siteMeta.title : title;
   const ogDesc = siteMeta.description;
-  const ogImage = 'https://photogramapp.com/icon.jpg';
+  const seoHeadHtml = renderSeoHeadTags(seo, t.code, ogTitle, ogDesc);
 
   return `<!DOCTYPE html>
 <html lang="${langCode}" translate="no" class="notranslate"${themeAttr}>
@@ -90,20 +98,7 @@ export function layout(title: string, body: string, script: string = '', t: Tran
 <meta name="apple-mobile-web-app-status-bar-style" content="${statusBarStyle}">
 <meta name="apple-mobile-web-app-title" content="Photogram">
 <meta name="application-name" content="Photogram">
-<meta name="description" content="${esc(ogDesc)}">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Photogram">
-<meta property="og:url" content="https://photogramapp.com/">
-<meta property="og:title" content="${esc(ogTitle)}">
-<meta property="og:description" content="${esc(ogDesc)}">
-<meta property="og:image" content="${ogImage}">
-<meta property="og:image:type" content="image/jpeg">
-<meta property="og:image:width" content="512">
-<meta property="og:image:height" content="512">
-<meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="${esc(ogTitle)}">
-<meta name="twitter:description" content="${esc(ogDesc)}">
-<meta name="twitter:image" content="${ogImage}">
+${seoHeadHtml}
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="alternate icon" href="/icon.jpg">
 <link rel="apple-touch-icon" href="/icon.jpg">

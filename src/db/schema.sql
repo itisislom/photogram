@@ -260,24 +260,68 @@ CREATE TABLE IF NOT EXISTS message_reactions (
 
 CREATE INDEX IF NOT EXISTS idx_message_reactions_msg ON message_reactions(message_id);
 
+CREATE TABLE IF NOT EXISTS stories (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    image_key    TEXT    NOT NULL,
+    music_id     TEXT    DEFAULT NULL,
+    music_title  TEXT    DEFAULT NULL,
+    music_artist TEXT    DEFAULT NULL,
+    music_cover  TEXT    DEFAULT NULL,
+    music_start  REAL    DEFAULT NULL,
+    music_end    REAL    DEFAULT NULL,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    expires_at   TEXT    NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_stories_user_expires ON stories(user_id, expires_at DESC, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_stories_expires ON stories(expires_at);
+
+CREATE TABLE IF NOT EXISTS story_views (
+    story_id  INTEGER NOT NULL,
+    viewer_id INTEGER NOT NULL,
+    viewed_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (story_id, viewer_id),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (viewer_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_story_views_viewer ON story_views(viewer_id, story_id);
+CREATE INDEX IF NOT EXISTS idx_story_views_story_time ON story_views(story_id, viewed_at DESC);
+
+CREATE TABLE IF NOT EXISTS story_likes (
+    story_id   INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (story_id, user_id),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_story_likes_story ON story_likes(story_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS notifications (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id         INTEGER NOT NULL,
     actor_id        INTEGER NOT NULL,
-    type            TEXT    NOT NULL CHECK (type IN ('like', 'comment', 'comment_like', 'comment_reply', 'follow')),
+    type            TEXT    NOT NULL CHECK (type IN ('like', 'comment', 'comment_like', 'comment_reply', 'follow', 'mention', 'story_like')),
     post_id         INTEGER,
     comment_id      INTEGER,
+    story_id        INTEGER,
     comment_preview TEXT    NOT NULL DEFAULT '',
     is_read         INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
-    FOREIGN KEY (comment_id) REFERENCES comments(id) ON DELETE CASCADE
+    FOREIGN KEY (comment_id) REFERENCES comments(id) ON DELETE CASCADE,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_user_unread  ON notifications(user_id, is_read);
+CREATE INDEX IF NOT EXISTS idx_notifications_story        ON notifications(story_id);
 
 CREATE TABLE IF NOT EXISTS push_subscriptions (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

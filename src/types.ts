@@ -229,8 +229,9 @@ export interface NotificationItem {
   post_image_key: string;
   post_author_username?: string;
   comment_preview: string;
-  story_id?: string | null;
+  story_id?: number | null;
   story_image_key?: string | null;
+  story_expires_at?: string | null;
   is_read: boolean;
   is_following_actor: boolean;
   created_at: string;

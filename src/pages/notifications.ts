@@ -60,12 +60,14 @@ export function groupStoryLikeNotifications(items: NotificationItem[]): Rendered
     }
     const rawKey = String(n.story_id || n.comment_preview || n.post_id || n.id || '').trim() || String(n.id);
     const actorKey = n.actor_id > 0 ? String(n.actor_id) : String(n.actor_username || '').toLowerCase();
+    const isExpired = Boolean(n.story_expires_at && parseDateSafe(String(n.story_expires_at)).getTime() <= Date.now());
+    const activeThumb = isExpired ? '' : String(n.story_image_key || n.post_image_key || '');
     let grp = groupByStory.get(rawKey);
     if (!grp) {
       grp = {
         kind: 'story_like_group',
         storyKey: rawKey,
-        storyImageKey: String(n.story_image_key || n.post_image_key || ''),
+        storyImageKey: activeThumb,
         actors: [],
         is_read: Boolean(n.is_read),
         created_at: n.created_at,
@@ -75,8 +77,8 @@ export function groupStoryLikeNotifications(items: NotificationItem[]): Rendered
       rows.push(grp);
     } else {
       if (!n.is_read) grp.is_read = false;
-      if (!grp.storyImageKey && (n.story_image_key || n.post_image_key)) {
-        grp.storyImageKey = String(n.story_image_key || n.post_image_key || '');
+      if (!grp.storyImageKey && activeThumb) {
+        grp.storyImageKey = activeThumb;
       }
     }
     const seen = seenActorsByStory.get(rawKey)!;
@@ -283,16 +285,6 @@ export function notificationsPage(
     unfollowTitle: t.profile.unfollowTitle,
     unfollowConfirmTpl: t.profile.unfollowConfirm('{username}'),
     unfollowBtn: t.profile.unfollowBtn,
-    likedYourStorySingle: t.notifications.likedYourStorySingle,
-    likedYourStoryPlural: t.notifications.likedYourStoryPlural,
-    andWord: t.notifications.andWord,
-    andOthersWord: t.notifications.andOthersWord,
-    justNow: t.common.justNow,
-    minShort: t.common.minutesShort,
-    hoursShort: t.common.hoursShort,
-    daysShort: t.common.daysShort,
-    yourStory: t.stories.yourStory,
-    verifiedBadgeHtml: renderVerifiedBadge(13),
   });
 
   const script = `
@@ -305,162 +297,12 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   }
   if (window.updateNotificationsBadge) window.updateNotificationsBadge(0);
 
-  function formatRelTs(ts) {
-    var num = Number(ts || 0);
-    if (!Number.isFinite(num) || num <= 0) return '';
-    var diff = Math.max(0, Math.floor((Date.now() - num) / 1000));
-    if (diff < 60) return i18n.justNow;
-    if (diff < 3600) return Math.floor(diff / 60) + ' ' + i18n.minShort;
-    if (diff < 86400) return Math.floor(diff / 3600) + ' ' + i18n.hoursShort;
-    return Math.floor(diff / 86400) + ' ' + i18n.daysShort;
-  }
-
-  function makeNotifAvatarNode(actor, clsName) {
-    var a = document.createElement('a');
-    a.href = '/u/' + encodeURIComponent(actor.username);
-    a.className = clsName;
-    var avKey = actor.avatarKey && String(actor.avatarKey).indexOf('avatars/') === 0 ? String(actor.avatarKey) : '';
-    if (avKey && avKey.indexOf('..') === -1 && avKey.indexOf('\\\\') === -1) {
-      var img = document.createElement('img');
-      img.src = '/media/' + encodeURIComponent(avKey);
-      img.alt = actor.username;
-      a.appendChild(img);
-    } else {
-      var sp = document.createElement('span');
-      sp.textContent = String(actor.displayName || actor.username || '?').charAt(0).toUpperCase();
-      a.appendChild(sp);
-    }
-    return a;
-  }
-
-  function makeNotifUserLink(actor) {
-    var a = document.createElement('a');
-    a.href = '/u/' + encodeURIComponent(actor.username);
-    a.className = 'notif-username';
-    a.textContent = actor.username;
-    if (actor.isVerified && i18n.verifiedBadgeHtml) {
-      var vb = document.createElement('span');
-      vb.innerHTML = i18n.verifiedBadgeHtml;
-      a.appendChild(vb);
-    }
-    return a;
-  }
-
-  async function hydrateLocalStoryLikeNotifications() {
-    var listWrap = document.querySelector('.notif-list');
-    if (!listWrap || !window.pgStories || typeof window.pgStories.loadAll !== 'function') return;
-    var uid = String(i18n.currentUserId || 0);
-    if (!uid || uid === '0') return;
-    try {
-      var map = await window.pgStories.loadAll();
-      var ownStories = (map && map.byUserId && map.byUserId[uid]) ? map.byUserId[uid] : [];
-      if (!ownStories.length) return;
-      var frag = document.createDocumentFragment();
-      var addedCount = 0;
-      for (var si = ownStories.length - 1; si >= 0; si--) {
-        var st = ownStories[si];
-        if (!st || !st.id) continue;
-        var rawLikers = Array.isArray(st.likers) ? st.likers : [];
-        var otherLikers = rawLikers.filter(function(lk) {
-          return lk && lk.username && Number(lk.userId || 0) !== Number(uid);
-        });
-        if (!otherLikers.length) continue;
-        var seenU = {};
-        var likers = [];
-        for (var li = 0; li < otherLikers.length; li++) {
-          var keyU = String(otherLikers[li].userId || otherLikers[li].username).toLowerCase();
-          if (seenU[keyU]) continue;
-          seenU[keyU] = true;
-          likers.push(otherLikers[li]);
-        }
-        if (!likers.length) continue;
-        var row = document.createElement('div');
-        row.className = 'notif-row notif-story-like-local';
-        if (likers.length >= 2) {
-          var stack = document.createElement('div');
-          stack.className = 'notif-avatar-stack';
-          stack.appendChild(makeNotifAvatarNode(likers[1], 'notif-avatar-stack-item is-back'));
-          stack.appendChild(makeNotifAvatarNode(likers[0], 'notif-avatar-stack-item is-front'));
-          row.appendChild(stack);
-        } else {
-          row.appendChild(makeNotifAvatarNode(likers[0], 'notif-avatar'));
-        }
-        var textWrap = document.createElement('div');
-        textWrap.className = 'notif-text';
-        textWrap.appendChild(makeNotifUserLink(likers[0]));
-        if (likers.length === 1) {
-          textWrap.appendChild(document.createTextNode(' '));
-          var act1 = document.createElement('span');
-          act1.className = 'notif-action';
-          act1.textContent = i18n.likedYourStorySingle;
-          textWrap.appendChild(act1);
-        } else if (likers.length === 2) {
-          textWrap.appendChild(document.createTextNode(' ' + i18n.andWord + ' '));
-          textWrap.appendChild(makeNotifUserLink(likers[1]));
-          textWrap.appendChild(document.createTextNode(' '));
-          var act2 = document.createElement('span');
-          act2.className = 'notif-action';
-          act2.textContent = i18n.likedYourStoryPlural;
-          textWrap.appendChild(act2);
-        } else {
-          textWrap.appendChild(document.createTextNode(', '));
-          textWrap.appendChild(makeNotifUserLink(likers[1]));
-          textWrap.appendChild(document.createTextNode(' ' + i18n.andOthersWord + ' '));
-          var act3 = document.createElement('span');
-          act3.className = 'notif-action';
-          act3.textContent = i18n.likedYourStoryPlural;
-          textWrap.appendChild(act3);
-        }
-        var latestTs = Number(likers[0].likedAt || st.createdAt || 0);
-        if (latestTs > 0) {
-          var tm = document.createElement('span');
-          tm.className = 'notif-time';
-          tm.textContent = ' ' + formatRelTs(latestTs);
-          textWrap.appendChild(tm);
-        }
-        row.appendChild(textWrap);
-
-        var rightCol = document.createElement('div');
-        rightCol.className = 'notif-right';
-        if (st.dataUrl) {
-          var thBtn = document.createElement('button');
-          thBtn.type = 'button';
-          thBtn.className = 'notif-thumb is-story';
-          var thImg = document.createElement('img');
-          thImg.src = st.dataUrl;
-          thImg.alt = i18n.yourStory;
-          thBtn.appendChild(thImg);
-          rightCol.appendChild(thBtn);
-        }
-        row.appendChild(rightCol);
-
-        (function(targetIdx, targetStories) {
-          row.addEventListener('click', function(e) {
-            if (e.target && e.target.closest && e.target.closest('a')) return;
-            if (window.openStoryViewer) {
-              window.openStoryViewer(targetStories, targetIdx);
-            }
-          });
-        })(si, ownStories);
-
-        frag.appendChild(row);
-        addedCount++;
-      }
-      if (addedCount > 0) {
-        var emptyNode = listWrap.querySelector('.notif-empty');
-        if (emptyNode) emptyNode.remove();
-        listWrap.insertBefore(frag, listWrap.firstChild);
-      }
-    } catch (e) {}
-  }
-
-  hydrateLocalStoryLikeNotifications();
-
   document.querySelectorAll('.notif-row[data-open-story-key]').forEach(function(row) {
     row.addEventListener('click', function(e) {
       if (e.target && e.target.closest && e.target.closest('a')) return;
+      var targetSid = row.getAttribute('data-open-story-key') || '';
       if (window.pgStories && typeof window.pgStories.openForUser === 'function') {
-        window.pgStories.openForUser(String(i18n.currentUserId || 0), '');
+        window.pgStories.openForUser(String(i18n.currentUserId || 0), '', targetSid);
       }
     });
   });

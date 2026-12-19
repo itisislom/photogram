@@ -1,5 +1,6 @@
 import { layout, esc } from './layout';
 import { Translations, ru, renderLangSwitcherHtml } from '../languages';
+import { getUserAcceptPageSeo } from '../seo';
 
 export function getLegalCardsHtml(t: Translations = ru): string {
   return `
@@ -124,5 +125,5 @@ export function userAcceptPage(t: Translations = ru, theme?: string): string {
   ${getLegalCardsHtml(t)}
 </div>`;
 
-  return layout(t.legal.title, body, getTranslateScript(false), t, theme);
+  return layout(t.legal.title, body, getTranslateScript(false), t, theme, getUserAcceptPageSeo(t.code));
 }

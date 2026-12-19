@@ -83,6 +83,18 @@ import {
   handleSaveHistoryKey,
   handleUpsertHistoryCopies,
 } from './historySync';
+import {
+  getStoriesFeedForUser,
+  handleCreateStory,
+  handleDeleteStory,
+  handleGetStoriesFeed,
+  handleGetStoryRings,
+  handleGetStoryViewers,
+  handleGetUserStories,
+  handleMarkStoryViewed,
+  handleToggleStoryLike,
+  pruneExpiredStories,
+} from './stories';
 import { setActiveCspNonce } from './pages/layout';
 import {
   getChatPageData,
@@ -115,6 +127,7 @@ import { userAcceptPage } from './pages/useraccept';
 import { errorPage } from './pages/error';
 import { ICON_SVG, PUSH_BADGE_SVG, getIconJpgBytes, getManifestJson, SW_JS } from './assets';
 import { detectLanguage, getTranslations, normalizeLang } from './languages';
+import { buildRobotsTxt, buildSitemapXml } from './seo';
 import {
   getPersonalizedFeed,
   getPersonalizedFeedPage,
@@ -202,7 +215,8 @@ export default {
       );
     }
     const allowTelegramWidget =
-      (url.pathname === '/login' || url.pathname === '/register') && Boolean(getTelegramBotUsername(activeEnv));
+      (url.pathname === '/' || url.pathname === '/login' || url.pathname === '/register') &&
+      Boolean(getTelegramBotUsername(activeEnv));
     try {
       let response = await handleRequest(request, activeEnv, url, ctx);
       if (
@@ -293,8 +307,9 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
   const cookieHeader = request.headers.get('Cookie') || '';
   const hasLangCookie = /(?:^|;\s*)lang=([a-zA-Z-]+)/.test(cookieHeader);
+  const hlLang = normalizeLang(url.searchParams.get('hl'));
   const userLang = detectLanguage(request);
-  const setLangCookie = !hasLangCookie ? userLang : undefined;
+  const setLangCookie = hlLang || (!hasLangCookie ? userLang : undefined);
   const t = getTranslations(userLang);
   const userTheme = /(?:^|;\s*)theme=(dark|light)/.exec(cookieHeader)?.[1];
   const userTimeZone = detectTimeZone(request, cookieHeader);
@@ -328,6 +343,40 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
           }
         }
       }
+    }
+
+    if (pathname === '/google8204d54255a0546e.html' && (method === 'GET' || method === 'HEAD')) {
+      return new Response(
+        method === 'HEAD' ? null : 'google-site-verification: google8204d54255a0546e.html',
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=3600',
+          },
+        },
+      );
+    }
+
+    if (pathname === '/robots.txt' && (method === 'GET' || method === 'HEAD')) {
+      return new Response(method === 'HEAD' ? null : buildRobotsTxt(), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+        },
+      });
+    }
+
+    if (pathname === '/sitemap.xml' && (method === 'GET' || method === 'HEAD')) {
+      const xml = method === 'HEAD' ? '' : await buildSitemapXml(env);
+      return new Response(method === 'HEAD' ? null : xml, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+        },
+      });
     }
 
     if (pathname === '/app.css' && (method === 'GET' || method === 'HEAD')) {
@@ -403,6 +452,14 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       return html(() => errorPage(t, userTheme), setLangCookie, isHttps);
     }
 
+    if (pathname === '/' && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (user) return redirect('/feed', request, setLangCookie);
+      const tgBot = getTelegramBotUsername(env);
+      const tgAuthUrl = tgBot ? `${url.origin}/auth/telegram` : '';
+      return html(() => loginPage(t, userTheme, false, tgBot, tgAuthUrl, '', '/accountlist', true), setLangCookie, isHttps);
+    }
+
     if (pathname === '/') {
       const user = await getUserFromRequest(env, request);
       return redirect(user ? '/feed' : '/login', request, setLangCookie);
@@ -473,31 +530,11 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
     if (pathname === '/feed' && method === 'GET') {
       const user = await getUserFromRequest(env, request);
       if (!user) return redirect('/login', request, setLangCookie);
-      const [feedData, followedRows] = await Promise.all([
+      await pruneExpiredStories(env);
+      const [feedData, storiesFeed] = await Promise.all([
         getPersonalizedFeed(env, user.id),
-        env.DB.prepare(
-          `SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified
-           FROM follows f
-           JOIN users u ON u.id = f.following_id
-           WHERE f.follower_id = ?
-           LIMIT 500`,
-        )
-          .bind(user.id)
-          .all<{
-            id: number;
-            username: string;
-            display_name: string;
-            avatar_key: string;
-            is_verified: number | boolean;
-          }>(),
+        getStoriesFeedForUser(env, user.id),
       ]);
-      const followedUsers = (followedRows.results || []).map((r) => ({
-        id: Number(r.id) || 0,
-        username: String(r.username || ''),
-        displayName: String(r.display_name || r.username || ''),
-        avatarKey: String(r.avatar_key || ''),
-        isVerified: Boolean(r.is_verified),
-      }));
       return html(
         () => feedPage(
           feedData,
@@ -506,7 +543,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
           userTheme,
           hasAdminPermission(user, env, 'posts.delete'),
           hasAdminPermission(user, env, 'posts.edit'),
-          followedUsers,
+          storiesFeed,
         ),
         setLangCookie,
         isHttps,
@@ -847,7 +884,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
         key.includes('..') ||
         key.includes('\\') ||
         /[\x00-\x1f\x7f]/.test(key) ||
-        (!key.startsWith('posts/') && !key.startsWith('avatars/') && !isDmMedia)
+        (!key.startsWith('posts/') && !key.startsWith('avatars/') && !key.startsWith('stories/') && !isDmMedia)
       ) {
         return new Response('Not Found', { status: 404 });
       }
@@ -1209,6 +1246,38 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/posts/get' && method === 'GET') {
       return handleGetPost(request, env);
+    }
+
+    if (pathname === '/api/stories/create' && method === 'POST') {
+      return handleCreateStory(request, env);
+    }
+
+    if (pathname === '/api/stories/feed' && method === 'GET') {
+      return handleGetStoriesFeed(request, env);
+    }
+
+    if (pathname === '/api/stories/rings' && method === 'GET') {
+      return handleGetStoryRings(request, env, url);
+    }
+
+    if (pathname === '/api/stories/user' && method === 'GET') {
+      return handleGetUserStories(request, env, url);
+    }
+
+    if (pathname === '/api/stories/view' && method === 'POST') {
+      return handleMarkStoryViewed(request, env);
+    }
+
+    if (pathname === '/api/stories/like' && method === 'POST') {
+      return handleToggleStoryLike(request, env);
+    }
+
+    if (pathname === '/api/stories/delete' && method === 'POST') {
+      return handleDeleteStory(request, env);
+    }
+
+    if (pathname === '/api/stories/viewers' && method === 'GET') {
+      return handleGetStoryViewers(request, env, url);
     }
 
     if (pathname === '/api/posts/related' && method === 'GET') {
@@ -1583,6 +1652,9 @@ function withSecurityHeaders(response: Response, isMedia = false, url?: URL, all
   headers.set('X-Frame-Options', 'DENY');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   headers.set('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
+  if (url && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/'))) {
+    headers.set('X-Robots-Tag', 'noindex, nofollow');
+  }
 
   if (isMedia) {
     headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
@@ -1621,6 +1693,7 @@ function html(content: string | (() => string), setLangCookie?: string, isHttps 
   const headers = new Headers({
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
+    Vary: 'Accept-Language, Cookie',
     'X-Pg-Csp-Nonce': nonce,
   });
   if (setLangCookie) {

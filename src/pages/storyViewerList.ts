@@ -234,6 +234,11 @@ export function renderStoryViewerListScript(t: Translations = ru): string {
     }
   };
 
+  window.updateStoryViewerList = function(viewers) {
+    if (!sheet || !sheet.classList.contains('visible')) return;
+    renderViewers(viewers || []);
+  };
+
   window.openStoryViewerList = function(opts) {
     if (!sheet || !panel) return;
     opts = opts || {};

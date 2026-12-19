@@ -319,11 +319,12 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       var localPreviewForEvent = '';
 
       if (activeStory) {
-        var decoded = activeStoryDataUrl ? dataUrlToBytes(activeStoryDataUrl) : null;
-        if (!decoded && !activeStory.imageKey) {
+        var useServerKey = Boolean(activeStory.imageKey && activeStory.imageKey.indexOf('stories/') === 0);
+        var decoded = (!useServerKey && activeStoryDataUrl) ? dataUrlToBytes(activeStoryDataUrl) : null;
+        if (!decoded && !useServerKey) {
           throw Object.assign(new Error('Invalid story image'), { code: 'NETWORK' });
         }
-        localPreviewForEvent = activeStoryDataUrl || '';
+        localPreviewForEvent = activeStoryDataUrl || (useServerKey ? '/media/' + activeStory.imageKey : '');
         enc = await client.encryptMessage({
           partnerUserId: partnerId,
           text: noteText,
@@ -609,7 +610,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       activeOnClose = typeof meta.onClose === 'function' ? meta.onClose : null;
       if (thumbEl) {
         thumbEl.classList.add('is-story');
-        thumbEl.src = sDataUrl || ('/media/' + encodeURIComponent(sImgKey));
+        thumbEl.src = sDataUrl || ('/media/' + sImgKey);
       }
       if (authorEl) authorEl.textContent = '@' + sAuthor;
     } else {

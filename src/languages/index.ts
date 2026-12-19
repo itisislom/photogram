@@ -50,6 +50,15 @@ export function getSitePreviewMeta(lang: LangCode): { title: string; description
 }
 
 export function detectLanguage(request: Request): LangCode {
+  try {
+    const reqUrl = new URL(request.url);
+    const hlParam = reqUrl.searchParams.get('hl');
+    if (hlParam) {
+      const fromHl = normalizeLang(hlParam);
+      if (fromHl) return fromHl;
+    }
+  } catch {}
+
   const cookieHeader = request.headers.get('Cookie') || '';
   const match = cookieHeader.match(/(?:^|;\s*)lang=([a-zA-Z-]+)/);
   if (match) {

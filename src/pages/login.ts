@@ -1,5 +1,6 @@
 import { layout, esc, safeJsonForScript, trustedScriptOpen, EYE_OPEN_ICON, EYE_CLOSED_ICON } from './layout';
-import { Translations, ru, renderLangSwitcherHtml } from '../languages';
+import { Translations, ru, renderLangSwitcherHtml, getSitePreviewMeta } from '../languages';
+import { buildWebSiteJsonLd, getBrandHomeSeo, SeoPageOptions } from '../seo';
 
 const LOGO = `<svg viewBox="0 0 24 24" fill="white"><path d="M9.4 4L7.6 6H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-3.6L14.6 4H9.4zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/><circle cx="12" cy="12" r="3"/></svg>`;
 
@@ -11,6 +12,7 @@ export function loginPage(
   telegramAuthUrl = '',
   initialError = '',
   backHref = '/accountlist',
+  isHome = false,
 ): string {
   const safeBackHref = backHref || '/accountlist';
   const returnQuery = safeBackHref !== '/accountlist' ? `&returnTo=${encodeURIComponent(safeBackHref)}` : '';
@@ -161,5 +163,26 @@ document.getElementById('form').addEventListener('submit', async function(e) {
   btn.textContent = ${safeJsonForScript(t.auth.loginBtn)};
 });`;
 
-  return layout(t.auth.loginTitle, body, script, t, theme);
+  const homeSeo = getBrandHomeSeo(t.code);
+  const siteMeta = getSitePreviewMeta(t.code);
+  const isIndexable = !addMode && !initialError;
+  const pageTitle = isHome ? homeSeo.title : t.auth.loginTitle;
+  const seoOpts: SeoPageOptions = isIndexable
+    ? {
+        canonicalPath: '/',
+        indexable: true,
+        includeHreflang: true,
+        metaDescription: homeSeo.description,
+        keywords: homeSeo.keywords,
+        ogTitle: siteMeta.title,
+        ogDescription: siteMeta.description,
+        jsonLd: buildWebSiteJsonLd(t.code),
+      }
+    : {
+        indexable: false,
+        ogTitle: siteMeta.title,
+        ogDescription: siteMeta.description,
+      };
+
+  return layout(pageTitle, body, script, t, theme, seoOpts);
 }

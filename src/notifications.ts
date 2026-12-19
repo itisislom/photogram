@@ -101,6 +101,7 @@ export async function createNotification(
     type: NotificationType;
     postId?: number | null;
     commentId?: number | null;
+    storyId?: number | null;
     commentPreview?: string;
   },
 ): Promise<void> {
@@ -133,17 +134,25 @@ export async function createNotification(
         .bind(opts.userId, opts.actorId)
         .run();
     } else if (opts.type === 'story_like') {
-      const storyPreviewKey = normalizeNotificationPreview(opts.commentPreview);
-      await env.DB.prepare(
-        "DELETE FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'story_like' AND comment_preview = ?",
-      )
-        .bind(opts.userId, opts.actorId, storyPreviewKey)
-        .run();
+      if (opts.storyId) {
+        await env.DB.prepare(
+          "DELETE FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'story_like' AND story_id = ?",
+        )
+          .bind(opts.userId, opts.actorId, opts.storyId)
+          .run();
+      } else {
+        const storyPreviewKey = normalizeNotificationPreview(opts.commentPreview);
+        await env.DB.prepare(
+          "DELETE FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'story_like' AND comment_preview = ?",
+        )
+          .bind(opts.userId, opts.actorId, storyPreviewKey)
+          .run();
+      }
     }
 
     const preview = normalizeNotificationPreview(opts.commentPreview);
     const ins = await env.DB.prepare(
-      'INSERT INTO notifications (user_id, actor_id, type, post_id, comment_id, comment_preview, is_read) VALUES (?, ?, ?, ?, ?, ?, 0)',
+      'INSERT INTO notifications (user_id, actor_id, type, post_id, comment_id, story_id, comment_preview, is_read) VALUES (?, ?, ?, ?, ?, ?, ?, 0)',
     )
       .bind(
         opts.userId,
@@ -151,6 +160,7 @@ export async function createNotification(
         opts.type,
         opts.postId ?? null,
         opts.commentId ?? null,
+        opts.storyId ?? null,
         preview,
       )
       .run();
@@ -187,7 +197,7 @@ export async function createNotification(
 
     const isToggleNotif =
       opts.type === 'like' || opts.type === 'comment_like' || opts.type === 'follow' || opts.type === 'story_like';
-    const targetScope = opts.commentId || opts.postId || 0;
+    const targetScope = opts.commentId || opts.storyId || opts.postId || 0;
     const cooldownSec = isToggleNotif ? 600 : 5;
     const notifyAllowed = actor?.username
       ? await acquireCooldownAtomic(
@@ -277,6 +287,7 @@ export async function removeNotification(
     type: NotificationType;
     postId?: number | null;
     commentId?: number | null;
+    storyId?: number | null;
     commentPreview?: string;
   },
 ): Promise<void> {
@@ -300,12 +311,20 @@ export async function removeNotification(
         .bind(opts.userId, opts.actorId)
         .run();
     } else if (opts.type === 'story_like') {
-      const storyPreviewKey = normalizeNotificationPreview(opts.commentPreview);
-      await env.DB.prepare(
-        "DELETE FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'story_like' AND comment_preview = ?",
-      )
-        .bind(opts.userId, opts.actorId, storyPreviewKey)
-        .run();
+      if (opts.storyId) {
+        await env.DB.prepare(
+          "DELETE FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'story_like' AND story_id = ?",
+        )
+          .bind(opts.userId, opts.actorId, opts.storyId)
+          .run();
+      } else {
+        const storyPreviewKey = normalizeNotificationPreview(opts.commentPreview);
+        await env.DB.prepare(
+          "DELETE FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'story_like' AND comment_preview = ?",
+        )
+          .bind(opts.userId, opts.actorId, storyPreviewKey)
+          .run();
+      }
     } else if ((opts.type === 'comment' || opts.type === 'comment_reply') && opts.commentId) {
       await env.DB.prepare('DELETE FROM notifications WHERE comment_id = ?')
         .bind(opts.commentId)
@@ -334,6 +353,7 @@ export async function getUserNotifications(env: Env, userId: number): Promise<No
          n.actor_id,
          n.post_id,
          n.comment_id,
+         n.story_id,
          n.comment_preview,
          n.is_read,
          n.created_at,
@@ -343,11 +363,14 @@ export async function getUserNotifications(env: Env, userId: number): Promise<No
          u.is_verified AS actor_is_verified,
          p.image_key AS post_image_key,
          pu.username AS post_author_username,
+         st.image_key AS story_image_key,
+         st.expires_at AS story_expires_at,
          EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = n.actor_id) AS is_following_actor
        FROM notifications n
        JOIN users u ON u.id = n.actor_id
        LEFT JOIN posts p ON p.id = n.post_id
        LEFT JOIN users pu ON pu.id = p.user_id
+       LEFT JOIN stories st ON st.id = n.story_id
        WHERE n.user_id = ?
        ORDER BY n.created_at DESC, n.id DESC
        LIMIT 60`,
@@ -359,6 +382,7 @@ export async function getUserNotifications(env: Env, userId: number): Promise<No
         actor_id: number;
         post_id: number | null;
         comment_id?: number | null;
+        story_id?: number | null;
         comment_preview: string;
         is_read: number | boolean;
         created_at: string;
@@ -368,6 +392,8 @@ export async function getUserNotifications(env: Env, userId: number): Promise<No
         actor_is_verified?: number | boolean;
         post_image_key: string | null;
         post_author_username?: string | null;
+        story_image_key?: string | null;
+        story_expires_at?: string | null;
         is_following_actor: number | boolean;
       }>();
 
@@ -381,8 +407,11 @@ export async function getUserNotifications(env: Env, userId: number): Promise<No
       actor_is_verified: r.actor_is_verified,
       post_id: r.post_id !== null ? Number(r.post_id) : null,
       comment_id: r.comment_id !== null && r.comment_id !== undefined ? Number(r.comment_id) : null,
+      story_id: r.story_id !== null && r.story_id !== undefined ? Number(r.story_id) : null,
       post_image_key: r.post_image_key || '',
       post_author_username: r.post_author_username || '',
+      story_image_key: r.story_image_key || '',
+      story_expires_at: r.story_expires_at || null,
       comment_preview: normalizeNotificationPreview(r.comment_preview),
       is_read: Boolean(r.is_read),
       is_following_actor: Boolean(r.is_following_actor),

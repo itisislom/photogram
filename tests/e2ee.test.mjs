@@ -1096,7 +1096,13 @@ for (const lang of ['ru', 'en', 'uz', 'kz']) {
       scriptCount++;
       const attrs = m[1] || '';
       assert.ok(attrs.includes(`nonce="${nonce}"`), `Every <script> on ${route} must carry matching CSP nonce`);
-      if (m[2].trim()) new Function(m[2]);
+      if (m[2].trim()) {
+        if (/type=["']application\/ld\+json["']/i.test(attrs)) {
+          JSON.parse(m[2]);
+        } else {
+          new Function(m[2]);
+        }
+      }
     }
     assert.ok(scriptCount > 0, `Expected scripts on ${route}`);
     if (route === '/settings') {
