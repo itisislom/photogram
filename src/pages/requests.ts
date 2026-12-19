@@ -307,6 +307,7 @@ export function requestsPage(
     photoLabel: t.messages.photoLabel,
     voiceLabel: t.messages.voiceLabel,
     sharedPostPreview: t.share.sharedPostPreview,
+    sharedStoryPreview: t.share.sharedStoryPreview,
     e2eeNotForThisDevice: t.security.e2eeNotForThisDevice,
     e2eeDecryptFailed: t.messages.e2eeDecryptFailed,
     devicePendingBanner: t.security.devicePendingBanner,
@@ -362,6 +363,7 @@ export function requestsPage(
         if (p.voice) return st.voiceLabel || 'Voice';
         if (p.gifUrl) return 'GIF';
         if (p.sharedPost) return st.sharedPostPreview || 'Post';
+        if (p.sharedStory) return st.sharedStoryPreview || 'Story';
         if (p.media || imageKey) return st.photoLabel || 'Photo';
         return '';
       }

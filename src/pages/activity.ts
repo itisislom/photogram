@@ -101,6 +101,7 @@ export function activityPage(
       minutesShort: t.common.minutesShort,
       hoursShort: t.common.hoursShort,
       daysShort: t.common.daysShort,
+      gifLabel: t.gif.label,
     },
   };
 
@@ -584,6 +585,13 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     var list = document.createElement('div');
     list.className = 'activity-items-list';
 
+    function formatActivityCommentText(raw) {
+      var s = String(raw || '').trim();
+      if (!s) return '';
+      if (s === 'GIF' || s.indexOf('[gif:') === 0) return i18n.gifLabel || 'GIF';
+      return s;
+    }
+
     if (apiSec === 'comment_likes') {
       currentItems.forEach(function(item) {
         var row = document.createElement('div');
@@ -611,7 +619,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
         var textEl = document.createElement('div');
         textEl.className = 'activity-item-text';
-        textEl.textContent = item.content || '';
+        textEl.textContent = formatActivityCommentText(item.content);
         bodyCol.appendChild(textEl);
 
         var timeEl = document.createElement('div');
@@ -674,13 +682,13 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         if (item.parent_id && item.parent_content) {
           var quote = document.createElement('div');
           quote.className = 'activity-parent-quote';
-          quote.textContent = item.parent_content;
+          quote.textContent = formatActivityCommentText(item.parent_content);
           bodyCol.appendChild(quote);
         }
 
         var textEl = document.createElement('div');
         textEl.className = 'activity-item-text';
-        textEl.textContent = item.content || '';
+        textEl.textContent = formatActivityCommentText(item.content);
         bodyCol.appendChild(textEl);
 
         var timeEl = document.createElement('div');

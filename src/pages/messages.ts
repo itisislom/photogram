@@ -1,6 +1,6 @@
 import { ConversationItem, DirectMessage, MessageReaction, User } from '../types';
 import { ALLOWED_DM_REACTIONS } from '../messages';
-import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge } from './layout';
+import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, POST_MUSIC_MINI_ICON } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { SEND_COMMENT_ICON, REPLY_ARROW_ICON } from './commentsModal';
 import { GIF_BUTTON_ICON } from './gifPicker';
@@ -175,7 +175,7 @@ export function messagesPage(
 
           return `
           <a href="/messages/${encodeURIComponent(c.other_username)}" class="dm-conv-item ${isCurrent ? 'active' : ''} ${c.unread_count > 0 && !isCurrent ? 'unread' : ''}" data-conv-id="${c.id}" data-partner-id="${c.other_user_id}" data-partner-username="${escapeHtml(c.other_username)}" data-partner-display="${escapeHtml(c.other_display_name || c.other_username)}" data-partner-avatar="${escapeHtml(c.other_avatar_key || '')}" data-partner-verified="${c.other_is_verified ? '1' : '0'}" data-last-msg-id="${c.last_message_id || 0}" data-last-encrypted="${c.last_message_encrypted ? '1' : '0'}" data-last-mine="${c.last_message_sender_id === currentUser.id ? '1' : '0'}" data-last-read="${lastRead ? '1' : '0'}" data-last-edit-version="${c.last_message_edit_version || 0}">
-            <div class="dm-avatar">${avatarHtml}</div>
+            <div class="dm-avatar" data-story-user-id="${c.other_user_id}" data-story-username="${escapeHtml(c.other_username)}">${avatarHtml}</div>
             <div class="dm-conv-meta">
               <div class="dm-conv-top">
                 <span class="dm-conv-name">${escapeHtml(c.other_username)}${c.other_is_verified ? renderVerifiedBadge(13) : ''}</span>
@@ -302,7 +302,7 @@ export function messagesPage(
     <header class="dm-thread-header">
       <a href="/messages" class="dm-back-btn" id="dmThreadBackBtn" aria-label="${escapeHtml(t.post.back)}">${BACK_ICON}</a>
       <a href="/u/${encodeURIComponent(activePartner.username)}" class="dm-thread-partner" id="dmThreadPartnerLink">
-        <div class="dm-avatar dm-avatar-sm" id="dmThreadAvatar">${pAvatar}</div>
+        <div class="dm-avatar dm-avatar-sm" id="dmThreadAvatar" data-story-user-id="${activePartner.id}" data-story-username="${escapeHtml(activePartner.username)}">${pAvatar}</div>
         <div class="dm-thread-partner-info">
           <div class="dm-thread-username" id="dmThreadUsername">${escapeHtml(activePartner.username)}${activePartner.is_verified ? renderVerifiedBadge(13.5) : ''}</div>
           <div class="dm-thread-display${partnerOnline ? ' is-online' : ''}" id="dmThreadSubtitle" data-default-text="${escapeHtml(activePartner.display_name || activePartner.username)}">${escapeHtml(partnerOnline ? t.messages.online : t.messages.offline)}</div>
@@ -683,6 +683,17 @@ export function messagesPage(
     gifLabel: t.gif.label,
     sharedPostPreview: t.share.sharedPostPreview,
     sharedPostLabel: t.share.sharedPostLabel,
+    sharedStoryPreview: t.share.sharedStoryPreview,
+    sharedStoryLabel: t.share.sharedStoryLabel,
+    storyUnavailable: t.share.storyUnavailable,
+    musicMiniIcon: POST_MUSIC_MINI_ICON,
+    currentUserProfile: {
+      id: Number(currentUser.id) || 0,
+      username: currentUser.username || '',
+      displayName: currentUser.display_name || currentUser.username || '',
+      avatarKey: currentUser.avatar_key || '',
+      isVerified: Boolean(currentUser.is_verified),
+    },
     playVideoLabel: t.messages.playVideo,
     openOnYoutubeLabel: t.messages.openOnYoutube,
     verifiedBadgeSm: renderVerifiedBadge(12),
@@ -952,6 +963,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   };
 
   var state = ${clientState};
+  if (state.currentUserProfile && state.currentUserProfile.id) {
+    window.__pgCurrentUserProfile = state.currentUserProfile;
+  }
   var threadSubtitleEl = document.getElementById('dmThreadSubtitle');
   var seenEl = document.getElementById('dmSeenIndicator');
   var formEl = document.getElementById('dmComposeForm');
@@ -1652,6 +1666,12 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       preview = spAuthor
         ? String(state.sharedPostLabel || state.sharedPostPreview).replace('{username}', spAuthor)
         : state.sharedPostPreview;
+    } else if (row.getAttribute('data-msg-kind') === 'story') {
+      kind = 'story';
+      var stAuthor = row.getAttribute('data-shared-author') || '';
+      preview = stAuthor
+        ? String(state.sharedStoryLabel || state.sharedStoryPreview).replace('{username}', stAuthor)
+        : state.sharedStoryPreview;
     } else {
       var txtEl = row.querySelector('.dm-msg-text:not(.dm-msg-decrypt-err)');
       var rawTxt = txtEl ? (txtEl.getAttribute('data-raw-text') || txtEl.textContent || '').trim() : '';
@@ -1730,7 +1750,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         ? state.gifLabel
         : (replyMeta.kind === 'post'
           ? state.sharedPostPreview
-          : (replyMeta.kind === 'image' ? state.photoLabel : '')));
+          : (replyMeta.kind === 'story'
+            ? state.sharedStoryPreview
+            : (replyMeta.kind === 'image' ? state.photoLabel : ''))));
     previewEl.textContent = replyMeta.preview || fallbackLabel;
     if (authorLabel) btn.appendChild(authorEl);
     btn.appendChild(previewEl);
@@ -1762,7 +1784,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   async function startEditMode(msgId, row) {
     if (!msgId || !row || !inputEl) return;
     var startKind = row.getAttribute('data-msg-kind') || '';
-    if (startKind === 'voice' || startKind === 'post' || row.querySelector('.dm-voice-msg, .voice-bubble, .shared-post-bubble')) return;
+    if (startKind === 'voice' || startKind === 'post' || startKind === 'story' || row.querySelector('.dm-voice-msg, .voice-bubble, .shared-post-bubble, .shared-story-bubble')) return;
     cancelReplyMode();
     var currentText = '';
     var existingMedia = null;
@@ -2313,6 +2335,129 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     return card;
   }
 
+  function buildSharedStoryCardEl(ss, mediaMeta, imageKey, localMediaUrl) {
+    if (!ss || !ss.storyId || !ss.authorUsername) return null;
+    var author = String(ss.authorUsername).trim();
+    if (!author) return null;
+    var isExpired = Boolean(ss.expiresAt && Number(ss.expiresAt) > 0 && Date.now() >= Number(ss.expiresAt));
+    var hasSource = Boolean(localMediaUrl || (mediaMeta && imageKey) || (ss.imageKey && String(ss.imageKey).indexOf('stories/') === 0));
+
+    if (isExpired || !hasSource) {
+      var unavail = document.createElement('div');
+      unavail.className = 'dm-shared-story is-unavailable';
+      var uTitle = document.createElement('div');
+      uTitle.className = 'dm-shared-story-unavail-title';
+      uTitle.textContent = state.storyUnavailable;
+      var uSub = document.createElement('div');
+      uSub.className = 'dm-shared-story-unavail-sub';
+      uSub.textContent = '@' + author;
+      unavail.appendChild(uTitle);
+      unavail.appendChild(uSub);
+      return unavail;
+    }
+
+    var resolvedUrl = localMediaUrl || (ss.imageKey ? ('/media/' + encodeURIComponent(String(ss.imageKey))) : '');
+
+    var card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'dm-shared-story';
+    card.setAttribute('aria-label', String(state.sharedStoryLabel || state.sharedStoryPreview).replace('{username}', author));
+
+    var img = document.createElement('img');
+    img.className = 'dm-shared-story-img';
+    img.alt = author;
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    if (resolvedUrl) {
+      img.src = resolvedUrl;
+    } else if (e2eeClient && mediaMeta && imageKey) {
+      e2eeClient.decryptMediaToObjectUrl(imageKey, mediaMeta).then(function(objUrl) {
+        resolvedUrl = objUrl;
+        img.src = objUrl;
+        if (isPinnedToBottom || Date.now() < kbOpeningUntil) {
+          pinScrollBottomNow();
+        }
+      }).catch(function() {
+        card.classList.add('is-unavailable');
+        card.disabled = true;
+      });
+    }
+    card.appendChild(img);
+
+    var head = document.createElement('div');
+    head.className = 'dm-shared-story-head';
+
+    var av = document.createElement('span');
+    av.className = 'dm-shared-story-avatar';
+    var avKey = ss.authorAvatar ? String(ss.authorAvatar).trim() : '';
+    if (avKey && avKey.indexOf('avatars/') === 0 && avKey.indexOf('..') === -1 && avKey.indexOf('\\\\') === -1) {
+      var avImg = document.createElement('img');
+      avImg.src = '/media/' + encodeURIComponent(avKey);
+      avImg.alt = author;
+      avImg.loading = 'lazy';
+      av.appendChild(avImg);
+    } else {
+      var avSp = document.createElement('span');
+      avSp.textContent = (ss.authorDisplayName || author).charAt(0).toUpperCase();
+      av.appendChild(avSp);
+    }
+
+    var nameWrap = document.createElement('span');
+    nameWrap.className = 'dm-shared-story-author';
+    var nameText = document.createElement('span');
+    nameText.textContent = author;
+    nameWrap.appendChild(nameText);
+    if (ss.authorVerified && state.verifiedBadgeSm) {
+      var badge = document.createElement('span');
+      badge.innerHTML = state.verifiedBadgeSm;
+      nameWrap.appendChild(badge);
+    }
+
+    head.appendChild(av);
+    head.appendChild(nameWrap);
+    card.appendChild(head);
+
+    if (ss.music && ss.music.id) {
+      var mRow = document.createElement('div');
+      mRow.className = 'dm-shared-story-music';
+      var mIcon = document.createElement('span');
+      mIcon.className = 'dm-shared-story-music-icon';
+      mIcon.innerHTML = state.musicMiniIcon || '';
+      var mTxt = document.createElement('span');
+      mTxt.className = 'dm-shared-story-music-text';
+      mTxt.textContent = ss.music.artist ? (ss.music.artist + ' • ' + ss.music.title) : String(ss.music.title || '');
+      mRow.appendChild(mIcon);
+      mRow.appendChild(mTxt);
+      card.appendChild(mRow);
+    }
+
+    card.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (card.classList.contains('is-unavailable')) return;
+      if (ss.expiresAt && Date.now() >= Number(ss.expiresAt)) {
+        card.classList.add('is-unavailable');
+        return;
+      }
+      if (!resolvedUrl || typeof window.openStoryViewer !== 'function') return;
+      window.openStoryViewer([{
+        id: String(ss.storyId),
+        dataUrl: resolvedUrl,
+        createdAt: Number(ss.createdAt || Date.now()),
+        expiresAt: Number(ss.expiresAt || (Date.now() + 24 * 3600 * 1000)),
+        authorId: Number(ss.authorId || 0),
+        authorUsername: author,
+        authorDisplayName: String(ss.authorDisplayName || author),
+        authorAvatar: avKey,
+        authorVerified: Boolean(ss.authorVerified),
+        music: ss.music || null,
+        liked: false
+      }], 0);
+    });
+
+    return card;
+  }
+
   function buildLinkPreviewCardEl(preview) {
     if (!state.linkPreviewsEnabled) return null;
     if (!preview || typeof preview !== 'object') return null;
@@ -2421,11 +2566,12 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     while (bubble.firstChild) bubble.removeChild(bubble.firstChild);
     var isVoice = Boolean(payload && payload.media && payload.media.kind === 'voice' && (imageKey || localMediaUrl));
     var hasSharedPost = !isVoice && Boolean(payload && payload.sharedPost && payload.sharedPost.postId && payload.sharedPost.imageKey);
-    var gifUrl = (!isVoice && !hasSharedPost && payload && payload.gif && payload.gif.url && window.pgIsValidKlipyUrl && window.pgIsValidKlipyUrl(payload.gif.url))
+    var hasSharedStory = !isVoice && !hasSharedPost && Boolean(payload && payload.sharedStory && payload.sharedStory.storyId && payload.sharedStory.authorUsername);
+    var gifUrl = (!isVoice && !hasSharedPost && !hasSharedStory && payload && payload.gif && payload.gif.url && window.pgIsValidKlipyUrl && window.pgIsValidKlipyUrl(payload.gif.url))
       ? payload.gif.url
       : '';
     var hasGif = Boolean(gifUrl);
-    var hasImg = !isVoice && !hasSharedPost && !hasGif && Boolean((payload && payload.media && imageKey) || localMediaUrl);
+    var hasImg = !isVoice && !hasSharedPost && !hasSharedStory && !hasGif && Boolean((payload && payload.media && imageKey) || localMediaUrl);
     var hasText = Boolean(payload && payload.text);
     var replyQuoteEl = (payload && payload.reply) ? buildReplyQuoteEl(payload.reply) : null;
     var parentRow = bubble.closest ? bubble.closest('.dm-msg-row') : null;
@@ -2465,6 +2611,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       } else if (hasSharedPost) {
         parentRow.setAttribute('data-msg-kind', 'post');
         parentRow.setAttribute('data-shared-author', String(payload.sharedPost.authorUsername || ''));
+      } else if (hasSharedStory) {
+        parentRow.setAttribute('data-msg-kind', 'story');
+        parentRow.setAttribute('data-shared-author', String(payload.sharedStory.authorUsername || ''));
       } else {
         parentRow.removeAttribute('data-msg-kind');
         parentRow.removeAttribute('data-shared-author');
@@ -2485,6 +2634,25 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       return;
     }
     bubble.classList.remove('voice-bubble');
+    if (hasSharedStory) {
+      bubble.classList.remove('img-only');
+      bubble.classList.remove('shared-post-bubble');
+      bubble.classList.add('shared-story-bubble');
+      bubble.classList.toggle('has-note', Boolean(hasText || replyQuoteEl));
+      if (replyQuoteEl) bubble.appendChild(replyQuoteEl);
+      var ssCard = buildSharedStoryCardEl(payload.sharedStory, payload.media || null, imageKey, localMediaUrl);
+      if (ssCard) bubble.appendChild(ssCard);
+      if (hasText) {
+        var ssTxt = document.createElement('div');
+        ssTxt.className = 'dm-msg-text dm-shared-story-note';
+        renderMentionNodes(ssTxt, payload.text, { videoId: activeVideoId });
+        bubble.appendChild(ssTxt);
+      }
+      bubble.appendChild(timeEl);
+      return;
+    }
+    bubble.classList.remove('shared-story-bubble');
+    bubble.classList.remove('has-note');
     if (hasSharedPost) {
       bubble.classList.remove('img-only');
       bubble.classList.add('shared-post-bubble');
@@ -2751,9 +2919,10 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
             var isVoiceRow = lastRow.getAttribute('data-msg-kind') === 'voice';
             var isGifRow = lastRow.getAttribute('data-msg-kind') === 'gif';
             var isPostRow = lastRow.getAttribute('data-msg-kind') === 'post';
-            var hasImg = !isVoiceRow && !isGifRow && !isPostRow && Boolean(lastRow.querySelector('.dm-msg-img') || lastRow.getAttribute('data-image-key'));
+            var isStoryRow = lastRow.getAttribute('data-msg-kind') === 'story';
+            var hasImg = !isVoiceRow && !isGifRow && !isPostRow && !isStoryRow && Boolean(lastRow.querySelector('.dm-msg-img') || lastRow.getAttribute('data-image-key'));
             var isEnc = lastRow.getAttribute('data-encrypted') === '1';
-            previewEl.textContent = txt ? (prefix + txt) : (isVoiceRow ? (prefix + state.voiceLabel) : (isGifRow ? (prefix + state.gifLabel) : (isPostRow ? (prefix + state.sharedPostPreview) : (hasImg ? (prefix + state.photoLabel) : (isEnc ? (prefix + state.encryptedPreview) : '')))));
+            previewEl.textContent = txt ? (prefix + txt) : (isVoiceRow ? (prefix + state.voiceLabel) : (isGifRow ? (prefix + state.gifLabel) : (isPostRow ? (prefix + state.sharedPostPreview) : (isStoryRow ? (prefix + state.sharedStoryPreview) : (hasImg ? (prefix + state.photoLabel) : (isEnc ? (prefix + state.encryptedPreview) : ''))))));
           }
           var lastRowId = parseInt(lastRow.getAttribute('data-msg-id') || '0', 10);
           var lastRowMine = lastRow.classList.contains('mine');
@@ -2791,7 +2960,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         ? state.voiceLabel
         : (mediaKind === 'gif'
           ? state.gifLabel
-          : (mediaKind === 'post' ? state.sharedPostPreview : state.photoLabel));
+          : (mediaKind === 'post'
+            ? state.sharedPostPreview
+            : (mediaKind === 'story' ? state.sharedStoryPreview : state.photoLabel)));
       previewEl.textContent = plainText ? (prefix + plainText) : (hasImg ? (prefix + mediaLabel) : (prefix + state.encryptedPreview));
     }
     if (timeEl) timeEl.textContent = state.justNow;
@@ -2882,10 +3053,12 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
             ? state.voiceLabel
             : (payload.gif
               ? state.gifLabel
-              : (payload.sharedPost ? state.sharedPostPreview : state.photoLabel));
+              : (payload.sharedPost
+                ? state.sharedPostPreview
+                : (payload.sharedStory ? state.sharedStoryPreview : state.photoLabel)));
           previewEl.textContent = cleanTxt
             ? (prefix + cleanTxt)
-            : ((payload.media || payload.sharedPost || payload.gif) ? (prefix + mediaLabel) : (prefix + state.encryptedPreview));
+            : ((payload.media || payload.sharedPost || payload.sharedStory || payload.gif) ? (prefix + mediaLabel) : (prefix + state.encryptedPreview));
           item.setAttribute('data-preview-hydrated', verKey);
         }
       } while (needSidebarRehydrate);
@@ -5044,7 +5217,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (msgEditBtn) {
       var rowKindCtx = row.getAttribute('data-msg-kind') || '';
       var isVoiceRow = rowKindCtx === 'voice' || Boolean(row.querySelector('.dm-voice-msg, .voice-bubble'));
-      var isPostRow = rowKindCtx === 'post' || Boolean(row.querySelector('.shared-post-bubble'));
+      var isPostRow = rowKindCtx === 'post' || rowKindCtx === 'story' || Boolean(row.querySelector('.shared-post-bubble, .shared-story-bubble'));
       var canEditMsg = !isReqLocked && row.classList.contains('mine') && !isVoiceRow && !isPostRow && !row.querySelector('.dm-msg-decrypt-err');
       msgEditBtn.style.display = canEditMsg ? 'flex' : 'none';
     }
@@ -5241,7 +5414,23 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     document.addEventListener('keydown', onGlobalReactKeydown);
     window.addEventListener('resize', closeReactionPicker);
     if (scrollEl) scrollEl.addEventListener('scroll', closeReactionPicker, { passive: true });
-    extraCleanups.push(function() {
+    function onExternalDmSent(ev) {
+    var d = ev && ev.detail;
+    if (!d || !d.message) return;
+    var cid = Number(d.conversationId || d.message.conversation_id || 0);
+    var pld = d.payload || null;
+    if (cid > 0 && cid === Number(state.activeConversationId)) {
+      appendMessageIfNew(d.message, true, pld, d.localMediaUrl || '');
+    }
+    if (cid > 0) {
+      var mKind = (pld && pld.sharedStory) ? 'story' : ((pld && pld.sharedPost) ? 'post' : ((pld && pld.media && pld.media.kind) ? pld.media.kind : ''));
+      updateSidebarPreview(cid, state.currentUserId, pld ? (pld.text || '') : '', Boolean(pld && (pld.media || pld.sharedPost || pld.sharedStory)), mKind);
+    }
+  }
+  window.addEventListener('pg:dm-message-sent', onExternalDmSent);
+
+  extraCleanups.push(function() {
+    window.removeEventListener('pg:dm-message-sent', onExternalDmSent);
       clearMsgLongPressTimer();
       document.removeEventListener('pointerdown', onGlobalReactPointerDown, true);
       document.removeEventListener('keydown', onGlobalReactKeydown);
@@ -5320,7 +5509,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
     function isInteractiveMsgTarget(target) {
       if (!target || typeof target.closest !== 'function') return false;
-      return Boolean(target.closest('a, button, .dm-reaction-pill, .dm-mention-link, .dm-timecode-btn, .dm-lp-video-trigger, .dm-reply-quote, .dm-voice-play-btn, .dm-voice-wave, .dm-shared-post-card, .dm-msg-img-btn, .dm-load-older-btn'));
+      return Boolean(target.closest('a, button, .dm-reaction-pill, .dm-mention-link, .dm-timecode-btn, .dm-lp-video-trigger, .dm-reply-quote, .dm-voice-play-btn, .dm-voice-wave, .dm-shared-post-card, .dm-shared-story, .dm-msg-img-btn, .dm-load-older-btn'));
     }
 
     function triggerQuickHeartReaction(row) {
@@ -5649,7 +5838,23 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       }
     }
     document.addEventListener('keydown', onVideoKeydown);
-    extraCleanups.push(function() {
+    function onExternalDmSent(ev) {
+    var d = ev && ev.detail;
+    if (!d || !d.message) return;
+    var cid = Number(d.conversationId || d.message.conversation_id || 0);
+    var pld = d.payload || null;
+    if (cid > 0 && cid === Number(state.activeConversationId)) {
+      appendMessageIfNew(d.message, true, pld, d.localMediaUrl || '');
+    }
+    if (cid > 0) {
+      var mKind = (pld && pld.sharedStory) ? 'story' : ((pld && pld.sharedPost) ? 'post' : ((pld && pld.media && pld.media.kind) ? pld.media.kind : ''));
+      updateSidebarPreview(cid, state.currentUserId, pld ? (pld.text || '') : '', Boolean(pld && (pld.media || pld.sharedPost || pld.sharedStory)), mKind);
+    }
+  }
+  window.addEventListener('pg:dm-message-sent', onExternalDmSent);
+
+  extraCleanups.push(function() {
+    window.removeEventListener('pg:dm-message-sent', onExternalDmSent);
       document.removeEventListener('keydown', onVideoKeydown);
       if (videoIframe) videoIframe.setAttribute('src', 'about:blank');
     });
@@ -5752,7 +5957,23 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       }
     }
     document.addEventListener('keydown', onLightboxKeydown);
-    extraCleanups.push(function() {
+    function onExternalDmSent(ev) {
+    var d = ev && ev.detail;
+    if (!d || !d.message) return;
+    var cid = Number(d.conversationId || d.message.conversation_id || 0);
+    var pld = d.payload || null;
+    if (cid > 0 && cid === Number(state.activeConversationId)) {
+      appendMessageIfNew(d.message, true, pld, d.localMediaUrl || '');
+    }
+    if (cid > 0) {
+      var mKind = (pld && pld.sharedStory) ? 'story' : ((pld && pld.sharedPost) ? 'post' : ((pld && pld.media && pld.media.kind) ? pld.media.kind : ''));
+      updateSidebarPreview(cid, state.currentUserId, pld ? (pld.text || '') : '', Boolean(pld && (pld.media || pld.sharedPost || pld.sharedStory)), mKind);
+    }
+  }
+  window.addEventListener('pg:dm-message-sent', onExternalDmSent);
+
+  extraCleanups.push(function() {
+    window.removeEventListener('pg:dm-message-sent', onExternalDmSent);
       clearDmLightboxHold();
       document.removeEventListener('keydown', onLightboxKeydown);
     });
@@ -6115,7 +6336,23 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     document.addEventListener('pointerdown', onGlobalPointerDown, true);
     document.addEventListener('keydown', onGlobalCtxKeydown);
     window.addEventListener('resize', closeConvCtxMenu);
-    extraCleanups.push(function() {
+    function onExternalDmSent(ev) {
+    var d = ev && ev.detail;
+    if (!d || !d.message) return;
+    var cid = Number(d.conversationId || d.message.conversation_id || 0);
+    var pld = d.payload || null;
+    if (cid > 0 && cid === Number(state.activeConversationId)) {
+      appendMessageIfNew(d.message, true, pld, d.localMediaUrl || '');
+    }
+    if (cid > 0) {
+      var mKind = (pld && pld.sharedStory) ? 'story' : ((pld && pld.sharedPost) ? 'post' : ((pld && pld.media && pld.media.kind) ? pld.media.kind : ''));
+      updateSidebarPreview(cid, state.currentUserId, pld ? (pld.text || '') : '', Boolean(pld && (pld.media || pld.sharedPost || pld.sharedStory)), mKind);
+    }
+  }
+  window.addEventListener('pg:dm-message-sent', onExternalDmSent);
+
+  extraCleanups.push(function() {
+    window.removeEventListener('pg:dm-message-sent', onExternalDmSent);
       clearLongPressTimer();
       document.removeEventListener('pointerdown', onGlobalPointerDown, true);
       document.removeEventListener('keydown', onGlobalCtxKeydown);
@@ -6465,8 +6702,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
               state.activeConversationId,
               m.sender_id,
               dec ? dec.text : (m.is_encrypted ? '' : m.body),
-              dec ? Boolean(dec.media || dec.sharedPost || dec.gif) : Boolean(m.image_key),
-              dec && dec.gif ? 'gif' : (dec && dec.sharedPost ? 'post' : (dec && dec.media && dec.media.kind ? dec.media.kind : ''))
+              dec ? Boolean(dec.media || dec.sharedPost || dec.sharedStory || dec.gif) : Boolean(m.image_key),
+              dec && dec.gif ? 'gif' : (dec && dec.sharedPost ? 'post' : (dec && dec.sharedStory ? 'story' : (dec && dec.media && dec.media.kind ? dec.media.kind : '')))
             );
           }
         }
@@ -7186,8 +7423,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
             };
           }
           var cleanTxt = cleanPreviewText(dec ? dec.text : (m.is_encrypted ? '' : (m.body || '')));
-          var hasImg = dec ? Boolean(dec.media || dec.sharedPost || dec.gif) : Boolean(m.image_key);
-          var mKind = (dec && dec.gif) ? 'gif' : ((dec && dec.sharedPost) ? 'post' : ((dec && dec.media && dec.media.kind) ? dec.media.kind : ''));
+          var hasImg = dec ? Boolean(dec.media || dec.sharedPost || dec.sharedStory || dec.gif) : Boolean(m.image_key);
+          var mKind = (dec && dec.gif) ? 'gif' : ((dec && dec.sharedPost) ? 'post' : ((dec && dec.sharedStory) ? 'story' : ((dec && dec.media && dec.media.kind) ? dec.media.kind : '')));
           updateSidebarPreview(mConvId, m.sender_id, cleanTxt, hasImg, mKind);
           if (dec || !m.is_encrypted) {
             item.setAttribute('data-preview-hydrated', Number(m.id) + ':' + Number(m.edit_version || 0));
@@ -7299,6 +7536,11 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         var avSpan = document.createElement('span');
         avSpan.textContent = String(partner.displayName || partner.username || '?').charAt(0).toUpperCase();
         dmThreadAvatarEl.appendChild(avSpan);
+      }
+      dmThreadAvatarEl.setAttribute('data-story-user-id', String(partner.partnerId || ''));
+      dmThreadAvatarEl.setAttribute('data-story-username', String(partner.username || ''));
+      if (window.pgStories && window.pgStories.hydrateRings) {
+        window.pgStories.hydrateRings(dmThreadAvatarEl.parentNode || document);
       }
     }
     if (dmThreadUsernameEl) {
@@ -7656,7 +7898,23 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     return false;
   };
 
+  function onExternalDmSent(ev) {
+    var d = ev && ev.detail;
+    if (!d || !d.message) return;
+    var cid = Number(d.conversationId || d.message.conversation_id || 0);
+    var pld = d.payload || null;
+    if (cid > 0 && cid === Number(state.activeConversationId)) {
+      appendMessageIfNew(d.message, true, pld, d.localMediaUrl || '');
+    }
+    if (cid > 0) {
+      var mKind = (pld && pld.sharedStory) ? 'story' : ((pld && pld.sharedPost) ? 'post' : ((pld && pld.media && pld.media.kind) ? pld.media.kind : ''));
+      updateSidebarPreview(cid, state.currentUserId, pld ? (pld.text || '') : '', Boolean(pld && (pld.media || pld.sharedPost || pld.sharedStory)), mKind);
+    }
+  }
+  window.addEventListener('pg:dm-message-sent', onExternalDmSent);
+
   extraCleanups.push(function() {
+    window.removeEventListener('pg:dm-message-sent', onExternalDmSent);
     stopSafetyQrScanner();
     threadFragCache = {};
     window.__pgHandleDmPopstate = null;

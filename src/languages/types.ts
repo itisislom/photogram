@@ -368,6 +368,10 @@ export interface Translations {
     repliedYourComment: string;
     startedFollowingYou: string;
     mentionedYou: string;
+    likedYourStorySingle: string;
+    likedYourStoryPlural: string;
+    andWord: string;
+    andOthersWord: string;
     pushDmSingle: string;
     pushDmMany: (count: number) => string;
     pushDmAttachment: string;
@@ -475,6 +479,9 @@ export interface Translations {
     goToMessages: string;
     sharedPostPreview: string;
     sharedPostLabel: string;
+    sharedStoryPreview: string;
+    sharedStoryLabel: string;
+    storyUnavailable: string;
     partnerNotReady: string;
   };
 
@@ -674,5 +681,31 @@ export interface Translations {
     loadError: string;
     loading: string;
     label: string;
+  };
+  stories: {
+    yourStory: string;
+    addStoryAria: string;
+    viewStoryAria: string;
+    openGallery: string;
+    publishTitle: string;
+    publishBtn: string;
+    resetAdjust: string;
+    sendMessagePlaceholder: string;
+    likeAria: string;
+    shareAria: string;
+    moreAria: string;
+    deleteStory: string;
+    deleteStoryConfirm: string;
+    noPhotoSelected: string;
+    choosePhotoBtn: string;
+    addMusic: string;
+    addText: string;
+    textPlaceholder: string;
+    textDone: string;
+    textStyle: string;
+    removeMusic: string;
+    viewersTitle: string;
+    noViewersYet: string;
+    viewersAria: string;
   };
 }

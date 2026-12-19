@@ -2,7 +2,7 @@ import { FeedPost, User } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav } from './nav';
 import { COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
-import { SHARE_ICON, renderShareSheetHtml, renderShareSheetScript } from './share';
+import { SHARE_ICON } from './share';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { formatLocalizedFullDate, formatLocalizedShortDate, getClientDateFormat, formatCompactCount } from '../languages';
@@ -13,6 +13,7 @@ const HEART_BURST_ICON = `<svg viewBox="0 0 24 24" width="80" height="80" fill="
 const CAMERA_ICON = `<svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#B0B0B0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
 const CAROUSEL_PREV_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`;
 const CAROUSEL_NEXT_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
+const STORY_PLUS_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
 
 function parseDateSafe(dateStr: string): Date {
   if (!dateStr) return new Date();
@@ -176,7 +177,23 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
   </article>`;
 }
 
-export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], currentUser: User, t: Translations = ru, theme?: string, isAdmin: boolean = false, canAdminEdit: boolean = false): string {
+export interface FeedFollowedUser {
+  id: number;
+  username: string;
+  displayName: string;
+  avatarKey: string;
+  isVerified: boolean;
+}
+
+export function feedPage(
+  feedInput: PersonalizedFeedResult | FeedPost[],
+  currentUser: User,
+  t: Translations = ru,
+  theme?: string,
+  isAdmin: boolean = false,
+  canAdminEdit: boolean = false,
+  followedUsers: FeedFollowedUser[] = [],
+): string {
   let followedPosts: FeedPost[] = [];
   let suggestedPosts: FeedPost[] = [];
   let allCaughtUp = false;
@@ -237,9 +254,28 @@ export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], current
     </div>`
     : '';
 
+  const ownInitial = (currentUser.display_name || currentUser.username || '?').charAt(0).toUpperCase();
+  const ownAvatarHtml = currentUser.avatar_key
+    ? `<img src="/media/${encodeURIComponent(currentUser.avatar_key)}" alt="${escapeHtml(currentUser.username)}">`
+    : `<span>${escapeHtml(ownInitial)}</span>`;
+  const storiesTrayHtml = `
+    <section class="stories-tray" id="storiesTray" aria-label="${escapeHtml(t.stories.publishTitle)}">
+      <div class="story-tray-item story-tray-own" id="ownStoryTrayItem">
+        <div class="story-ring-wrap" id="ownStoryRingWrap">
+          <button type="button" class="story-avatar-btn" id="ownStoryAvatarBtn" aria-label="${escapeHtml(t.stories.addStoryAria)}">
+            <span class="story-avatar-inner">${ownAvatarHtml}</span>
+          </button>
+          <a href="/publishmenu?mode=story" class="story-add-badge" id="ownStoryAddBtn" aria-label="${escapeHtml(t.stories.addStoryAria)}" title="${escapeHtml(t.stories.addStoryAria)}">${STORY_PLUS_ICON}</a>
+        </div>
+        <span class="story-tray-label">${escapeHtml(t.stories.yourStory)}</span>
+      </div>
+      <div class="stories-tray-followed" id="followedStoriesTray"></div>
+    </section>`;
+
   const feedContentHtml = hasAnyPosts
     ? `
     <div class="feed-container" id="feedContainer">
+      ${storiesTrayHtml}
       ${followedPosts.map(p => renderFeedPostCard(p, t, false, isAdmin, currentUser.id, canAdminEdit)).join('')}
       ${caughtUpBannerHtml}
       ${whoToFollowHtml}
@@ -248,6 +284,7 @@ export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], current
     </div>`
     : `
     <div class="feed-container" id="feedContainer">
+      ${storiesTrayHtml}
       <div class="feed-empty-card">
         ${CAMERA_ICON}
         <h3>${escapeHtml(t.feed.noPosts)}</h3>
@@ -273,7 +310,6 @@ export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], current
 
   ${renderBottomNav('feed', t)}
   ${renderCommentsSheetHtml(t)}
-  ${renderShareSheetHtml(t)}
 </div>`;
 
   const clientI18n = safeJsonForScript({
@@ -302,6 +338,9 @@ export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], current
     daysShort: t.common.daysShort,
     dateFmt: getClientDateFormat(t.code),
     currentUserId: Number(currentUser.id) || 0,
+    followedUsers: followedUsers.filter((u) => u && u.id > 0 && u.id !== Number(currentUser.id)),
+    viewStoryAria: t.stories.viewStoryAria,
+    addStoryAria: t.stories.addStoryAria,
     isAdmin: Boolean(isAdmin),
     nextCursor: initialNextCursor,
     hasMore: initialHasMore
@@ -309,7 +348,6 @@ export function feedPage(feedInput: PersonalizedFeedResult | FeedPost[], current
 
   const script = `
 ${renderCommentsSheetScript(t)}
-${renderShareSheetScript(currentUser.id, t)}
 
 (function() {
   var i18n = ${clientI18n};
@@ -782,6 +820,9 @@ ${renderShareSheetScript(currentUser.id, t)}
                   if (nowFollowing) b.classList.add('following');
                   else b.classList.remove('following');
                 });
+                if (typeof window.__pgOnFeedFollowChanged === 'function') {
+                  window.__pgOnFeedFollowChanged(targetId, uname, nowFollowing);
+                }
               }
             });
           }).catch(function() {}).finally(function() {
@@ -1122,6 +1163,370 @@ ${renderShareSheetScript(currentUser.id, t)}
       });
     }
   }
+
+  (function initFeedStories() {
+    var ringWrap = document.getElementById('ownStoryRingWrap');
+    var avatarBtn = document.getElementById('ownStoryAvatarBtn');
+    var addBtn = document.getElementById('ownStoryAddBtn');
+    var followedTray = document.getElementById('followedStoriesTray');
+    window.__pgStoriesCurrentUserId = Number(i18n.currentUserId || 0);
+    window.__pgCurrentUserProfile = ${safeJsonForScript({
+      id: Number(currentUser.id) || 0,
+      username: currentUser.username || '',
+      displayName: currentUser.display_name || currentUser.username || '',
+      avatarKey: currentUser.avatar_key || '',
+      isVerified: Boolean(currentUser.is_verified),
+    })};
+    if (!ringWrap || !avatarBtn) return;
+
+    var followedById = {};
+    var followedByUsername = {};
+    (Array.isArray(i18n.followedUsers) ? i18n.followedUsers : []).forEach(function(fu) {
+      if (!fu || !fu.id || Number(fu.id) === Number(i18n.currentUserId || 0)) return;
+      followedById[String(fu.id)] = fu;
+      if (fu.username) followedByUsername[String(fu.username).toLowerCase()] = fu;
+    });
+
+    async function renderFollowedStoriesTray() {
+      if (!followedTray || !window.pgStories || typeof window.pgStories.loadAll !== 'function') return;
+      try {
+        var map = await window.pgStories.loadAll();
+        var byUid = (map && map.byUserId) ? map.byUserId : {};
+        var byUname = (map && map.byUsername) ? map.byUsername : {};
+        var entries = [];
+        var seenUsers = {};
+        Object.keys(followedById).forEach(function(fid) {
+          var fu = followedById[fid];
+          if (!fu || seenUsers[fid]) return;
+          var list = byUid[fid] || (fu.username ? byUname[String(fu.username).toLowerCase()] : null);
+          if (!Array.isArray(list) || list.length === 0) return;
+          seenUsers[fid] = true;
+          var latestTs = 0;
+          for (var i = 0; i < list.length; i++) {
+            var cr = Number(list[i] && list[i].createdAt || 0);
+            if (cr > latestTs) latestTs = cr;
+          }
+          var allSeen = typeof window.pgStories.isAllSeen === 'function' ? window.pgStories.isAllSeen(list) : false;
+          entries.push({
+            user: fu,
+            stories: list,
+            allSeen: allSeen,
+            latestTs: latestTs
+          });
+        });
+
+        entries.sort(function(a, b) {
+          if (a.allSeen !== b.allSeen) return a.allSeen ? 1 : -1;
+          return b.latestTs - a.latestTs;
+        });
+
+        followedTray.textContent = '';
+        for (var ei = 0; ei < entries.length; ei++) {
+          var ent = entries[ei];
+          var fuItem = ent.user;
+          var st0 = ent.stories[0] || {};
+          var uname = String(fuItem.username || st0.authorUsername || '');
+          var dname = String(fuItem.displayName || st0.authorDisplayName || uname);
+          var avKey = String(fuItem.avatarKey || st0.authorAvatar || '');
+
+          var itemEl = document.createElement('div');
+          itemEl.className = 'story-tray-item';
+          itemEl.setAttribute('data-story-tray-uid', String(fuItem.id));
+
+          var ringEl = document.createElement('div');
+          ringEl.className = 'story-ring-wrap has-story' + (ent.allSeen ? ' is-seen' : '');
+
+          var btnEl = document.createElement('button');
+          btnEl.type = 'button';
+          btnEl.className = 'story-avatar-btn';
+          btnEl.setAttribute('aria-label', uname);
+
+          var innerEl = document.createElement('span');
+          innerEl.className = 'story-avatar-inner';
+          if (avKey && avKey.indexOf('avatars/') === 0 && avKey.indexOf('..') === -1 && avKey.indexOf('\\\\') === -1) {
+            var avImg = document.createElement('img');
+            avImg.src = '/media/' + encodeURIComponent(avKey);
+            avImg.alt = uname;
+            avImg.loading = 'lazy';
+            innerEl.appendChild(avImg);
+          } else {
+            var avSp = document.createElement('span');
+            avSp.textContent = (dname || uname || '?').charAt(0).toUpperCase();
+            innerEl.appendChild(avSp);
+          }
+
+          btnEl.appendChild(innerEl);
+          ringEl.appendChild(btnEl);
+
+          var lblEl = document.createElement('span');
+          lblEl.className = 'story-tray-label';
+          lblEl.textContent = uname;
+
+          itemEl.appendChild(ringEl);
+          itemEl.appendChild(lblEl);
+
+          (function(targetUid, targetUname) {
+            btnEl.addEventListener('click', function() {
+              if (window.pgStories && typeof window.pgStories.openForUser === 'function') {
+                window.pgStories.openForUser(String(targetUid), targetUname);
+              }
+            });
+          })(fuItem.id, uname);
+
+          followedTray.appendChild(itemEl);
+        }
+      } catch (e) {}
+    }
+
+    window.__pgOnFeedFollowChanged = function(targetId, targetUsername, nowFollowing) {
+      var sid = String(targetId || '');
+      if (!sid || Number(sid) === Number(i18n.currentUserId || 0)) return;
+      if (nowFollowing) {
+        if (!followedById[sid]) {
+          followedById[sid] = {
+            id: Number(sid),
+            username: String(targetUsername || ''),
+            displayName: String(targetUsername || ''),
+            avatarKey: '',
+            isVerified: false
+          };
+        }
+        if (targetUsername) followedByUsername[String(targetUsername).toLowerCase()] = followedById[sid];
+      } else {
+        var prev = followedById[sid];
+        delete followedById[sid];
+        if (prev && prev.username) delete followedByUsername[String(prev.username).toLowerCase()];
+        if (targetUsername) delete followedByUsername[String(targetUsername).toLowerCase()];
+      }
+      renderFollowedStoriesTray();
+    };
+
+    var ownStories = [];
+    window.__pgOnOwnStoriesChanged = function(uid, remaining) {
+      if (Number(uid) === Number(i18n.currentUserId || 0)) {
+        ownStories = Array.isArray(remaining) ? remaining : [];
+        syncOwnStoryRing(true);
+      }
+    };
+
+    function openStoriesDb() {
+      return new Promise(function(resolve, reject) {
+        if (typeof indexedDB === 'undefined') return reject(new Error('no_idb'));
+        var req = indexedDB.open('pg_stories_front', 1);
+        req.onupgradeneeded = function() {
+          var db = req.result;
+          if (!db.objectStoreNames.contains('draft')) db.createObjectStore('draft');
+          if (!db.objectStoreNames.contains('thumb')) db.createObjectStore('thumb');
+          if (!db.objectStoreNames.contains('published')) db.createObjectStore('published');
+        };
+        req.onsuccess = function() { resolve(req.result); };
+        req.onerror = function() { reject(req.error || new Error('idb_err')); };
+      });
+    }
+
+    async function readOwnStories() {
+      try {
+        var db = await openStoriesDb();
+        var key = 'u_' + String(i18n.currentUserId || 0);
+        var list = await new Promise(function(resolve) {
+          var tx = db.transaction('published', 'readonly');
+          var r = tx.objectStore('published').get(key);
+          r.onsuccess = function() {
+            try { db.close(); } catch (e) {}
+            resolve(Array.isArray(r.result) ? r.result : []);
+          };
+          r.onerror = function() {
+            try { db.close(); } catch (e) {}
+            resolve([]);
+          };
+        });
+        var now = Date.now();
+        var ttlMs = 24 * 60 * 60 * 1000;
+        var fresh = list.filter(function(it) {
+          if (!it || !it.dataUrl) return false;
+          var cr = Number(it.createdAt || 0);
+          var exp = Number(it.expiresAt || (cr + ttlMs));
+          return cr > 0 && now < exp && (now - cr) < ttlMs;
+        });
+        if (fresh.length !== list.length) {
+          persistOwnStories(fresh);
+        }
+        return fresh;
+      } catch (e) {
+        return [];
+      }
+    }
+
+    async function persistOwnStories(list) {
+      try {
+        var db = await openStoriesDb();
+        var key = 'u_' + String(i18n.currentUserId || 0);
+        await new Promise(function(resolve) {
+          var tx = db.transaction('published', 'readwrite');
+          tx.objectStore('published').put(list, key);
+          tx.oncomplete = function() { try { db.close(); } catch (e) {} resolve(); };
+          tx.onerror = function() { try { db.close(); } catch (e) {} resolve(); };
+        });
+      } catch (e) {}
+    }
+
+    function syncOwnStoryRing(showRing) {
+      var now = Date.now();
+      var ttlMs = 24 * 60 * 60 * 1000;
+      ownStories = ownStories.filter(function(it) {
+        if (!it || !it.dataUrl) return false;
+        var cr = Number(it.createdAt || 0);
+        var exp = Number(it.expiresAt || (cr + ttlMs));
+        return cr > 0 && now < exp && (now - cr) < ttlMs;
+      });
+      var hasAny = showRing && ownStories.length > 0;
+      var allSeen = hasAny && window.pgStories && typeof window.pgStories.isAllSeen === 'function'
+        ? window.pgStories.isAllSeen(ownStories)
+        : false;
+      ringWrap.classList.toggle('has-story', hasAny);
+      ringWrap.classList.toggle('is-seen', allSeen);
+      avatarBtn.setAttribute('aria-label', hasAny ? (i18n.viewStoryAria || '') : (i18n.addStoryAria || ''));
+    }
+
+    var onStorySeenUpdated = function() {
+      if (!ringWrap || !document.body.contains(ringWrap)) {
+        window.removeEventListener('pg:story-seen-updated', onStorySeenUpdated);
+        return;
+      }
+      syncOwnStoryRing(true);
+      renderFollowedStoriesTray();
+    };
+    window.addEventListener('pg:story-seen-updated', onStorySeenUpdated);
+
+    function consumePendingPublishAnim() {
+      var payload = null;
+      if (window.__pgPendingStoryAnim) {
+        payload = window.__pgPendingStoryAnim;
+        window.__pgPendingStoryAnim = null;
+      }
+      try {
+        var raw = sessionStorage.getItem('pg_story_publish_anim');
+        sessionStorage.removeItem('pg_story_publish_anim');
+        if (!payload && raw) payload = JSON.parse(raw);
+      } catch (e) {}
+      if (!payload || !payload.ts || (Date.now() - Number(payload.ts)) > 10000) return null;
+      return payload;
+    }
+
+    function runPublishFlyAnimation(anim, onDone) {
+      var targetRect = avatarBtn.getBoundingClientRect();
+      if (!targetRect || targetRect.width < 10) {
+        if (onDone) onDone();
+        return;
+      }
+      var vw = window.innerWidth || 360;
+      var vh = window.innerHeight || 640;
+      var startRect = anim.rect && anim.rect.width > 40 && anim.rect.height > 40
+        ? anim.rect
+        : { left: Math.round((vw - Math.min(vw, vh * 9 / 16)) / 2), top: 0, width: Math.round(Math.min(vw, vh * 9 / 16)), height: vh };
+
+      var ghost = document.createElement('div');
+      ghost.className = 'story-fly-ghost';
+      ghost.style.left = startRect.left + 'px';
+      ghost.style.top = startRect.top + 'px';
+      ghost.style.width = startRect.width + 'px';
+      ghost.style.height = startRect.height + 'px';
+      ghost.style.borderRadius = '16px';
+      ghost.style.opacity = '1';
+      if (anim.dataUrl) {
+        var gImg = document.createElement('img');
+        gImg.src = anim.dataUrl;
+        gImg.alt = '';
+        ghost.appendChild(gImg);
+      }
+      document.body.appendChild(ghost);
+      void ghost.offsetWidth;
+
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          var size = Math.round(Math.min(targetRect.width, targetRect.height));
+          var endLeft = Math.round(targetRect.left + (targetRect.width - size) / 2);
+          var endTop = Math.round(targetRect.top + (targetRect.height - size) / 2);
+          ghost.classList.add('is-flying');
+          ghost.style.left = endLeft + 'px';
+          ghost.style.top = endTop + 'px';
+          ghost.style.width = size + 'px';
+          ghost.style.height = size + 'px';
+          ghost.style.borderRadius = '50%';
+          ghost.style.opacity = '0';
+        });
+      });
+
+      setTimeout(function() {
+        if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+        if (onDone) onDone();
+      }, 600);
+    }
+
+    function openStoryCamera() {
+      if (window.spaNavigate) window.spaNavigate('/publishmenu?mode=story');
+      else window.location.href = '/publishmenu?mode=story';
+    }
+
+    avatarBtn.addEventListener('click', function() {
+      syncOwnStoryRing(true);
+      if (ownStories.length > 0 && window.openStoryViewer) {
+        var startIdx = window.pgStories && typeof window.pgStories.firstUnseenIndex === 'function'
+          ? window.pgStories.firstUnseenIndex(ownStories)
+          : 0;
+        window.openStoryViewer(ownStories, startIdx, {
+          onDelete: function(_deletedId, remaining) {
+            ownStories = remaining;
+            persistOwnStories(ownStories).then(function() {
+              if (window.pgStories && window.pgStories.hydrateRings) {
+                window.pgStories.hydrateRings(document);
+              }
+            });
+            syncOwnStoryRing(true);
+          },
+          onToggleLike: function(storyId, liked) {
+            for (var si = 0; si < ownStories.length; si++) {
+              if (ownStories[si].id === storyId) {
+                ownStories[si].liked = Boolean(liked);
+                break;
+              }
+            }
+            persistOwnStories(ownStories);
+          }
+        });
+      } else {
+        openStoryCamera();
+      }
+    });
+
+    if (addBtn) {
+      addBtn.addEventListener('click', function(e) {
+        e.stopPropagation();
+      });
+    }
+
+    readOwnStories().then(function(list) {
+      ownStories = list;
+      var anim = consumePendingPublishAnim();
+      if (anim && ownStories.length > 0) {
+        if (!anim.dataUrl) {
+          anim.dataUrl = ownStories[ownStories.length - 1].dataUrl || '';
+        }
+        syncOwnStoryRing(false);
+        runPublishFlyAnimation(anim, function() {
+          ringWrap.classList.add('story-ring-pop');
+          syncOwnStoryRing(true);
+          if (window.pgStories && window.pgStories.hydrateRings) {
+            window.pgStories.hydrateRings(document);
+          }
+          setTimeout(function() { ringWrap.classList.remove('story-ring-pop'); }, 350);
+        });
+      } else {
+        syncOwnStoryRing(true);
+      }
+      renderFollowedStoriesTray();
+    });
+  })();
 })();
 `;
 

@@ -1,6 +1,9 @@
 import { Translations, ru, renderLangScript, getSitePreviewMeta } from '../languages';
 import { renderLikeListHtml, renderLikeListScript } from './likelist';
 import { renderGifPickerHtml, renderGifPickerScript } from './gifPicker';
+import { renderStoryViewerHtml, renderStoryViewerScript } from './storyViewer';
+import { renderStoryViewerListHtml, renderStoryViewerListScript } from './storyViewerList';
+import { renderShareSheetHtml, renderShareSheetScript } from './share';
 
 export function esc(str: any): string {
   if (str === null || str === undefined) return '';
@@ -39,7 +42,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261218-v72';
+export const APP_STYLE_VERSION = '20261220-v84';
 
 let activeCspNonce = '';
 
@@ -240,6 +243,9 @@ ${body}
 
 ${renderLikeListHtml(t)}
 ${renderGifPickerHtml(t)}
+${renderStoryViewerHtml(t)}
+${renderStoryViewerListHtml(t)}
+${renderShareSheetHtml(t)}
 
 <div class="app-bottom-toast notranslate" id="appBottomToast" role="status" aria-live="polite" translate="no"></div>
 
@@ -1366,6 +1372,7 @@ window.openAvatarCropModal = function(file, opts) {
     resetInteractionState();
     img.src = src;
     isOpen = true;
+    window.__pgAvatarZoomOpenedAt = Date.now();
     ignoreClickUntil = Date.now() + 360;
     overlay.classList.add('visible');
     overlay.setAttribute('aria-hidden', 'false');
@@ -3040,6 +3047,9 @@ window.showAppConfirm = function(opts) {
 
 ${renderLikeListScript(t)}
 ${renderGifPickerScript(t)}
+${renderStoryViewerScript(t)}
+${renderStoryViewerListScript(t)}
+${renderShareSheetScript(0, t)}
 
   window.updateUnreadMessagesBadge = function(count) {
     var n = Number(count) || 0;
@@ -4888,8 +4898,12 @@ ${trustedScriptOpen()}
     if (window.__pgPostModalCleanup) {
       try { window.__pgPostModalCleanup(); } catch (e) {}
     }
+    if (window.closeStoryViewer) {
+      try { window.closeStoryViewer(); } catch (e) {}
+    }
     var ids = [
       'viewPostModal',
+      'storyViewerModal',
       'picsModal',
       'chooseMusicModal',
       'avatarCropModal',
@@ -4965,6 +4979,9 @@ ${trustedScriptOpen()}
     } finally {
       document.addEventListener = origDocAdd;
       window.addEventListener = origWinAdd;
+    }
+    if (window.pgStories && typeof window.pgStories.hydrateRings === 'function') {
+      window.pgStories.hydrateRings(document);
     }
   }
 

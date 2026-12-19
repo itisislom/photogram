@@ -105,6 +105,7 @@ import { sublistPage } from './pages/sublist';
 import { editProfilePage } from './pages/editprofile';
 import { publishPostPage } from './pages/publishpost';
 import { publishMenuPage } from './pages/publishmenu';
+import { publishStoriesPage } from './pages/publishstories';
 import { subslistPage } from './pages/subslist';
 import { feedPage } from './pages/feed';
 import { explorePage } from './pages/explore';
@@ -472,9 +473,41 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
     if (pathname === '/feed' && method === 'GET') {
       const user = await getUserFromRequest(env, request);
       if (!user) return redirect('/login', request, setLangCookie);
-      const feedData = await getPersonalizedFeed(env, user.id);
+      const [feedData, followedRows] = await Promise.all([
+        getPersonalizedFeed(env, user.id),
+        env.DB.prepare(
+          `SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified
+           FROM follows f
+           JOIN users u ON u.id = f.following_id
+           WHERE f.follower_id = ?
+           LIMIT 500`,
+        )
+          .bind(user.id)
+          .all<{
+            id: number;
+            username: string;
+            display_name: string;
+            avatar_key: string;
+            is_verified: number | boolean;
+          }>(),
+      ]);
+      const followedUsers = (followedRows.results || []).map((r) => ({
+        id: Number(r.id) || 0,
+        username: String(r.username || ''),
+        displayName: String(r.display_name || r.username || ''),
+        avatarKey: String(r.avatar_key || ''),
+        isVerified: Boolean(r.is_verified),
+      }));
       return html(
-        () => feedPage(feedData, user, t, userTheme, hasAdminPermission(user, env, 'posts.delete'), hasAdminPermission(user, env, 'posts.edit')),
+        () => feedPage(
+          feedData,
+          user,
+          t,
+          userTheme,
+          hasAdminPermission(user, env, 'posts.delete'),
+          hasAdminPermission(user, env, 'posts.edit'),
+          followedUsers,
+        ),
         setLangCookie,
         isHttps,
       );
@@ -707,7 +740,14 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
     if ((pathname === '/publishmenu' || pathname === '/publishmenu.ts') && method === 'GET') {
       const user = await getUserFromRequest(env, request);
       if (!user) return redirect('/login', request, setLangCookie);
-      return html(() => publishMenuPage(user, t, userTheme), setLangCookie, isHttps);
+      const isStoryMode = url.searchParams.get('mode') === 'story';
+      return html(() => publishMenuPage(user, t, userTheme, isStoryMode), setLangCookie, isHttps);
+    }
+
+    if ((pathname === '/publishstories' || pathname === '/publishstories.ts') && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      if (!user) return redirect('/login', request, setLangCookie);
+      return html(() => publishStoriesPage(user, t, userTheme), setLangCookie, isHttps);
     }
 
     if (pathname.startsWith('/u/') && method === 'GET') {

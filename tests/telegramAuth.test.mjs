@@ -1210,6 +1210,106 @@ try {
   }
   console.log('21. Shared in-place post modal (GET /api/posts/get, permissions, 6 pages, no duplicate share sheet) PASSED');
 
+  const unauthStoryPub = await worker.fetch(new Request('https://photogramapp.com/publishstories'), envTg);
+  assert.equal(unauthStoryPub.status, 302);
+  const unauthStoryCam = await worker.fetch(new Request('https://photogramapp.com/publishmenu?mode=story'), envTg);
+  assert.equal(unauthStoryCam.status, 302);
+
+  for (const langCode of ['ru', 'en', 'uz', 'kz']) {
+    const langCookie = `${aliceSessionCookie}; lang=${langCode}`;
+    const feedHtml = await (
+      await worker.fetch(new Request('https://photogramapp.com/feed', { headers: { Cookie: langCookie } }), envTg)
+    ).text();
+    assert.ok(feedHtml.includes('id="storiesTray"'), `/feed (${langCode}) must render #storiesTray`);
+    assert.ok(feedHtml.includes('id="followedStoriesTray"'), `/feed (${langCode}) must render #followedStoriesTray`);
+    assert.ok(feedHtml.includes('id="ownStoryRingWrap"'), `/feed (${langCode}) must render #ownStoryRingWrap`);
+    assert.ok(feedHtml.includes('href="/publishmenu?mode=story"'), `/feed (${langCode}) must link + button to story camera`);
+    assert.ok(feedHtml.includes('id="storyViewerModal"'), `/feed (${langCode}) must render #storyViewerModal in place`);
+    assert.ok(feedHtml.includes('window.openStoryViewer'), `/feed (${langCode}) must expose window.openStoryViewer`);
+
+    const camHtml = await (
+      await worker.fetch(new Request('https://photogramapp.com/publishmenu?mode=story', { headers: { Cookie: langCookie } }), envTg)
+    ).text();
+    assert.ok(camHtml.includes('data-story-mode="1"'), `/publishmenu?mode=story (${langCode}) must enable story mode`);
+    assert.ok(camHtml.includes('id="pmStoryGalleryBtn"'), `/publishmenu?mode=story (${langCode}) must render gallery preview button`);
+    assert.ok(!camHtml.includes('id="pmModeMenu"'), `/publishmenu?mode=story (${langCode}) must hide bottom PHOTOGRAM MENU bar`);
+
+    const pubStoryHtml = await (
+      await worker.fetch(new Request('https://photogramapp.com/publishstories', { headers: { Cookie: langCookie } }), envTg)
+    ).text();
+    assert.ok(pubStoryHtml.includes('id="psStage"'), `/publishstories (${langCode}) must render #psStage`);
+    assert.ok(pubStoryHtml.includes('id="psPublishBtn"'), `/publishstories (${langCode}) must render #psPublishBtn`);
+    assert.ok(pubStoryHtml.includes('id="psMusicBtn"'), `/publishstories (${langCode}) must render #psMusicBtn`);
+    assert.ok(pubStoryHtml.includes('id="psTextBtn"'), `/publishstories (${langCode}) must render #psTextBtn`);
+    assert.ok(pubStoryHtml.includes('id="chooseMusicModal"'), `/publishstories (${langCode}) must render #chooseMusicModal`);
+    assert.ok(pubStoryHtml.includes('id="psTextOverlay"'), `/publishstories (${langCode}) must render #psTextOverlay`);
+    assert.ok(pubStoryHtml.includes('id="psTrashZone"'), `/publishstories (${langCode}) must render #psTrashZone`);
+    assert.ok(feedHtml.includes('id="storyViewerMusicLink"'), `/feed (${langCode}) must render #storyViewerMusicLink`);
+    assert.ok(feedHtml.includes('id="storyViewerMuteBtn"'), `/feed (${langCode}) must render #storyViewerMuteBtn`);
+
+    for (const [label, pageHtml] of [['feed', feedHtml], ['storyCam', camHtml], ['publishstories', pubStoryHtml]]) {
+      const m = pageHtml.match(/<script[^>]*id="appPageScript"[^>]*>([\s\S]*?)<\/script>/);
+      assert.ok(m && m[1], `${label} (${langCode}) must contain appPageScript`);
+      new Function(m[1]);
+    }
+  }
+  assert.ok(appCssText.includes('grid-column: 3;'), 'Flash button slot must stay pinned to column 3');
+  assert.ok(appCssText.includes('linear-gradient(135deg, #2196F3 0%, #F48FB1 50%, #FFD54F 100%)'), 'Story ring must match Photogram logo gradient');
+  assert.ok(appCssText.includes('.pg-story-avatar-ring.is-seen {') && appCssText.includes('.story-ring-wrap.has-story.is-seen {'), 'Seen story ring must turn pure gray');
+  assert.ok(appCssText.includes('.pg-story-avatar-ring {'), 'Global story avatar ring CSS must exist');
+  const feedStoryCheck = await (
+    await worker.fetch(new Request('https://photogramapp.com/feed', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).text();
+  assert.ok(feedStoryCheck.includes('var STORY_DURATION = 15000;'), 'Story viewer duration must be 15 seconds');
+  assert.ok(feedStoryCheck.includes("if (likeBtn) likeBtn.style.display = isOwn ? 'none' : 'flex';"), 'Story viewer must hide Like button on own stories');
+  assert.ok(feedStoryCheck.includes('function markStorySeen(') && feedStoryCheck.includes('function areAllStoriesSeen('), 'Story viewer must track seen state per story');
+  assert.ok(feedStoryCheck.includes('suppressNextTap = true;') && feedStoryCheck.includes('replyBlurredAt'), 'Story viewer must suppress tap nav when closing menu or blurring reply input');
+  for (const globalPage of ['/u/alice_tg', '/messages', '/explore', '/notifications']) {
+    const gHtml = await (
+      await worker.fetch(new Request(`https://photogramapp.com${globalPage}`, { headers: { Cookie: aliceSessionCookie } }), envTg)
+    ).text();
+    assert.ok(gHtml.includes('id="storyViewerModal"'), `${globalPage} must include global #storyViewerModal`);
+    assert.ok(gHtml.includes('window.pgStories = {'), `${globalPage} must include global window.pgStories manager`);
+    if (globalPage === '/u/alice_tg') {
+      assert.ok(gHtml.includes('id="avatarBox" data-story-user-id='), 'Profile #avatarBox must carry data-story-user-id');
+    }
+    assert.ok((gHtml.match(/id="appShareSheet"/g) || []).length === 1, `${globalPage} must render #appShareSheet exactly once`);
+    assert.ok(gHtml.includes('window.openStoryShareSheet = function'), `${globalPage} must expose window.openStoryShareSheet`);
+    if (globalPage === '/messages') {
+      assert.ok(gHtml.includes('function buildSharedStoryCardEl(') && gHtml.includes('shared-story-bubble'), '/messages must render Instagram-style shared story preview cards');
+    }
+    assert.ok(gHtml.includes('id="storyViewerListSheet"') && gHtml.includes('window.openStoryViewerList = function'), `${globalPage} must include global storyViewerList sheet`);
+    assert.ok(gHtml.includes('id="storyViewerViewsBtn"'), `${globalPage} must include author eye button in storyViewer`);
+  }
+  const notifBackendSrc = fs.readFileSync(path.join(root, 'src/notifications.ts'), 'utf8');
+  assert.ok(notifBackendSrc.includes("opts.type !== 'story_like'"), 'Story likes must NOT trigger Web Push notifications');
+  const notifPageHtml = await (
+    await worker.fetch(new Request('https://photogramapp.com/notifications', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).text();
+  assert.ok(notifPageHtml.includes('hydrateLocalStoryLikeNotifications'), '/notifications must render grouped story likes');
+  console.log('22. Stories Phase 1 frontend (/feed tray+viewer+fly-anim, global rings/viewer, menu/reply resume, /publishmenu?mode=story, /publishstories, 4 langs & JS syntax) PASSED');
+
+  const actHtml = await (
+    await worker.fetch(new Request('https://photogramapp.com/activity', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).text();
+  assert.ok(
+    actHtml.includes('function formatActivityCommentText(raw)')
+      && actHtml.includes('formatActivityCommentText(item.parent_content)')
+      && actHtml.includes('formatActivityCommentText(item.content)'),
+    '/activity must format [gif:...] tags as GIF for comment likes, comments, and reply quotes',
+  );
+  const messagesSrc = fs.readFileSync(path.join(root, 'src/messages.ts'), 'utf8');
+  assert.ok(
+    messagesSrc.includes('if (!isPendingForRecipient) {\n        const dmPushAllowed =')
+      || messagesSrc.includes('if (!isPendingForRecipient) {\r\n        const dmPushAllowed ='),
+    'Pending message request must NOT trigger Web Push notifications',
+  );
+  assert.ok(
+    messagesSrc.includes("if (action === 'set' && partnerId > 0 && msg.request_status !== 'pending')"),
+    'Pending message request reaction must NOT trigger Web Push notifications',
+  );
+  console.log('23. Activity GIF comment formatting & zero Web Push for pending requests PASSED');
+
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {
   globalThis.fetch = originalFetch;

@@ -21,7 +21,7 @@ function jsonError(message: string, status: number): Response {
   return jsonResponse({ error: message }, status);
 }
 
-export type NotificationType = 'like' | 'comment' | 'comment_like' | 'comment_reply' | 'follow' | 'mention';
+export type NotificationType = 'like' | 'comment' | 'comment_like' | 'comment_reply' | 'follow' | 'mention' | 'story_like';
 
 const MAX_MENTION_TARGETS = 10;
 
@@ -132,6 +132,13 @@ export async function createNotification(
       )
         .bind(opts.userId, opts.actorId)
         .run();
+    } else if (opts.type === 'story_like') {
+      const storyPreviewKey = normalizeNotificationPreview(opts.commentPreview);
+      await env.DB.prepare(
+        "DELETE FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'story_like' AND comment_preview = ?",
+      )
+        .bind(opts.userId, opts.actorId, storyPreviewKey)
+        .run();
     }
 
     const preview = normalizeNotificationPreview(opts.commentPreview);
@@ -178,7 +185,8 @@ export async function createNotification(
     ]);
     const unreadCount = Number(cntRow?.cnt || 0);
 
-    const isToggleNotif = opts.type === 'like' || opts.type === 'comment_like' || opts.type === 'follow';
+    const isToggleNotif =
+      opts.type === 'like' || opts.type === 'comment_like' || opts.type === 'follow' || opts.type === 'story_like';
     const targetScope = opts.commentId || opts.postId || 0;
     const cooldownSec = isToggleNotif ? 600 : 5;
     const notifyAllowed = actor?.username
@@ -189,7 +197,7 @@ export async function createNotification(
         )
       : false;
 
-    if (actor?.username && notifyAllowed) {
+    if (actor?.username && notifyAllowed && opts.type !== 'story_like') {
       await emitUserEvent(env, opts.userId, {
         type: 'notification.new',
         unread_count: unreadCount,
@@ -206,13 +214,14 @@ export async function createNotification(
       notifications: unreadCount,
     });
 
-    if (actor?.username && notifyAllowed) {
+    if (actor?.username && notifyAllowed && opts.type !== 'story_like') {
+      const pushKind = opts.type;
       const actorTitle = formatPushActorTitle(actor.display_name, actor.username);
       const actorIcon = safePushAvatarUrl(actor.avatar_key);
       const postThumb = safePushPostThumbUrl(postInfo?.image_key);
       const captionSnippet = postInfo?.caption ? String(postInfo.caption).trim().slice(0, 60) : '';
       const targetUrl =
-        opts.type === 'follow'
+        pushKind === 'follow'
           ? `/u/${encodeURIComponent(actor.username)}`
           : opts.postId && postInfo?.author_username
             ? `/u/${encodeURIComponent(postInfo.author_username)}?post=${opts.postId}`
@@ -220,23 +229,23 @@ export async function createNotification(
       const nowTs = Date.now();
       await sendPushToUser(env, opts.userId, (rt) => {
         let bodyText = '';
-        if (opts.type === 'like') {
+        if (pushKind === 'like') {
           bodyText = captionSnippet
             ? rt.notifications.pushLikedPostWithCaption(captionSnippet)
             : rt.notifications.pushLikedPost;
-        } else if (opts.type === 'comment_like') {
+        } else if (pushKind === 'comment_like') {
           bodyText = preview === 'GIF'
             ? rt.notifications.pushLikedGif
             : preview
               ? rt.notifications.pushLikedCommentWithText(preview)
               : rt.notifications.pushLikedComment;
-        } else if (opts.type === 'comment_reply') {
+        } else if (pushKind === 'comment_reply') {
           bodyText = preview
             ? rt.notifications.pushRepliedCommentWithText(preview)
             : rt.notifications.pushRepliedComment;
-        } else if (opts.type === 'follow') {
+        } else if (pushKind === 'follow') {
           bodyText = rt.notifications.pushFollowed;
-        } else if (opts.type === 'mention') {
+        } else if (pushKind === 'mention') {
           bodyText = preview
             ? rt.notifications.pushMentionedWithText(preview)
             : rt.notifications.pushMentioned;
@@ -246,13 +255,13 @@ export async function createNotification(
             : rt.notifications.pushCommentedPost;
         }
         return {
-          kind: opts.type,
+          kind: pushKind,
           title: actorTitle,
           body: bodyText.slice(0, 160),
           url: targetUrl,
-          tag: `notif-${opts.type}-${opts.commentId || opts.postId || opts.actorId}`,
+          tag: `notif-${pushKind}-${opts.commentId || opts.postId || opts.actorId}`,
           icon: actorIcon,
-          image: opts.type === 'follow' ? undefined : postThumb,
+          image: pushKind === 'follow' ? undefined : postThumb,
           ts: nowTs,
         };
       });
@@ -268,6 +277,7 @@ export async function removeNotification(
     type: NotificationType;
     postId?: number | null;
     commentId?: number | null;
+    commentPreview?: string;
   },
 ): Promise<void> {
   try {
@@ -288,6 +298,13 @@ export async function removeNotification(
         "DELETE FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'follow'",
       )
         .bind(opts.userId, opts.actorId)
+        .run();
+    } else if (opts.type === 'story_like') {
+      const storyPreviewKey = normalizeNotificationPreview(opts.commentPreview);
+      await env.DB.prepare(
+        "DELETE FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'story_like' AND comment_preview = ?",
+      )
+        .bind(opts.userId, opts.actorId, storyPreviewKey)
         .run();
     } else if ((opts.type === 'comment' || opts.type === 'comment_reply') && opts.commentId) {
       await env.DB.prepare('DELETE FROM notifications WHERE comment_id = ?')

@@ -1462,47 +1462,47 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
       }
       await Promise.all(realtimeTasks);
 
-      const dmPushAllowed = await acquireCooldownAtomic(env, `push:dm:${recipientUserId}:${user.id}`, 5);
-      if (dmPushAllowed) {
-        const [convUnreadRow, sharedPostRow] = await Promise.all([
-          env.DB.prepare(
-            'SELECT COUNT(*) AS cnt FROM messages WHERE conversation_id = ? AND sender_id = ? AND read_at IS NULL AND deleted_at IS NULL',
-          )
-            .bind(resolvedConvId, user.id)
-            .first<{ cnt: number }>(),
-          sharedPostId > 0
-            ? env.DB.prepare('SELECT image_key FROM posts WHERE id = ?')
-                .bind(sharedPostId)
-                .first<{ image_key?: string | null }>()
-            : Promise.resolve(null),
-        ]);
-        const convUnread = Number(convUnreadRow?.cnt || 1);
-        const senderTitle = formatPushActorTitle(user.display_name, user.username);
-        const senderIcon = safePushAvatarUrl(user.avatar_key);
-        const sharedPostThumb = safePushPostThumbUrl(sharedPostRow?.image_key);
-        const nowTs = Date.now();
-        await sendPushToUser(env, recipientUserId, (rt) => {
-          const bodyText =
+      if (!isPendingForRecipient) {
+        const dmPushAllowed = await acquireCooldownAtomic(env, `push:dm:${recipientUserId}:${user.id}`, 5);
+        if (dmPushAllowed) {
+          const [convUnreadRow, sharedPostRow] = await Promise.all([
+            env.DB.prepare(
+              'SELECT COUNT(*) AS cnt FROM messages WHERE conversation_id = ? AND sender_id = ? AND read_at IS NULL AND deleted_at IS NULL',
+            )
+              .bind(resolvedConvId, user.id)
+              .first<{ cnt: number }>(),
             sharedPostId > 0
-              ? rt.notifications.pushDmSharedPost
-              : convUnread > 1
-                ? rt.notifications.pushDmMany(convUnread)
-                : imageKey
-                  ? rt.notifications.pushDmAttachment
-                  : rt.notifications.pushDmSingle;
-          return {
-            kind: 'dm',
-            title: senderTitle,
-            body: bodyText,
-            url: isPendingForRecipient
-              ? `/requests/${encodeURIComponent(user.username)}`
-              : `/messages/${encodeURIComponent(user.username)}`,
-            tag: `dm-${resolvedConvId}`,
-            icon: senderIcon,
-            image: sharedPostThumb,
-            ts: nowTs,
-          };
-        });
+              ? env.DB.prepare('SELECT image_key FROM posts WHERE id = ?')
+                  .bind(sharedPostId)
+                  .first<{ image_key?: string | null }>()
+              : Promise.resolve(null),
+          ]);
+          const convUnread = Number(convUnreadRow?.cnt || 1);
+          const senderTitle = formatPushActorTitle(user.display_name, user.username);
+          const senderIcon = safePushAvatarUrl(user.avatar_key);
+          const sharedPostThumb = safePushPostThumbUrl(sharedPostRow?.image_key);
+          const nowTs = Date.now();
+          await sendPushToUser(env, recipientUserId, (rt) => {
+            const bodyText =
+              sharedPostId > 0
+                ? rt.notifications.pushDmSharedPost
+                : convUnread > 1
+                  ? rt.notifications.pushDmMany(convUnread)
+                  : imageKey
+                    ? rt.notifications.pushDmAttachment
+                    : rt.notifications.pushDmSingle;
+            return {
+              kind: 'dm',
+              title: senderTitle,
+              body: bodyText,
+              url: `/messages/${encodeURIComponent(user.username)}`,
+              tag: `dm-${resolvedConvId}`,
+              icon: senderIcon,
+              image: sharedPostThumb,
+              ts: nowTs,
+            };
+          });
+        }
       }
     });
   }
@@ -2106,7 +2106,7 @@ export async function handleToggleReaction(request: Request, env: Env, ctx?: Exe
   }
 
   const msg = await env.DB.prepare(
-    `SELECT m.id, m.conversation_id, c.user1_id, c.user2_id
+    `SELECT m.id, m.conversation_id, c.user1_id, c.user2_id, c.request_status
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
      WHERE m.id = ?
@@ -2118,7 +2118,7 @@ export async function handleToggleReaction(request: Request, env: Env, ctx?: Exe
      LIMIT 1`,
   )
     .bind(msgId, user.id, user.id)
-    .first<{ id: number; conversation_id: number; user1_id: number; user2_id: number }>();
+    .first<{ id: number; conversation_id: number; user1_id: number; user2_id: number; request_status?: string | null }>();
 
   if (!msg) return jsonError(t.common.networkError, 404);
 
@@ -2177,7 +2177,7 @@ export async function handleToggleReaction(request: Request, env: Env, ctx?: Exe
         { excludeSession: senderSessionKey },
       ),
     ]);
-    if (action === 'set' && partnerId > 0) {
+    if (action === 'set' && partnerId > 0 && msg.request_status !== 'pending') {
       const reactPushAllowed = await acquireCooldownAtomic(
         env,
         `push:dm_react:${partnerId}:${user.id}:${msgId}`,

@@ -10,23 +10,26 @@ const FLIP_CAM_ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="non
 const CAM_OFF_ICON = `<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
 const ASPECT_RATIO_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
 const CHEVRON_DOWN_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+const GALLERY_MINI_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
 
 export function publishMenuPage(
   _currentUser: User,
   t: Translations = ru,
-  theme?: string
+  theme?: string,
+  storyMode: boolean = false
 ): string {
   const clientI18n = safeJsonForScript({
     cameraUnavailable: t.post.cameraUnavailable,
     cameraPermissionDenied: t.post.cameraPermissionDenied,
     cameraRetry: t.post.cameraRetry,
     aspectOriginal: t.post.aspectOriginal,
+    choosePhotoBtn: t.stories.choosePhotoBtn,
     flashOnIcon: FLASH_ON_ICON,
     flashOffIcon: FLASH_OFF_ICON,
   });
 
   const body = `
-<div class="publishmenu-screen" id="publishMenuScreen">
+<div class="publishmenu-screen${storyMode ? ' is-story-mode' : ''}" id="publishMenuScreen" data-story-mode="${storyMode ? '1' : '0'}">
   <div class="publishmenu-viewfinder" id="pmViewfinder">
     <div class="publishmenu-frame" id="pmCameraFrame">
       <video id="pmCameraVideo" class="publishmenu-video" playsinline autoplay muted></video>
@@ -39,7 +42,9 @@ export function publishMenuPage(
       <p class="publishmenu-fallback-text" id="pmFallbackText">${esc(t.post.cameraUnavailable)}</p>
       <div class="publishmenu-fallback-actions">
         <button type="button" class="btn btn-primary btn-sm" id="pmRetryCamBtn">${esc(t.post.cameraRetry)}</button>
-        <a href="/publishpost" class="btn btn-secondary btn-sm" id="pmFallbackDeviceBtn">PUBLISH FROM DEVICE</a>
+        ${storyMode
+          ? `<button type="button" class="btn btn-secondary btn-sm" id="pmFallbackGalleryBtn">${esc(t.stories.choosePhotoBtn)}</button>`
+          : `<a href="/publishpost" class="btn btn-secondary btn-sm" id="pmFallbackDeviceBtn">PUBLISH FROM DEVICE</a>`}
       </div>
     </div>
 
@@ -47,7 +52,7 @@ export function publishMenuPage(
       <div class="publishmenu-top-slot">
         <a href="/feed" class="publishmenu-icon-btn" id="pmCloseBtn" aria-label="${esc(t.common.close)}">${CLOSE_ICON}</a>
       </div>
-      <div class="publishmenu-aspect-wrap" id="pmAspectWrap">
+      <div class="publishmenu-aspect-wrap" id="pmAspectWrap"${storyMode ? ' style="display:none;"' : ''}>
         <button type="button" class="publishmenu-aspect-btn" id="pmAspectToggleBtn" aria-label="${esc(t.post.aspectRatioLabel)}" aria-haspopup="menu" aria-expanded="false">
           <span class="publishmenu-aspect-btn-icon">${ASPECT_RATIO_ICON}</span>
           <span class="publishmenu-aspect-btn-label" id="pmAspectLabel">9:16</span>
@@ -85,9 +90,16 @@ export function publishMenuPage(
       </div>
     </header>
 
-    <div class="publishmenu-controls-overlay">
+    <div class="publishmenu-controls-overlay${storyMode ? ' is-story-mode' : ''}">
       <div class="publishmenu-shutter-row">
-        <div class="publishmenu-side-slot"></div>
+        <div class="publishmenu-side-slot${storyMode ? ' publishmenu-story-gallery-slot' : ''}">
+          ${storyMode ? `
+          <input type="file" id="pmStoryGalleryInput" accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.avif" style="display:none;">
+          <button type="button" class="publishmenu-gallery-btn" id="pmStoryGalleryBtn" aria-label="${esc(t.stories.openGallery)}" title="${esc(t.stories.openGallery)}">
+            <img id="pmStoryGalleryThumb" class="publishmenu-gallery-thumb" alt="" style="display:none;">
+            <span class="publishmenu-gallery-icon" id="pmStoryGalleryIcon">${GALLERY_MINI_ICON}</span>
+          </button>` : ''}
+        </div>
         <button type="button" class="publishmenu-shutter-btn" id="pmShutterBtn" aria-label="${esc(t.post.cameraCapture)}" disabled>
           <span class="publishmenu-shutter-inner"></span>
         </button>
@@ -96,11 +108,12 @@ export function publishMenuPage(
         </div>
       </div>
 
+      ${storyMode ? '' : `
       <nav class="publishmenu-mode-bar" aria-label="PHOTOGRAM MENU">
         <span class="publishmenu-mode-spacer" aria-hidden="true"></span>
         <span class="publishmenu-mode-item active" id="pmModeMenu">PHOTOGRAM MENU</span>
         <a href="/publishpost" class="publishmenu-mode-item publishmenu-mode-device" id="pmDeviceBtn">PUBLISH FROM DEVICE</a>
-      </nav>
+      </nav>`}
     </div>
   </div>
 </div>`;
@@ -109,8 +122,9 @@ export function publishMenuPage(
 (function() {
   var params = new URLSearchParams(window.location.search || '');
   var isAppendMode = params.get('append') === '1';
+  var isStoryMode = ${storyMode ? 'true' : 'false'} || params.get('mode') === 'story';
   var isMobileEnv = (window.innerWidth <= 768) || Boolean(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
-  if (!isMobileEnv) {
+  if (!isMobileEnv && !isStoryMode) {
     window.location.replace(isAppendMode ? '/publishpost?resume=1' : '/publishpost');
     return;
   }
@@ -136,6 +150,11 @@ export function publishMenuPage(
   var flipBtn = document.getElementById('pmFlipBtn');
   var deviceBtn = document.getElementById('pmDeviceBtn');
   var fallbackDeviceBtn = document.getElementById('pmFallbackDeviceBtn');
+  var fallbackGalleryBtn = document.getElementById('pmFallbackGalleryBtn');
+  var storyGalleryBtn = document.getElementById('pmStoryGalleryBtn');
+  var storyGalleryThumb = document.getElementById('pmStoryGalleryThumb');
+  var storyGalleryIcon = document.getElementById('pmStoryGalleryIcon');
+  var storyGalleryInput = document.getElementById('pmStoryGalleryInput');
   var aspectWrap = document.getElementById('pmAspectWrap');
   var aspectToggleBtn = document.getElementById('pmAspectToggleBtn');
   var aspectLabelEl = document.getElementById('pmAspectLabel');
@@ -161,7 +180,10 @@ export function publishMenuPage(
   }
 
   var lockedRatio = 0;
-  var aspectMode = loadSavedAspectMode();
+  var aspectMode = isStoryMode ? '9:16' : loadSavedAspectMode();
+  if (isStoryMode && aspectWrap) {
+    aspectWrap.style.display = 'none';
+  }
   if (isAppendMode) {
     var reqAspect = params.get('lockedAspect');
     if (reqAspect && VALID_ASPECTS.indexOf(reqAspect) !== -1) {
@@ -608,6 +630,111 @@ export function publishMenuPage(
     });
   }
 
+  function openStoriesFrontDb() {
+    return new Promise(function(resolve, reject) {
+      if (typeof indexedDB === 'undefined') return reject(new Error('no_idb'));
+      var req = indexedDB.open('pg_stories_front', 1);
+      req.onupgradeneeded = function() {
+        var db = req.result;
+        if (!db.objectStoreNames.contains('draft')) db.createObjectStore('draft');
+        if (!db.objectStoreNames.contains('thumb')) db.createObjectStore('thumb');
+        if (!db.objectStoreNames.contains('published')) db.createObjectStore('published');
+      };
+      req.onsuccess = function() { resolve(req.result); };
+      req.onerror = function() { reject(req.error || new Error('idb_err')); };
+    });
+  }
+
+  function makeMiniThumbDataUrl(blob) {
+    return new Promise(function(resolve) {
+      try {
+        var objUrl = URL.createObjectURL(blob);
+        var im = new Image();
+        im.onload = function() {
+          try {
+            var maxSide = 180;
+            var w = im.naturalWidth || 1;
+            var h = im.naturalHeight || 1;
+            var sc = Math.min(1, maxSide / Math.max(w, h));
+            var cw = Math.max(1, Math.round(w * sc));
+            var ch = Math.max(1, Math.round(h * sc));
+            var cv = document.createElement('canvas');
+            cv.width = cw;
+            cv.height = ch;
+            var c2 = cv.getContext('2d');
+            if (c2) c2.drawImage(im, 0, 0, cw, ch);
+            var out = cv.toDataURL('image/jpeg', 0.8);
+            URL.revokeObjectURL(objUrl);
+            resolve(out);
+          } catch (e1) {
+            URL.revokeObjectURL(objUrl);
+            resolve('');
+          }
+        };
+        im.onerror = function() {
+          URL.revokeObjectURL(objUrl);
+          resolve('');
+        };
+        im.src = objUrl;
+      } catch (e0) {
+        resolve('');
+      }
+    });
+  }
+
+  async function saveStoryDraftAndThumb(blob, source) {
+    var thumbDataUrl = await makeMiniThumbDataUrl(blob);
+    var db = await openStoriesFrontDb();
+    await new Promise(function(resolve, reject) {
+      var tx = db.transaction(['draft', 'thumb'], 'readwrite');
+      tx.objectStore('draft').put({
+        blob: blob,
+        type: blob.type || 'image/jpeg',
+        name: (source === 'gallery' ? 'gallery_' : 'camera_') + Date.now() + '.jpg',
+        source: source || 'camera',
+        createdAt: Date.now()
+      }, 'latest');
+      if (thumbDataUrl) {
+        tx.objectStore('thumb').put({
+          dataUrl: thumbDataUrl,
+          updatedAt: Date.now()
+        }, 'latest');
+      }
+      tx.oncomplete = function() {
+        try { db.close(); } catch (e) {}
+        resolve();
+      };
+      tx.onerror = function() {
+        try { db.close(); } catch (e) {}
+        reject(tx.error || new Error('tx_err'));
+      };
+    });
+  }
+
+  async function hydrateStoryGalleryThumb() {
+    if (!isStoryMode || !storyGalleryThumb) return;
+    try {
+      var db = await openStoriesFrontDb();
+      var rec = await new Promise(function(resolve) {
+        var tx = db.transaction('thumb', 'readonly');
+        var r = tx.objectStore('thumb').get('latest');
+        r.onsuccess = function() {
+          try { db.close(); } catch (e) {}
+          resolve(r.result || null);
+        };
+        r.onerror = function() {
+          try { db.close(); } catch (e) {}
+          resolve(null);
+        };
+      });
+      if (rec && rec.dataUrl && typeof rec.dataUrl === 'string' && rec.dataUrl.indexOf('data:image/') === 0) {
+        storyGalleryThumb.src = rec.dataUrl;
+        storyGalleryThumb.style.display = 'block';
+        if (storyGalleryIcon) storyGalleryIcon.style.display = 'none';
+      }
+    } catch (e) {}
+  }
+
   async function capturePhoto() {
     if (capturing || !videoEl || !activeStream) return;
     var vw = videoEl.videoWidth || 0;
@@ -676,12 +803,18 @@ export function publishMenuPage(
         }, 'image/jpeg', 0.92);
       });
 
-      await savePendingCapture(blob, aspectMode);
+      if (isStoryMode) {
+        await saveStoryDraftAndThumb(blob, 'camera');
+      } else {
+        await savePendingCapture(blob, aspectMode);
+      }
       if (screenFlashWait && flashFx) {
         flashFx.classList.remove('active', 'screen-fill');
       }
       stopStream();
-      var nextUrl = isAppendMode ? '/publishpost?captured=1&append=1' : '/publishpost?captured=1';
+      var nextUrl = isStoryMode
+        ? '/publishstories?captured=1'
+        : (isAppendMode ? '/publishpost?captured=1&append=1' : '/publishpost?captured=1');
       if (window.spaNavigate) window.spaNavigate(nextUrl);
       else window.location.href = nextUrl;
     } catch (err) {
@@ -782,6 +915,16 @@ export function publishMenuPage(
   if (closeBtn) {
     closeBtn.addEventListener('click', function(e) {
       stopStream();
+      if (isStoryMode) {
+        e.preventDefault();
+        if (window.__pgPrevSpaUrl === '/feed' && window.history.length > 1) {
+          window.history.back();
+          return;
+        }
+        if (window.spaNavigate) window.spaNavigate('/feed');
+        else window.location.href = '/feed';
+        return;
+      }
       if (isAppendMode) {
         e.preventDefault();
         if (window.spaNavigate) window.spaNavigate('/publishpost?resume=1');
@@ -804,6 +947,41 @@ export function publishMenuPage(
   if (fallbackDeviceBtn) {
     fallbackDeviceBtn.addEventListener('click', function() {
       stopStream();
+    });
+  }
+
+  function openStoryGalleryPicker() {
+    if (!storyGalleryInput) return;
+    storyGalleryInput.value = '';
+    storyGalleryInput.click();
+  }
+
+  if (storyGalleryBtn) {
+    storyGalleryBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openStoryGalleryPicker();
+    });
+  }
+
+  if (fallbackGalleryBtn) {
+    fallbackGalleryBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      openStoryGalleryPicker();
+    });
+  }
+
+  if (storyGalleryInput) {
+    storyGalleryInput.addEventListener('change', async function() {
+      var file = this.files && this.files[0];
+      if (!file) return;
+      if (!file.type || file.type.indexOf('image/') !== 0) return;
+      try {
+        await saveStoryDraftAndThumb(file, 'gallery');
+        stopStream();
+        if (window.spaNavigate) window.spaNavigate('/publishstories?picked=1');
+        else window.location.href = '/publishstories?picked=1';
+      } catch (e) {}
     });
   }
 
@@ -847,9 +1025,10 @@ export function publishMenuPage(
   document.addEventListener('visibilitychange', handleVisibilityChange);
 
   updateAspectUI();
+  hydrateStoryGalleryThumb();
   startCamera(facingMode);
 })();
 `;
 
-  return layout(`${t.common.appName} — PHOTOGRAM MENU`, body, script, t, theme);
+  return layout(storyMode ? `${t.common.appName} — ${t.stories.publishTitle}` : `${t.common.appName} — PHOTOGRAM MENU`, body, script, t, theme);
 }

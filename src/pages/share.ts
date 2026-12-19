@@ -80,6 +80,9 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
   var listEl = document.getElementById('shareContactsList');
 
   var activePost = null;
+  var activeStory = null;
+  var activeStoryDataUrl = '';
+  var activeOnClose = null;
   var conversations = [];
   var sentMap = {};
   var sendingMap = {};
@@ -91,6 +94,39 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
   var sheetLastTime = 0;
   var sheetVelocityY = 0;
   var sheetResetTimer = null;
+
+  async function resolveCurrentUserId() {
+    var uid = Number(window.__pgStoriesCurrentUserId || window.__pgE2eeUserId || cfg.currentUserId || 0);
+    if (uid > 0) return uid;
+    try {
+      var r = await fetch('/api/e2ee/keys/count', { credentials: 'same-origin', cache: 'no-store' });
+      if (r.ok) {
+        var d = await r.json();
+        uid = Number(d && d.user_id || 0);
+        if (uid > 0) {
+          window.__pgE2eeUserId = uid;
+          return uid;
+        }
+      }
+    } catch (e) {}
+    return 0;
+  }
+
+  function dataUrlToBytes(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string') return null;
+    var m = /^data:(image\\/(?:webp|jpeg|jpg|png));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+    if (!m) return null;
+    var mime = m[1] === 'image/jpg' ? 'image/jpeg' : m[1];
+    try {
+      var bin = atob(m[2]);
+      if (bin.length === 0 || bin.length > 4 * 1024 * 1024) return null;
+      var arr = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return { bytes: arr.buffer, mime: mime };
+    } catch (e) {
+      return null;
+    }
+  }
 
   function formatCompactClient(n) {
     var raw = Number(n);
@@ -260,8 +296,9 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
   }
 
   async function sendPostToConversation(convId, partnerId, btnEl) {
-    if (!activePost || !partnerId || sentMap[partnerId] || sendingMap[partnerId]) return;
-    if (!cfg.currentUserId) return;
+    if ((!activePost && !activeStory) || !partnerId || sentMap[partnerId] || sendingMap[partnerId]) return;
+    var myUid = await resolveCurrentUserId();
+    if (!myUid) return;
     sendingMap[partnerId] = true;
     if (btnEl) {
       btnEl.disabled = true;
@@ -273,28 +310,73 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
         throw Object.assign(new Error('E2EE unavailable'), { code: 'NETWORK' });
       }
       var mod = await window.loadPhotogramE2ee();
-      var client = mod.getClient(cfg.currentUserId);
+      var client = mod.getClient(myUid);
       await client.ensureInitialized();
 
       var noteText = noteInput ? noteInput.value.trim().slice(0, 500) : '';
-      var enc = await client.encryptMessage({
-        partnerUserId: partnerId,
-        text: noteText,
-        sharedPost: activePost
-      });
+      var enc;
+      var res;
+      var localPreviewForEvent = '';
 
-      var res = await fetch('/api/messages/send', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversation_id: convId > 0 ? convId : undefined,
-          target_user_id: partnerId,
-          sender_device_id: enc.senderDeviceId,
-          envelopes: enc.envelopes,
-          shared_post_id: activePost.postId
-        })
-      });
+      if (activeStory) {
+        var decoded = activeStoryDataUrl ? dataUrlToBytes(activeStoryDataUrl) : null;
+        if (!decoded && !activeStory.imageKey) {
+          throw Object.assign(new Error('Invalid story image'), { code: 'NETWORK' });
+        }
+        localPreviewForEvent = activeStoryDataUrl || '';
+        enc = await client.encryptMessage({
+          partnerUserId: partnerId,
+          text: noteText,
+          fileBytes: decoded ? decoded.bytes : null,
+          fileMime: decoded ? decoded.mime : undefined,
+          mediaKind: decoded ? 'image' : undefined,
+          sharedStory: activeStory
+        });
+        if (enc.encryptedBlob) {
+          var fd = new FormData();
+          if (convId > 0) fd.append('conversation_id', String(convId));
+          else fd.append('target_user_id', String(partnerId));
+          fd.append('sender_device_id', String(enc.senderDeviceId));
+          fd.append('envelopes', JSON.stringify(enc.envelopes));
+          fd.append('encrypted_media', enc.encryptedBlob, 'story.enc');
+          res = await fetch('/api/messages/send', {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: fd
+          });
+        } else {
+          res = await fetch('/api/messages/send', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              conversation_id: convId > 0 ? convId : undefined,
+              target_user_id: partnerId,
+              sender_device_id: enc.senderDeviceId,
+              envelopes: enc.envelopes
+            })
+          });
+        }
+      } else {
+        enc = await client.encryptMessage({
+          partnerUserId: partnerId,
+          text: noteText,
+          sharedPost: activePost
+        });
+        res = await fetch('/api/messages/send', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conversation_id: convId > 0 ? convId : undefined,
+            target_user_id: partnerId,
+            sender_device_id: enc.senderDeviceId,
+            envelopes: enc.envelopes,
+            shared_post_id: activePost.postId
+          })
+        });
+      }
+
       var data = null;
       try { data = await res.json(); } catch (e) {}
       if (!res.ok || !data || !data.success) {
@@ -305,9 +387,20 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       if (data.message && data.message.id && typeof client.cacheSentMessage === 'function') {
         try { await client.cacheSentMessage(Number(data.message.id), enc.payload); } catch (ce) {}
       }
-      if (typeof data.shares_count === 'number') {
+      if (activePost && typeof data.shares_count === 'number') {
         syncShareCountDom(activePost.postId, data.shares_count);
       }
+      try {
+        window.dispatchEvent(new CustomEvent('pg:dm-message-sent', {
+          detail: {
+            conversationId: Number(data.conversation_id || convId || 0),
+            partnerId: Number(partnerId || 0),
+            message: data.message || null,
+            payload: enc.payload || null,
+            localMediaUrl: localPreviewForEvent
+          }
+        }));
+      } catch (evErr) {}
       sentMap[partnerId] = true;
       if (window.showAppToast) window.showAppToast(i18n.sentToast);
     } catch (err) {
@@ -388,10 +481,17 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       }, 320);
     }
     sheet.setAttribute('aria-hidden', 'true');
-    if (!document.querySelector('.modal-backdrop.visible, .pics-modal.visible, .comments-sheet-backdrop.visible')) {
+    if (!document.querySelector('.modal-backdrop.visible, .pics-modal.visible, .comments-sheet-backdrop.visible, .story-viewer-backdrop.visible')) {
       document.body.style.overflow = '';
     }
+    var cb = activeOnClose;
     activePost = null;
+    activeStory = null;
+    activeStoryDataUrl = '';
+    activeOnClose = null;
+    if (typeof cb === 'function') {
+      try { cb(); } catch (ce) {}
+    }
   };
 
   function canDragSheet() {
@@ -461,11 +561,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
 
   window.openShareSheet = function(meta) {
     if (!sheet || !meta) return;
-    var postId = parseInt(String(meta.postId || 0), 10);
-    var authorUsername = String(meta.authorUsername || '').trim();
-    var imageKey = safeMediaKey(meta.imageKey, 'posts/');
-    if (!postId || !authorUsername || !imageKey) return;
-
+    var isStory = meta.kind === 'story';
     if (sheetResetTimer) {
       clearTimeout(sheetResetTimer);
       sheetResetTimer = null;
@@ -479,20 +575,70 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       panel.style.transform = '';
     }
 
-    activePost = {
-      postId: postId,
-      authorUsername: authorUsername,
-      authorAvatar: safeMediaKey(meta.authorAvatar, 'avatars/'),
-      authorVerified: Boolean(meta.authorVerified),
-      imageKey: imageKey,
-      caption: String(meta.caption || '').replace(/\\s+/g, ' ').trim().slice(0, 200)
-    };
+    if (isStory) {
+      var storyId = String(meta.storyId || meta.id || '').trim();
+      var sAuthor = String(meta.authorUsername || '').trim();
+      var sDataUrl = typeof meta.dataUrl === 'string' ? meta.dataUrl.trim() : '';
+      var sImgKey = safeMediaKey(meta.imageKey, 'stories/');
+      if (!storyId || !sAuthor || (!sDataUrl && !sImgKey)) return;
+      var sCreated = Number(meta.createdAt || Date.now());
+      var sExpires = Number(meta.expiresAt || (sCreated + 24 * 3600 * 1000));
+      activePost = null;
+      activeStory = {
+        storyId: storyId,
+        authorId: Math.max(0, Math.floor(Number(meta.authorId || 0))) || undefined,
+        authorUsername: sAuthor,
+        authorDisplayName: String(meta.authorDisplayName || '').trim().slice(0, 80) || undefined,
+        authorAvatar: safeMediaKey(meta.authorAvatar, 'avatars/') || undefined,
+        authorVerified: Boolean(meta.authorVerified),
+        imageKey: sImgKey || undefined,
+        createdAt: sCreated,
+        expiresAt: sExpires,
+        music: (meta.music && meta.music.id && /^[0-9]{1,18}$/.test(String(meta.music.id)))
+          ? {
+              id: String(meta.music.id),
+              title: String(meta.music.title || '').slice(0, 140),
+              artist: String(meta.music.artist || '').slice(0, 140),
+              cover_hash: String(meta.music.cover_hash || ''),
+              start: typeof meta.music.start === 'number' ? meta.music.start : 0,
+              end: typeof meta.music.end === 'number' ? meta.music.end : 15
+            }
+          : null
+      };
+      activeStoryDataUrl = sDataUrl;
+      activeOnClose = typeof meta.onClose === 'function' ? meta.onClose : null;
+      if (thumbEl) {
+        thumbEl.classList.add('is-story');
+        thumbEl.src = sDataUrl || ('/media/' + encodeURIComponent(sImgKey));
+      }
+      if (authorEl) authorEl.textContent = '@' + sAuthor;
+    } else {
+      var postId = parseInt(String(meta.postId || 0), 10);
+      var authorUsername = String(meta.authorUsername || '').trim();
+      var imageKey = safeMediaKey(meta.imageKey, 'posts/');
+      if (!postId || !authorUsername || !imageKey) return;
+      activeStory = null;
+      activeStoryDataUrl = '';
+      activeOnClose = typeof meta.onClose === 'function' ? meta.onClose : null;
+      activePost = {
+        postId: postId,
+        authorUsername: authorUsername,
+        authorAvatar: safeMediaKey(meta.authorAvatar, 'avatars/'),
+        authorVerified: Boolean(meta.authorVerified),
+        imageKey: imageKey,
+        caption: String(meta.caption || '').replace(/\\s+/g, ' ').trim().slice(0, 200)
+      };
+      if (thumbEl) {
+        thumbEl.classList.remove('is-story');
+        thumbEl.src = mediaThumbUrl(imageKey);
+      }
+      if (authorEl) authorEl.textContent = '@' + authorUsername;
+    }
+
     sentMap = {};
     sendingMap = {};
     if (searchInput) searchInput.value = '';
     if (noteInput) noteInput.value = '';
-    if (thumbEl) thumbEl.src = mediaThumbUrl(imageKey);
-    if (authorEl) authorEl.textContent = '@' + authorUsername;
 
     sheet.classList.add('visible');
     sheet.setAttribute('aria-hidden', 'false');
@@ -503,6 +649,11 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       });
     }
     loadConversations();
+  };
+
+  window.openStoryShareSheet = function(meta) {
+    if (!meta) return;
+    window.openShareSheet(Object.assign({}, meta, { kind: 'story' }));
   };
 
   if (dragZone) {

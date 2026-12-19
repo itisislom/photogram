@@ -114,7 +114,7 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
   <main class="profile-container">
     <section class="profile-header">
       <div class="profile-avatar-wrap">
-        <div class="profile-avatar" id="avatarBox">
+        <div class="profile-avatar" id="avatarBox" data-story-user-id="${user.id}" data-story-username="${usernameSafe}">
           ${avatarHtml}
         </div>
         ${editBadgeHtml}
@@ -222,6 +222,7 @@ ${is_owner ? renderAccountSwitcherSheetScript(t) : ''}
   }
   var i18n = ${clientI18n};
   var isOwner = ${is_owner ? 'true' : 'false'};
+  window.__pgStoriesCurrentUserId = ${Number(data.current_user_id || (is_owner ? user.id : 0))};
 
   function syncBodyOverflow() {
     if (document.querySelector('.modal-backdrop.visible, .comments-sheet-backdrop.visible')) {

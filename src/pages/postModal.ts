@@ -2,7 +2,7 @@ import { escapeHtml, safeJsonForScript, MORE_DOTS_ICON, POST_SOUND_ON_ICON, POST
 import { CLOSE_ICON } from './nav';
 import { SEND_COMMENT_ICON, COMMENT_HEART_ICON, REPLY_CHEVRON_ICON, REPLY_ARROW_ICON, PIN_COMMENT_ICON, DELETE_COMMENT_ICON, AUTHOR_HEART_MINI_ICON } from './commentsModal';
 import { GIF_BUTTON_ICON } from './gifPicker';
-import { SHARE_ICON, renderShareSheetHtml, renderShareSheetScript } from './share';
+import { SHARE_ICON } from './share';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { getClientDateFormat, getCompactCountUnits } from '../languages';
@@ -119,8 +119,7 @@ export function renderPostModalHtml(t: Translations = ru, hasCurrentUser: boolea
         <button class="btn btn-danger btn-sm" id="confirmDeletePostBtn" style="flex:1;">${escapeHtml(t.common.delete)}</button>
       </div>
     </div>
-  </div>
-  ${hasCurrentUser ? renderShareSheetHtml(t) : ''}`;
+  </div>`;
 }
 
 export function renderPostModalScript(opts: PostModalScriptOptions, t: Translations = ru): string {
@@ -162,7 +161,7 @@ export function renderPostModalScript(opts: PostModalScriptOptions, t: Translati
   });
 
   return `
-${currentUserId > 0 ? renderShareSheetScript(currentUserId, t) : ''}
+${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''}
 (function() {
   if (typeof window.__pgPostModalCleanup === 'function') {
     try { window.__pgPostModalCleanup(); } catch (ce) {}
@@ -258,11 +257,15 @@ ${currentUserId > 0 ? renderShareSheetScript(currentUserId, t) : ''}
       viewAuthorName.innerHTML = escapeHtmlClient(username) + badge;
     }
     if (viewAuthorAvatar) {
+      viewAuthorAvatar.setAttribute('data-story-username', String(username || ''));
       if (avatarKey) {
         viewAuthorAvatar.innerHTML = '<img src="/media/' + encodeURIComponent(avatarKey) + '" alt="' + escapeHtmlClient(username) + '">';
       } else {
         var init = (username || '?').charAt(0).toUpperCase();
         viewAuthorAvatar.innerHTML = '<span>' + escapeHtmlClient(init) + '</span>';
+      }
+      if (window.pgStories && window.pgStories.hydrateRings && viewModal) {
+        window.pgStories.hydrateRings(viewModal);
       }
     }
   }

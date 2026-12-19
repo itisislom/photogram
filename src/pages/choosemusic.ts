@@ -99,6 +99,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
   var cfg = ${cfg};
   var MIN_CLIP_SEC = 5;
   var DEFAULT_DURATION = 30;
+  var maxClipSec = 30;
   var WAVE_BARS = 44;
 
   var modal = document.getElementById('chooseMusicModal');
@@ -521,10 +522,10 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     trimTotalDur = DEFAULT_DURATION;
     var initStart = typeof track.start === 'number' && Number.isFinite(track.start) && track.start >= 0 ? track.start : 0;
     var initEnd = typeof track.end === 'number' && Number.isFinite(track.end) && track.end - initStart >= MIN_CLIP_SEC
-      ? Math.min(trimTotalDur, track.end)
-      : Math.min(trimTotalDur, initStart + 15);
+      ? Math.min(trimTotalDur, initStart + maxClipSec, track.end)
+      : Math.min(trimTotalDur, initStart + Math.min(15, maxClipSec));
     trimStart = Math.max(0, Math.min(trimTotalDur - MIN_CLIP_SEC, initStart));
-    trimEnd = Math.max(trimStart + MIN_CLIP_SEC, Math.min(trimTotalDur, initEnd));
+    trimEnd = Math.max(trimStart + MIN_CLIP_SEC, Math.min(trimTotalDur, trimStart + maxClipSec, initEnd));
 
     if (listView) listView.style.display = 'none';
     if (trimView) trimView.style.display = 'flex';
@@ -585,10 +586,12 @@ export function renderChooseMusicScript(t: Translations = ru): string {
         trimStart = Math.round(nextStart * 10) / 10;
         trimEnd = Math.round((trimStart + span) * 10) / 10;
       } else if (dragKind === 'left') {
-        var nextL = Math.max(0, Math.min(origEnd - MIN_CLIP_SEC, origStart + deltaSec));
+        var minL = Math.max(0, origEnd - maxClipSec);
+        var nextL = Math.max(minL, Math.min(origEnd - MIN_CLIP_SEC, origStart + deltaSec));
         trimStart = Math.round(nextL * 10) / 10;
       } else if (dragKind === 'right') {
-        var nextR = Math.max(origStart + MIN_CLIP_SEC, Math.min(trimTotalDur, origEnd + deltaSec));
+        var maxR = Math.min(trimTotalDur, origStart + maxClipSec);
+        var nextR = Math.max(origStart + MIN_CLIP_SEC, Math.min(maxR, origEnd + deltaSec));
         trimEnd = Math.round(nextR * 10) / 10;
       }
       renderTrimBox();
@@ -649,7 +652,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     presetsEl.addEventListener('click', function(e) {
       var btn = e.target && e.target.closest ? e.target.closest('.choosemusic-preset-btn[data-clip-len]') : null;
       if (!btn || !trimMode) return;
-      var targetLen = Math.min(trimTotalDur, Math.max(MIN_CLIP_SEC, parseInt(btn.getAttribute('data-clip-len') || '15', 10)));
+      var targetLen = Math.min(trimTotalDur, maxClipSec, Math.max(MIN_CLIP_SEC, parseInt(btn.getAttribute('data-clip-len') || '15', 10)));
       if (targetLen >= trimTotalDur - 0.1) {
         trimStart = 0;
         trimEnd = Math.round(trimTotalDur * 10) / 10;
@@ -958,6 +961,13 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     opts = opts || {};
     onSelectCb = typeof opts.onSelect === 'function' ? opts.onSelect : null;
     currentSelectedId = opts.selectedId ? String(opts.selectedId) : '';
+    maxClipSec = (opts.maxClipSec && Number(opts.maxClipSec) >= MIN_CLIP_SEC) ? Math.min(DEFAULT_DURATION, Number(opts.maxClipSec)) : DEFAULT_DURATION;
+    if (presetsEl) {
+      presetsEl.querySelectorAll('.choosemusic-preset-btn[data-clip-len]').forEach(function(pb) {
+        var len = parseInt(pb.getAttribute('data-clip-len') || '15', 10);
+        pb.style.display = len > maxClipSec ? 'none' : '';
+      });
+    }
     if (window.pgPostMusic && window.pgPostMusic.stop) {
       window.pgPostMusic.stop();
     }

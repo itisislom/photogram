@@ -218,7 +218,7 @@ export interface DirectMessage {
 
 export interface NotificationItem {
   id: number;
-  type: 'like' | 'comment' | 'comment_like' | 'comment_reply' | 'follow' | 'mention';
+  type: 'like' | 'comment' | 'comment_like' | 'comment_reply' | 'follow' | 'mention' | 'story_like';
   actor_id: number;
   actor_username: string;
   actor_display_name: string;
@@ -229,6 +229,8 @@ export interface NotificationItem {
   post_image_key: string;
   post_author_username?: string;
   comment_preview: string;
+  story_id?: string | null;
+  story_image_key?: string | null;
   is_read: boolean;
   is_following_actor: boolean;
   created_at: string;

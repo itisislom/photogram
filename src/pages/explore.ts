@@ -2,7 +2,7 @@ import { ExploreData, User } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_ON_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { COMMENT_ICON, MINI_COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
-import { SHARE_ICON, renderShareSheetHtml, renderShareSheetScript } from './share';
+import { SHARE_ICON } from './share';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { formatLocalizedFullDate, formatLocalizedTime, getClientDateFormat, formatCompactCount } from '../languages';
@@ -212,7 +212,6 @@ export function explorePage(
 
   ${renderBottomNav('explore', t)}
   ${renderCommentsSheetHtml(t)}
-  ${renderShareSheetHtml(t)}
 
   <div class="pics-modal" id="picsModal">
     <div class="pics-top-bar">
@@ -250,7 +249,14 @@ export function explorePage(
 
   const script = `
 ${renderCommentsSheetScript(t)}
-${renderShareSheetScript(currentUser.id, t)}
+window.__pgStoriesCurrentUserId = ${Number(currentUser.id) || 0};
+window.__pgCurrentUserProfile = ${safeJsonForScript({
+  id: Number(currentUser.id) || 0,
+  username: currentUser.username || '',
+  displayName: currentUser.display_name || currentUser.username || '',
+  avatarKey: currentUser.avatar_key || '',
+  isVerified: Boolean(currentUser.is_verified),
+})};
 
 (function() {
   var i18n = ${clientI18n};
