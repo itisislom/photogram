@@ -633,6 +633,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     if (panel) {
       panel.style.transition = '';
       panel.style.transform = '';
+      panel.style.opacity = '';
     }
 
     if (currentOptions.instant) {
@@ -665,6 +666,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
   window.closeCommentsSheet = function(fromSwipe, fromPop) {
     closeCommentCtxMenu();
     if (!sheet) return;
+    if (!fromPop && (!sheet.classList.contains('visible') || sheet.style.display === 'none')) return;
     isDraggingSheet = false;
     sheetCurrentY = 0;
     if (sheetResetTimer) {
@@ -680,6 +682,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       if (panel) {
         panel.style.transition = '';
         panel.style.transform = '';
+        panel.style.opacity = '';
       }
       void sheet.offsetWidth;
       sheet.classList.remove('pg-no-transition');
@@ -689,30 +692,36 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       currentOptions = null;
       return;
     }
-    sheet.style.transition = '';
-    sheet.style.opacity = '';
-    if (fromSwipe !== true && panel) {
-      panel.style.transition = '';
-      panel.style.transform = '';
+    if (fromSwipe !== true) {
+      sheet.style.transition = '';
+      sheet.style.opacity = '';
+      if (panel) {
+        panel.style.transition = '';
+        panel.style.transform = '';
+        panel.style.opacity = '';
+      }
     }
     sheet.classList.remove('visible');
     if (window.__pgPopOverlay) {
       window.__pgPopOverlay('comments-sheet');
     }
     sheetResetTimer = setTimeout(function() {
-      sheet.style.display = 'none';
-      sheet.style.transition = '';
-      sheet.style.opacity = '';
-      if (panel) {
-        panel.style.transition = '';
-        panel.style.transform = '';
+      if (!sheet.classList.contains('visible')) {
+        sheet.style.display = 'none';
+        sheet.style.transition = '';
+        sheet.style.opacity = '';
+        if (panel) {
+          panel.style.transition = '';
+          panel.style.transform = '';
+          panel.style.opacity = '';
+        }
+        var pmClose = document.getElementById('picsModal');
+        document.body.style.overflow = (pmClose && pmClose.classList.contains('visible')) ? 'hidden' : '';
+        currentPostId = null;
+        currentOptions = null;
       }
-      var pmClose = document.getElementById('picsModal');
-      document.body.style.overflow = (pmClose && pmClose.classList.contains('visible')) ? 'hidden' : '';
-      currentPostId = null;
-      currentOptions = null;
       sheetResetTimer = null;
-    }, 320);
+    }, fromSwipe === true ? 250 : 300);
   };
 
   function canDragSheet() {
@@ -759,26 +768,30 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     isDraggingSheet = false;
     var panelHeight = panel.offsetHeight || 400;
     var closeThreshold = Math.min(panelHeight * 0.28, 140);
-    sheet.style.transition = '';
     if (sheetCurrentY > closeThreshold || (sheetCurrentY > 40 && sheetVelocityY > 0.55)) {
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.24s ease';
+      sheet.style.transition = 'opacity 0.22s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = 'transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease';
       void panel.offsetHeight;
+      sheet.style.opacity = '0';
       panel.style.transform = 'translate3d(0, 100%, 0)';
+      panel.style.opacity = '0';
       window.closeCommentsSheet(true);
     } else {
-      sheet.style.opacity = '';
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+      sheet.style.transition = 'opacity 0.24s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = 'transform 0.28s cubic-bezier(0.32, 0.72, 0, 1)';
       void panel.offsetHeight;
+      sheet.style.opacity = '';
       panel.style.transform = 'translate3d(0, 0, 0)';
       sheetCurrentY = 0;
       if (sheetResetTimer) clearTimeout(sheetResetTimer);
       sheetResetTimer = setTimeout(function() {
-        if (panel && !isDraggingSheet) {
+        if (panel && !isDraggingSheet && sheet && sheet.classList.contains('visible')) {
+          sheet.style.transition = '';
           panel.style.transition = '';
           panel.style.transform = '';
         }
         sheetResetTimer = null;
-      }, 310);
+      }, 290);
     }
   }
 

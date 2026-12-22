@@ -787,5 +787,8 @@ export const ru: Translations = {
     viewersTitle: 'Просмотры',
     noViewersYet: 'Пока нет просмотров',
     viewersAria: 'Кто посмотрел историю',
+    timeSec: 'с',
+    timeMin: 'м',
+    timeHour: 'ч',
   },
 };

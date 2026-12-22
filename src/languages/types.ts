@@ -710,5 +710,8 @@ export interface Translations {
     viewersTitle: string;
     noViewersYet: string;
     viewersAria: string;
+    timeSec: string;
+    timeMin: string;
+    timeHour: string;
   };
 }

@@ -1655,7 +1655,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261222-v92', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261222-v93', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1667,6 +1667,10 @@ try {
       && !stylesCssText.includes('html[data-nav-kind="pop"] #appPageRoot {')
       && stylesCssText.includes('html[data-nav-kind="push"] #appPageRoot > .app-layout > :not(.bottom-nav)')
       && stylesCssText.includes('html[data-nav-kind="push"] .bottom-nav')
+      && !stylesCssText.includes('.explore-grid-item:hover img')
+      && stylesCssText.includes('@media (hover: hover)')
+      && stylesCssText.includes('.story-viewer-time')
+      && stylesCssText.includes('.story-viewer-music-source')
       && stylesCssText.includes('.explore-load-spinner')
       && stylesCssText.includes('pgExploreSpin')
       && stylesCssText.includes('dmThreadSlideIn')
@@ -1676,7 +1680,7 @@ try {
       && stylesCssText.includes('.story-share-btn')
       && stylesCssText.includes('z-index: 22200;')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
-    '/app.css must include v90 navigation (sliding only content, never .bottom-nav), Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
+    '/app.css must include v93 navigation, hover-only Explore badge without image scale, story age/iTunes source styles, Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1690,7 +1694,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261222-v92"')
+    feedMusicHtml.includes('data-app-v="20261222-v93"')
       && feedMusicHtml.includes("p === '/messages'")
       && feedMusicHtml.includes('function isMainTabPath(')
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')
@@ -1849,6 +1853,81 @@ try {
     globalThis.caches = prevGlobalCaches;
   }
   console.log('28. Unified public media Edge Cache URL, <=24h non-immutable headers & purge for posts/avatars/stories/expired stories PASSED');
+
+  assert.ok(
+    feedMusicHtml.includes('id="storyViewerTime"')
+      && feedMusicHtml.includes('<span class="story-viewer-music-source">iTunes</span>')
+      && feedMusicHtml.includes('function formatStoryAge(')
+      && feedMusicHtml.includes('timeEl.textContent = nextLabel')
+      && exploreCrossfadeHtml.includes("sheet.style.opacity = '0';")
+      && exploreCrossfadeHtml.includes('if (fromSwipe !== true) {'),
+    'Story viewer must include always-visible iTunes badge + safe textContent relative age; comments sheet must animate drag-close without opacity flicker',
+  );
+
+  for (const lang of ['ru', 'en', 'uz', 'kz']) {
+    const langFeedRes = await worker.fetch(
+      new Request('https://photogramapp.com/feed', { headers: { Cookie: `${aliceSessionCookie}; lang=${lang}` } }),
+      envTg,
+    );
+    assert.equal(langFeedRes.status, 200);
+    const langFeedHtml = await langFeedRes.text();
+    assertScriptsNonceAndSyntax(langFeedHtml, langFeedRes.headers.get('content-security-policy') || '', `/feed story iTunes+age (${lang})`);
+    assert.ok(langFeedHtml.includes('<span class="story-viewer-music-source">iTunes</span>'));
+    assert.ok(langFeedHtml.includes('id="storyViewerTime"'));
+  }
+
+  mockAiResponse = null;
+  const xssStoryFd = new FormData();
+  xssStoryFd.append('image', new Blob([makeTestPng(1080, 1920)], { type: 'image/png' }), 'story.png');
+  xssStoryFd.append('music_id', 'javascript:alert(1)');
+  xssStoryFd.append('music_title', '<img src=x onerror=alert(1)>');
+  xssStoryFd.append('music_artist', '</script><script>alert(2)</script>');
+  const badMusicStoryRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/create', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com' },
+      body: xssStoryFd,
+    }),
+    envTg,
+  );
+  assert.equal(badMusicStoryRes.status, 400, 'Malicious non-numeric music_id must be rejected with 400');
+
+  sqlite.prepare("DELETE FROM auth_rate_limits WHERE key LIKE 'story:%'").run();
+  const xssTitleStoryFd = new FormData();
+  xssTitleStoryFd.append('image', new Blob([makeTestPng(1080, 1920)], { type: 'image/png' }), 'story2.png');
+  xssTitleStoryFd.append('music_id', '1440857781');
+  xssTitleStoryFd.append('music_title', '<img src=x onerror=alert(1)>');
+  xssTitleStoryFd.append('music_artist', '</script><script>alert(2)</script>');
+  const xssTitleStoryRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/create', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com' },
+      body: xssTitleStoryFd,
+    }),
+    envTg,
+  );
+  assert.equal(xssTitleStoryRes.status, 201);
+  const xssTitleFeedRes = await worker.fetch(
+    new Request('https://photogramapp.com/feed', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  assert.equal(xssTitleFeedRes.status, 200);
+  const xssTitleFeedHtml = await xssTitleFeedRes.text();
+  assert.ok(!xssTitleFeedHtml.includes('</script><script>alert(2)</script>'), 'Unescaped </script> from story music_artist must NEVER appear in SSR HTML');
+  assertScriptsNonceAndSyntax(xssTitleFeedHtml, xssTitleFeedRes.headers.get('content-security-policy') || '', '/feed with XSS story music payload');
+
+  const traversalRes = await worker.fetch(new Request('https://photogramapp.com/media/stories/..%2fposts%2fx.webp'), envTg);
+  assert.ok(traversalRes.status === 400 || traversalRes.status === 404, 'Path traversal in /media/stories/ must be blocked');
+  const csrfStoryLike = await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/like', {
+      method: 'POST',
+      headers: { Cookie: aliceSessionCookie, Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ story_id: 1 }),
+    }),
+    envTg,
+  );
+  assert.equal(csrfStoryLike.status, 403, 'Cross-origin POST to /api/stories/like must fail CSRF check');
+  console.log('29. Explore hover-only badge/no-scale, flicker-free comments swipe, Story iTunes+age (4 langs) & hacker XSS/traversal/CSRF tests PASSED');
 
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {

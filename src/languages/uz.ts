@@ -772,5 +772,8 @@ export const uz: Translations = {
     viewersTitle: 'Ko‘rishlar',
     noViewersYet: 'Hali ko‘rishlar yo‘q',
     viewersAria: 'Hikoyani ko‘rganlar',
+    timeSec: 'son.',
+    timeMin: 'daq.',
+    timeHour: 'soat',
   },
 };

@@ -772,5 +772,8 @@ export const en: Translations = {
     viewersTitle: 'Viewers',
     noViewersYet: 'No views yet',
     viewersAria: 'Story viewers',
+    timeSec: 's',
+    timeMin: 'm',
+    timeHour: 'h',
   },
 };

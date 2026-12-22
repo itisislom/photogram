@@ -772,5 +772,8 @@ export const kz: Translations = {
     viewersTitle: 'Қаралымдар',
     noViewersYet: 'Әзірге қаралымдар жоқ',
     viewersAria: 'Оқиғаны көргендер',
+    timeSec: 'сек.',
+    timeMin: 'мин.',
+    timeHour: 'сағ.',
   },
 };

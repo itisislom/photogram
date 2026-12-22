@@ -23,13 +23,17 @@ export function renderStoryViewerHtml(t: Translations = ru): string {
               <div class="story-viewer-avatar" id="storyViewerAvatar"></div>
             </a>
             <div class="story-viewer-author-col">
-              <a href="/profile" class="story-viewer-author" id="storyViewerAuthorLink">
-                <span class="story-viewer-username" id="storyViewerUsername"></span>
-                <span class="story-viewer-verified" id="storyViewerVerified" style="display:none;">${renderVerifiedBadge(14)}</span>
-              </a>
+              <div class="story-viewer-author-row">
+                <a href="/profile" class="story-viewer-author" id="storyViewerAuthorLink">
+                  <span class="story-viewer-username" id="storyViewerUsername"></span>
+                  <span class="story-viewer-verified" id="storyViewerVerified" style="display:none;">${renderVerifiedBadge(14)}</span>
+                </a>
+                <span class="story-viewer-time" id="storyViewerTime"></span>
+              </div>
               <a href="/explore" class="story-viewer-music-link" id="storyViewerMusicLink" style="display:none;">
                 ${POST_MUSIC_MINI_ICON}
                 <span class="story-viewer-music-text" id="storyViewerMusicText"></span>
+                <span class="story-viewer-music-source">iTunes</span>
               </a>
             </div>
           </div>
@@ -73,6 +77,10 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     unmuteMusic: t.post.unmuteMusic,
     soundOnIcon: POST_SOUND_ON_ICON,
     soundOffIcon: POST_SOUND_OFF_ICON,
+    timeSec: t.stories.timeSec,
+    timeMin: t.stories.timeMin,
+    timeHour: t.stories.timeHour,
+    timeSep: (t.code === 'ru' || t.code === 'en') ? '' : ' ',
   });
 
   return `
@@ -87,6 +95,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var avatarEl = document.getElementById('storyViewerAvatar');
   var usernameEl = document.getElementById('storyViewerUsername');
   var verifiedEl = document.getElementById('storyViewerVerified');
+  var timeEl = document.getElementById('storyViewerTime');
   var musicLink = document.getElementById('storyViewerMusicLink');
   var musicText = document.getElementById('storyViewerMusicText');
   var muteBtn = document.getElementById('storyViewerMuteBtn');
@@ -514,11 +523,45 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     }
   }
 
+  var lastRenderedAge = '';
+
+  function formatStoryAge(createdAt) {
+    var ts = Number(createdAt || 0);
+    if (!Number.isFinite(ts) || ts <= 0) {
+      if (typeof createdAt === 'string' && createdAt) {
+        var parsed = Date.parse(createdAt);
+        if (Number.isFinite(parsed) && parsed > 0) ts = parsed;
+      }
+    }
+    if (!Number.isFinite(ts) || ts <= 0) return '';
+    var diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) {
+      return Math.max(1, diffSec) + cfg.timeSep + cfg.timeSec;
+    }
+    var diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) {
+      return diffMin + cfg.timeSep + cfg.timeMin;
+    }
+    var diffHr = Math.min(23, Math.floor(diffMin / 60));
+    return diffHr + cfg.timeSep + cfg.timeHour;
+  }
+
+  function syncStoryTimeLabel(item) {
+    if (!timeEl) return;
+    var nextLabel = item ? formatStoryAge(item.createdAt) : '';
+    if (nextLabel !== lastRenderedAge) {
+      lastRenderedAge = nextLabel;
+      timeEl.textContent = nextLabel;
+      timeEl.style.display = nextLabel ? 'inline' : 'none';
+    }
+  }
+
   function tick() {
     if (!isOpen || paused) return;
     var cur = elapsedMs + (performance.now() - startedAt);
     var pct = (cur / STORY_DURATION) * 100;
     setActiveFill(pct);
+    if (stories[activeIdx]) syncStoryTimeLabel(stories[activeIdx]);
     if (cur >= STORY_DURATION) {
       stopTicker();
       if (activeIdx + 1 < stories.length) {
@@ -609,6 +652,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (authorLink) authorLink.setAttribute('href', authorHref);
     if (avatarLink) avatarLink.setAttribute('href', authorHref);
     if (verifiedEl) verifiedEl.style.display = item.authorVerified ? 'inline-flex' : 'none';
+    lastRenderedAge = '';
+    syncStoryTimeLabel(item);
     if (avatarEl) {
       avatarEl.innerHTML = '';
       if (item.authorAvatar) {

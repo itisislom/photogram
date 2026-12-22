@@ -1169,11 +1169,7 @@ body {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.2s ease, opacity 0.2s ease;
-}
-
-.explore-grid-item:hover img {
-  transform: scale(1.02);
+  transition: opacity 0.2s ease;
 }
 
 .explore-grid-item:active img {
@@ -1184,7 +1180,7 @@ body {
   position: absolute;
   bottom: 6px;
   left: 6px;
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, 0.72);
   color: #FFFFFF;
   font-size: 11px;
   font-weight: 700;
@@ -1196,13 +1192,21 @@ body {
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   pointer-events: none;
-  opacity: 0.9;
-  transition: opacity 0.15s ease, background 0.15s ease;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s ease, visibility 0.15s ease;
 }
 
-.explore-grid-item:hover .explore-item-likes-badge {
+@media (hover: hover) {
+  .explore-grid-item:hover .explore-item-likes-badge {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+.explore-grid-item:focus-visible .explore-item-likes-badge {
   opacity: 1;
-  background: rgba(0, 0, 0, 0.75);
+  visibility: visible;
 }
 
 .explore-badge-part {
@@ -3563,6 +3567,9 @@ html[data-nav-kind="tab"] .bottom-nav {
   justify-content: center;
   opacity: 0;
   pointer-events: none;
+  will-change: opacity;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   transition: opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -3587,6 +3594,8 @@ html[data-nav-kind="tab"] .bottom-nav {
   opacity: 0.96;
   transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.24s ease;
   will-change: transform, opacity;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 .comments-sheet-backdrop.visible .comments-sheet-panel {
@@ -13307,6 +13316,13 @@ html[data-theme="dark"] .story-progress-fill {
   gap: 2px;
 }
 
+.story-viewer-author-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .story-viewer-author {
   display: inline-flex;
   align-items: center;
@@ -13316,15 +13332,25 @@ html[data-theme="dark"] .story-progress-fill {
   min-width: 0;
 }
 
+.story-viewer-time {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: inherit;
+  opacity: 0.76;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .story-viewer-music-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
   color: inherit;
-  opacity: 0.88;
+  opacity: 0.92;
   text-decoration: none;
   min-width: 0;
   max-width: 100%;
@@ -13335,9 +13361,24 @@ html[data-theme="dark"] .story-progress-fill {
 }
 
 .story-viewer-music-text {
+  min-width: 0;
+  flex: 0 1 auto;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.story-viewer-music-source {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: transparent;
+  flex-shrink: 0;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .story-viewer-avatar {
