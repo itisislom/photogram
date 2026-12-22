@@ -1335,7 +1335,31 @@ try {
   assert.ok(jsonLdMatch && jsonLdMatch[1], 'Homepage must include JSON-LD structured data');
   const homeJsonLd = JSON.parse(jsonLdMatch[1]);
   const wsEntity = homeJsonLd['@graph'].find((x) => x['@type'] === 'WebSite');
-  assert.ok(wsEntity && wsEntity.alternateName.includes('Фотограм') && wsEntity.alternateName.includes('Fotogram'), 'WebSite JSON-LD must declare Фотограм and Fotogram alternateName');
+  assert.ok(
+    wsEntity
+      && wsEntity.name === 'Photogram'
+      && wsEntity.alternateName.includes('Фотограм')
+      && wsEntity.alternateName.includes('Fotogram')
+      && !wsEntity.alternateName.includes('photogramapp.com'),
+    'WebSite JSON-LD must declare Photogram cleanly without domain in alternateName',
+  );
+  const regGuestHtml = await (await worker.fetch(new Request('https://photogramapp.com/register'), envTg)).text();
+  assert.ok(!regGuestHtml.includes('"@type":"WebSite"'), 'WebSite JSON-LD must only appear on homepage');
+
+  const iconSvgRes = await worker.fetch(new Request('https://photogramapp.com/icon.svg'), envTg);
+  assert.equal(iconSvgRes.status, 200);
+  const iconSvgText = await iconSvgRes.text();
+  assert.ok(iconSvgText.includes('<circle cx="256" cy="256" r="256"'), 'icon.svg must fill full circle without rounded-rect gap');
+
+  for (const pngRoute of ['/icon.png', '/favicon.ico']) {
+    const pngRes = await worker.fetch(new Request(`https://photogramapp.com${pngRoute}`), envTg);
+    assert.equal(pngRes.status, 200);
+    assert.equal(pngRes.headers.get('content-type'), 'image/png');
+    const pngBytes = new Uint8Array(await pngRes.arrayBuffer());
+    assert.equal(pngBytes[0], 0x89);
+    assert.equal(pngBytes[1], 0x50);
+  }
+  assert.ok(homeGuestHtml.includes('rel="icon" type="image/png" sizes="192x192" href="/icon.png"'), 'HTML head must advertise 192x192 circular PNG icon');
 
   for (const [hlCode, expectedToken] of [['en', 'Photogram (Fotogram) — Share Photos'], ['uz', 'Suratlar, hikoyalar'], ['kz', 'Фото, оқиғалар']]) {
     const hlRes = await worker.fetch(new Request(`https://photogramapp.com/?hl=${hlCode}`), envTg);

@@ -132,6 +132,7 @@ Photogram/
 ├── public/
 │   ├── _headers                        # Static security & cache headers
 │   ├── google8204d54255a0546e.html     # Google Search Console verification file
+│   ├── icon.png                        # 192x192 circular favicon PNG
 │   ├── manifest.webmanifest            # PWA application manifest
 │   ├── push-badge.svg                  # Adaptive monochrome camera badge for OS push status bar
 │   └── sw.js                           # Service Worker & Web Push handler
@@ -180,7 +181,7 @@ Photogram/
 │   ├── linkPreview.ts                  # Opt-in SSRF-hardened link metadata & image proxy
 │   ├── messages.ts / requests.ts / notifications.ts / posts.ts / profile.ts
 │   ├── push.ts / realtime.ts / recommendations.ts / security.ts
-│   ├── styles.ts / types.ts / assets.ts / iconJpgBase64.ts
+│   ├── styles.ts / types.ts / assets.ts / iconJpgBase64.ts / iconPngBase64.ts
 ├── tests/
 │   ├── e2ee.test.mjs                   # End-to-end E2EE, compatibility, transaction & CSP test suite
 │   ├── backup.test.mjs                 # Encrypted backup, conflict merge, Device Transfer & SQL parity suite

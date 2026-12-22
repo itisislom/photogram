@@ -100,7 +100,8 @@ export function layout(
 <meta name="application-name" content="Photogram">
 ${seoHeadHtml}
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
-<link rel="alternate icon" href="/icon.jpg">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon.png">
+<link rel="shortcut icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.jpg">
 <link rel="manifest" href="/manifest.webmanifest">
 <title>${esc(title)}</title>

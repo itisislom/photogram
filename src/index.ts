@@ -125,7 +125,7 @@ import { exploreMusicPage } from './pages/exploremusic';
 import { exploreTagPage } from './pages/exploretag';
 import { userAcceptPage } from './pages/useraccept';
 import { errorPage } from './pages/error';
-import { ICON_SVG, PUSH_BADGE_SVG, getIconJpgBytes, getManifestJson, SW_JS } from './assets';
+import { ICON_SVG, PUSH_BADGE_SVG, getIconJpgBytes, getIconPngBytes, getManifestJson, SW_JS } from './assets';
 import { detectLanguage, getTranslations, normalizeLang } from './languages';
 import { buildRobotsTxt, buildSitemapXml } from './seo';
 import {
@@ -392,10 +392,19 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       });
     }
 
-    if (pathname === '/icon.svg' || pathname === '/favicon.ico') {
+    if (pathname === '/icon.svg') {
       return new Response(ICON_SVG, {
         headers: {
           'Content-Type': 'image/svg+xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    }
+
+    if (pathname === '/icon.png' || pathname === '/favicon.ico') {
+      return new Response(getIconPngBytes(), {
+        headers: {
+          'Content-Type': 'image/png',
           'Cache-Control': 'public, max-age=86400',
         },
       });

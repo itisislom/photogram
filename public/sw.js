@@ -1,8 +1,9 @@
-const CACHE_NAME = 'photogram-v11';
+const CACHE_NAME = 'photogram-v12';
 const OFFLINE_URL = '/offline';
 
 const PRECACHE_ASSETS = [
   '/icon.svg',
+  '/icon.png',
   '/icon.jpg',
   '/push-badge.svg',
   '/manifest.webmanifest'
@@ -120,7 +121,7 @@ self.addEventListener('fetch', function(event) {
     return;
   }
 
-  if (url.pathname === '/icon.svg' || url.pathname === '/icon.jpg' || url.pathname === '/push-badge.svg') {
+  if (url.pathname === '/icon.svg' || url.pathname === '/icon.png' || url.pathname === '/icon.jpg' || url.pathname === '/push-badge.svg') {
     event.respondWith(
       caches.match(req).then(function(cached) {
         return cached || fetch(req).then(function(res) {

@@ -5,17 +5,12 @@ import { esc, safeJsonForScript, trustedScriptOpen } from './pages/layout';
 export const CANONICAL_ORIGIN = 'https://photogramapp.com';
 
 export const BRAND_ALTERNATE_NAMES = [
-  'Photogram',
   'Фотограм',
   'Fotogram',
-  'Фотограмм',
-  'Fotogramm',
-  'Photogram App',
-  'photogramapp.com',
 ];
 
 export const BRAND_KEYWORDS =
-  'Photogram, Фотограм, Fotogram, Фотограмм, Fotogramm, photogramapp, photogramapp.com, www.photogramapp.com, photogram app, фотограм соцсеть, fotogram social';
+  'Photogram, Фотограм, Fotogram, Фотограмм, Fotogramm, photogram app, фотограм соцсеть, fotogram social';
 
 export interface SeoPageOptions {
   canonicalPath?: string;
@@ -47,7 +42,7 @@ export function getBrandHomeSeo(lang: LangCode): {
     return {
       title: 'Photogram (Fotogram) — Share Photos, Stories, Music & Private Chat',
       description:
-        'Photogram (Fotogram / Фотограм) is a fast social platform and end-to-end encrypted messenger to share photos, stories, music, and private messages at photogramapp.com.',
+        'Photogram (Fotogram / Фотограм) is a fast social platform and end-to-end encrypted messenger to share photos, stories, music, and private messages.',
       keywords: BRAND_KEYWORDS,
     };
   }
@@ -55,7 +50,7 @@ export function getBrandHomeSeo(lang: LangCode): {
     return {
       title: 'Photogram (Fotogram) — Suratlar, hikoyalar, musiqa va messenjer',
       description:
-        'Photogram (Fotogram / Фотограм) — suratlar, hikoyalar, musiqa va shifrlangan shaxsiy xabarlar almashish uchun zamonaviy ijtimoiy tarmoq (photogramapp.com).',
+        'Photogram (Fotogram / Фотограм) — suratlar, hikoyalar, musiqa va shifrlangan shaxsiy xabarlar almashish uchun zamonaviy ijtimoiy tarmoq.',
       keywords: BRAND_KEYWORDS,
     };
   }
@@ -63,14 +58,14 @@ export function getBrandHomeSeo(lang: LangCode): {
     return {
       title: 'Photogram (Фотограм) — Фото, оқиғалар, музыка және мессенджер',
       description:
-        'Photogram (Фотограм / Fotogram) — фотосуреттермен, оқиғалармен, музыкамен және шифрланған жеке хабарламалармен бөлісетін заманауи әлеуметтік желі (photogramapp.com).',
+        'Photogram (Фотограм / Fotogram) — фотосуреттермен, оқиғалармен, музыкамен және шифрланған жеке хабарламалармен бөлісетін заманауи әлеуметтік желі.',
       keywords: BRAND_KEYWORDS,
     };
   }
   return {
     title: 'Photogram (Фотограм) — фото, истории, музыка и мессенджер',
     description:
-      'Photogram (Фотограм / Fotogram) — социальная сеть и мессенджер со сквозным шифрованием: делитесь фото, историями, музыкой и общайтесь приватно на photogramapp.com.',
+      'Photogram (Фотограм / Fotogram) — социальная сеть и мессенджер со сквозным шифрованием: делитесь фото, историями, музыкой и общайтесь приватно.',
     keywords: BRAND_KEYWORDS,
   };
 }
@@ -109,7 +104,7 @@ export function buildWebSiteJsonLd(lang: LangCode): Record<string, unknown> {
         '@type': 'WebApplication',
         '@id': `${CANONICAL_ORIGIN}/#webapp`,
         name: 'Photogram',
-        alternateName: ['Фотограм', 'Fotogram', 'Photogram App'],
+        alternateName: ['Фотограм', 'Fotogram'],
         url: `${CANONICAL_ORIGIN}/`,
         applicationCategory: 'SocialNetworkingApplication',
         operatingSystem: 'All',
@@ -138,7 +133,6 @@ export function getRegisterPageSeo(lang: LangCode, isAddMode: boolean): SeoPageO
     includeHreflang: true,
     metaDescription: home.description,
     keywords: BRAND_KEYWORDS,
-    jsonLd: buildWebSiteJsonLd(lang),
   };
 }
 
@@ -150,7 +144,6 @@ export function getUserAcceptPageSeo(lang: LangCode): SeoPageOptions {
     includeHreflang: true,
     metaDescription: home.description,
     keywords: BRAND_KEYWORDS,
-    jsonLd: buildWebSiteJsonLd(lang),
   };
 }
 
@@ -345,7 +338,9 @@ export function buildRobotsTxt(): string {
     'Allow: /u/',
     'Allow: /app.css',
     'Allow: /icon.svg',
+    'Allow: /icon.png',
     'Allow: /icon.jpg',
+    'Allow: /favicon.ico',
     'Allow: /manifest.webmanifest',
   ];
 
