@@ -115,6 +115,7 @@ function makeSqliteAdapter(db) {
 
 const env = {
   DB: makeSqliteAdapter(sqlite),
+  PASSWORD_PEPPER: 'unit-test-pepper-value',
   STORAGE: {
     async put(key, val, opts) {
       const buf = val instanceof Uint8Array ? new Uint8Array(val) : new Uint8Array(await new Response(val).arrayBuffer());

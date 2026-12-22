@@ -18,6 +18,7 @@ export interface Env {
   KLIPY_API?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_BOT_USERNAME?: string;
+  PASSWORD_PEPPER?: string;
 }
 
 export interface User {

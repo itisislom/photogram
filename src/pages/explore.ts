@@ -527,6 +527,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
 
   function syncActivePicsMusic(slideEl) {
     if (!window.pgPostMusic) return;
+    if (document.querySelector('#storyViewerModal.visible')) return;
     var sl = slideEl || getActivePicsSlide();
     if (!sl || !picsModal || !picsModal.classList.contains('visible')) {
       lastSyncedPicsPostId = '';

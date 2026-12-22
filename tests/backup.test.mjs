@@ -153,6 +153,7 @@ function makeSqliteDbAdapter(db) {
 
 const env = {
   DB: makeSqliteDbAdapter(sqlite),
+  PASSWORD_PEPPER: 'unit-test-pepper-value',
   STORAGE: {
     async put(key, val) {
       const buf =

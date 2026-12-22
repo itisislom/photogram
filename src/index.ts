@@ -139,10 +139,13 @@ import {
 } from './recommendations';
 import { createPostgresClient } from './db/client';
 import {
+  buildPublicMediaEdgeCacheUrl,
   consumeRateLimitAtomic,
   getClientIp,
   hasAdminPermission,
   parsePositiveId,
+  PUBLIC_MEDIA_CACHE_CONTROL,
+  PUBLIC_STORY_CACHE_CONTROL,
   readJsonWithLimit,
 } from './security';
 
@@ -921,8 +924,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const edgeCache = !isDmMedia
         ? (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default || null
         : null;
-      const edgeCacheOrigin = url.origin && url.origin !== 'null' ? url.origin : 'https://photogramapp.com';
-      const edgeCacheUrl = `${edgeCacheOrigin}/__edge_cache/media/${encodeURIComponent(resolvedKey)}?dl=${isDownload ? '1' : '0'}`;
+      const edgeCacheUrl = buildPublicMediaEdgeCacheUrl(resolvedKey, isDownload);
 
       if (edgeCache && method === 'GET') {
         try {
@@ -953,8 +955,11 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
         headers.set('CDN-Cache-Control', 'private, no-store');
         headers.set('Vary', 'Cookie');
       } else {
-        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
-        headers.set('CDN-Cache-Control', 'public, max-age=31536000, immutable');
+        const mediaCacheControl = key.startsWith('stories/')
+          ? PUBLIC_STORY_CACHE_CONTROL
+          : PUBLIC_MEDIA_CACHE_CONTROL;
+        headers.set('Cache-Control', mediaCacheControl);
+        headers.set('CDN-Cache-Control', mediaCacheControl);
       }
       headers.set('X-Content-Type-Options', 'nosniff');
       headers.set('Content-Security-Policy', "default-src 'none'");

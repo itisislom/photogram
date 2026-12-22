@@ -3,6 +3,44 @@ import { Env } from './types';
 export const MAX_INT32 = 2147483647;
 export const MAX_IMAGE_DIM = 8192;
 export const MAX_IMAGE_PIXELS = 40_000_000;
+export const PUBLIC_MEDIA_CACHE_CONTROL = 'public, max-age=86400';
+export const PUBLIC_STORY_CACHE_CONTROL = 'public, max-age=3600';
+const PUBLIC_MEDIA_EDGE_CACHE_ORIGIN = 'https://photogramapp.com';
+
+export function buildPublicMediaEdgeCacheUrl(key: string, download: boolean): string {
+  return `${PUBLIC_MEDIA_EDGE_CACHE_ORIGIN}/__edge_cache/media/${encodeURIComponent(key)}?dl=${download ? '1' : '0'}`;
+}
+
+export async function purgePublicMediaEdgeCache(keys: string[]): Promise<void> {
+  if (!keys || keys.length === 0) return;
+  try {
+    const edge = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default || null;
+    if (!edge) return;
+    const expanded = new Set<string>();
+    for (const raw of keys) {
+      if (!raw || typeof raw !== 'string') continue;
+      if (!raw.startsWith('posts/') && !raw.startsWith('avatars/') && !raw.startsWith('stories/')) continue;
+      expanded.add(raw);
+      if (
+        raw.startsWith('posts/') &&
+        raw.endsWith('.webp') &&
+        !raw.endsWith('_thumb.webp') &&
+        !raw.endsWith('_full.webp')
+      ) {
+        const base = raw.slice(0, -5);
+        expanded.add(`${base}_thumb.webp`);
+        expanded.add(`${base}_full.webp`);
+      }
+    }
+    if (expanded.size === 0) return;
+    const tasks: Array<Promise<unknown>> = [];
+    for (const k of expanded) {
+      tasks.push(edge.delete(buildPublicMediaEdgeCacheUrl(k, false)).catch(() => {}));
+      tasks.push(edge.delete(buildPublicMediaEdgeCacheUrl(k, true)).catch(() => {}));
+    }
+    await Promise.all(tasks);
+  } catch {}
+}
 
 export type AdminPermission = '*' | 'posts.delete' | 'posts.edit' | 'comments.delete' | 'users.edit' | 'users.verify' | 'users.ban';
 
@@ -277,13 +315,20 @@ export async function consumeBurstWithLockoutAtomic(
        ON CONFLICT(key) DO UPDATE SET
          attempts = CASE
            WHEN auth_rate_limits.locked_until > CAST(?5 AS BIGINT) THEN auth_rate_limits.attempts
-           WHEN (CAST(?5 AS BIGINT) - auth_rate_limits.updated_at) > CAST(?3 AS BIGINT) THEN 1
+           WHEN (CAST(?5 AS BIGINT) - auth_rate_limits.updated_at) > CAST(?3 AS BIGINT)
+             OR (auth_rate_limits.locked_until > 0 AND auth_rate_limits.locked_until <= CAST(?5 AS BIGINT))
+           THEN 1
            ELSE auth_rate_limits.attempts + 1
          END,
          locked_until = CASE
            WHEN auth_rate_limits.locked_until > CAST(?5 AS BIGINT) THEN auth_rate_limits.locked_until
            WHEN (
-             CASE WHEN (CAST(?5 AS BIGINT) - auth_rate_limits.updated_at) > CAST(?3 AS BIGINT) THEN 1 ELSE auth_rate_limits.attempts + 1 END
+             CASE
+               WHEN (CAST(?5 AS BIGINT) - auth_rate_limits.updated_at) > CAST(?3 AS BIGINT)
+                 OR (auth_rate_limits.locked_until > 0 AND auth_rate_limits.locked_until <= CAST(?5 AS BIGINT))
+               THEN 1
+               ELSE auth_rate_limits.attempts + 1
+             END
            ) > CAST(?2 AS INTEGER) THEN CAST(?4 AS BIGINT)
            ELSE 0
          END,
@@ -301,6 +346,80 @@ export async function consumeBurstWithLockoutAtomic(
   } catch {
     return { allowed: false, lockedUntil: nextLock };
   }
+}
+
+export async function reserveQuotaSlotAtomic(
+  env: Env,
+  key: string,
+  maxCount: number,
+  windowSeconds: number,
+): Promise<{ allowed: boolean; windowStart: number; remainingSeconds: number }> {
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    const row = await env.DB.prepare(
+      `INSERT INTO auth_rate_limits (key, attempts, locked_until, updated_at)
+       VALUES (?1, 1, CASE WHEN 1 >= CAST(?4 AS INTEGER) THEN CAST(?2 AS BIGINT) + CAST(?3 AS BIGINT) ELSE 0 END, CAST(?2 AS BIGINT))
+       ON CONFLICT(key) DO UPDATE SET
+         attempts = CASE
+           WHEN (CAST(?2 AS BIGINT) - auth_rate_limits.updated_at) >= CAST(?3 AS BIGINT) THEN 1
+           ELSE auth_rate_limits.attempts + 1
+         END,
+         updated_at = CASE
+           WHEN (CAST(?2 AS BIGINT) - auth_rate_limits.updated_at) >= CAST(?3 AS BIGINT) THEN CAST(?2 AS BIGINT)
+           ELSE auth_rate_limits.updated_at
+         END,
+         locked_until = CASE
+           WHEN (
+             CASE WHEN (CAST(?2 AS BIGINT) - auth_rate_limits.updated_at) >= CAST(?3 AS BIGINT) THEN 1 ELSE auth_rate_limits.attempts + 1 END
+           ) >= CAST(?4 AS INTEGER)
+           THEN (
+             CASE WHEN (CAST(?2 AS BIGINT) - auth_rate_limits.updated_at) >= CAST(?3 AS BIGINT) THEN CAST(?2 AS BIGINT) ELSE auth_rate_limits.updated_at END
+           ) + CAST(?3 AS BIGINT)
+           ELSE 0
+         END
+       WHERE (CAST(?2 AS BIGINT) - auth_rate_limits.updated_at) >= CAST(?3 AS BIGINT)
+          OR auth_rate_limits.attempts < CAST(?4 AS INTEGER)
+       RETURNING attempts, updated_at, locked_until`,
+    )
+      .bind(key, now, windowSeconds, maxCount)
+      .first<{ attempts: number; updated_at: number; locked_until: number }>();
+    if (row) {
+      return { allowed: true, windowStart: Number(row.updated_at), remainingSeconds: 0 };
+    }
+    const existing = await env.DB.prepare(
+      'SELECT updated_at, locked_until FROM auth_rate_limits WHERE key = ?',
+    )
+      .bind(key)
+      .first<{ updated_at: number; locked_until: number }>();
+    const lockedUntil = Number(existing?.locked_until || 0);
+    const updatedAt = Number(existing?.updated_at || now);
+    const unlockAt = lockedUntil > now ? lockedUntil : updatedAt + windowSeconds;
+    return {
+      allowed: false,
+      windowStart: 0,
+      remainingSeconds: Math.max(1, unlockAt - now),
+    };
+  } catch {
+    return { allowed: false, windowStart: 0, remainingSeconds: windowSeconds };
+  }
+}
+
+export async function releaseQuotaSlotAtomic(
+  env: Env,
+  key: string,
+  windowStart: number,
+): Promise<void> {
+  if (!windowStart) return;
+  try {
+    await env.DB.prepare(
+      `UPDATE auth_rate_limits
+       SET attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
+           locked_until = 0
+       WHERE key = ?1 AND updated_at = CAST(?2 AS BIGINT)`,
+    )
+      .bind(key, windowStart)
+      .run();
+  } catch {}
 }
 
 function readUint16BE(b: Uint8Array, o: number): number {

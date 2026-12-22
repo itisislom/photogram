@@ -3069,8 +3069,7 @@ html[data-nav-kind="tab"] .bottom-nav {
   bottom: -2px;
   width: 11px;
   height: 11px;
-  border-radius: 50%;
-  background: var(--bg-primary);
+  background: transparent;
   color: var(--like-color);
   display: inline-flex;
   align-items: center;
@@ -5646,7 +5645,7 @@ img, a {
   left: 50%;
   bottom: calc(74px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  z-index: 22000;
+  z-index: 22800;
   max-width: calc(100vw - 32px);
   padding: 11px 18px;
   border-radius: 12px;
@@ -13161,7 +13160,7 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
 .story-viewer-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1400;
+  z-index: 22200;
   background: rgba(0, 0, 0, 0.88);
   display: flex;
   align-items: center;

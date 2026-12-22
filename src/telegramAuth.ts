@@ -7,8 +7,11 @@ import {
   createSession,
   hashPassword,
   isSecure,
+  isUniqueConstraintError,
+  isWeakPassword,
   MAX_SAVED_ACCOUNTS,
   parseCookie,
+  PasswordConfigError,
   resolveDeviceSessions,
   sessionCookie,
 } from './auth';
@@ -509,6 +512,9 @@ export async function handleTelegramComplete(request: Request, env: Env): Promis
   if (password.length < MIN_PASSWORD_LEN || password.length > MAX_PASSWORD_LEN) {
     return jsonResp({ error: t.auth.errPasswordMin }, 400);
   }
+  if (isWeakPassword(password, username)) {
+    return jsonResp({ error: t.auth.errPasswordWeak }, 400);
+  }
 
   const existingTg = await env.DB.prepare('SELECT id FROM users WHERE telegram_id = ?')
     .bind(pending.tgId)
@@ -530,7 +536,16 @@ export async function handleTelegramComplete(request: Request, env: Env): Promis
     return jsonResp({ error: t.auth.errAccountsLimitReached }, 400);
   }
 
-  const pwHash = await hashPassword(password);
+  let pwHash: string;
+  try {
+    pwHash = await hashPassword(password, env);
+  } catch (err) {
+    if (err instanceof PasswordConfigError) {
+      console.error('[auth:telegram] PASSWORD_PEPPER is not configured');
+      return jsonResp({ error: t.auth.errServerConfig }, 500);
+    }
+    throw err;
+  }
 
   try {
     await env.DB.prepare(
@@ -538,8 +553,14 @@ export async function handleTelegramComplete(request: Request, env: Env): Promis
     )
       .bind(username, email, pwHash, displayName, bio, pending.tgId)
       .run();
-  } catch {
-    return jsonResp({ error: t.auth.errUsernameTaken }, 409);
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      return jsonResp({ error: t.auth.errUsernameTaken }, 409);
+    }
+    console.error('[auth:telegram] db insert failed', {
+      message: err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200),
+    });
+    return jsonResp({ error: t.auth.errAccountCreate }, 500);
   }
 
   const created = await env.DB.prepare('SELECT id FROM users WHERE telegram_id = ?')

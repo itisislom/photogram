@@ -4,6 +4,7 @@ import {
   getSessionHashFromRequest,
   getUserFromRequest,
   newDeviceCooldownResponse,
+  PasswordConfigError,
   verifyPassword,
 } from './auth';
 import { detectLanguage, getTranslations } from './languages';
@@ -1749,7 +1750,19 @@ export async function handleRecoverE2eeDevice(request: Request, env: Env): Promi
   const userRow = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?')
     .bind(user.id)
     .first<{ password_hash: string }>();
-  if (!userRow || !(await verifyPassword(password, userRow.password_hash))) {
+  let pwValid = false;
+  if (userRow) {
+    try {
+      pwValid = await verifyPassword(password, userRow.password_hash, env);
+    } catch (err) {
+      if (err instanceof PasswordConfigError) {
+        console.error('[e2ee:recover] PASSWORD_PEPPER is not configured');
+        return jsonError(t.auth.errServerConfig, 500, 'SERVER_CONFIG_ERROR');
+      }
+      throw err;
+    }
+  }
+  if (!userRow || !pwValid) {
     return jsonError(t.auth.errInvalidCredentials, 403, 'INVALID_PASSWORD');
   }
 

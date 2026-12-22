@@ -143,6 +143,7 @@ globalThis.fetch = async (input, init) => {
 const r2Store = new Map();
 const env = {
   DB: makeDbAdapter(sqlite),
+  PASSWORD_PEPPER: 'unit-test-pepper-value',
   VAPID_PUBLIC_KEY: base64UrlEncode(vapidPubRaw),
   VAPID_PRIVATE_KEY: vapidPrivJwk.d,
   VAPID_SUBJECT: 'mailto:test@photogramapp.com',
@@ -187,7 +188,7 @@ async function register(username, displayName) {
   const fd = new FormData();
   fd.set('username', username);
   fd.set('display_name', displayName);
-  fd.set('password', 'Password123!');
+  fd.set('password', 'PushStrong!98xQ');
   fd.set('terms', '1');
   const res = await worker.fetch(new Request(`${origin}/api/auth/register`, {
     method: 'POST',

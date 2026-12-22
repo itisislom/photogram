@@ -86,6 +86,7 @@ let mockAiResponse = null;
 function makeEnv(withTelegram = true) {
   return {
     DB: makeSqliteAdapter(sqlite),
+    PASSWORD_PEPPER: 'unit-test-pepper-value',
     STORAGE: {
       async put(key, val, opts) {
         const buf = val instanceof Uint8Array ? new Uint8Array(val) : new Uint8Array(await new Response(val).arrayBuffer());
@@ -452,7 +453,7 @@ try {
   assert.equal(aliceRow.telegram_id, '100001');
   assert.equal(Number(aliceRow.link_previews_enabled), 1, 'Expected link_previews_enabled=1 by default for Telegram signup');
   assert.ok(aliceRow.avatar_key && r2Store.has(aliceRow.avatar_key), 'Expected avatar uploaded to R2');
-  assert.ok(/^[0-9]+:[a-f0-9]+:[a-f0-9]+$/.test(aliceRow.password_hash), 'Expected PBKDF2 password hash');
+  assert.ok(/^v2:100000:[a-f0-9]+:[a-f0-9]+$/.test(aliceRow.password_hash), 'Expected v2 PBKDF2 peppered password hash');
 
   const feedCheck = await worker.fetch(
     new Request('https://photogramapp.com/feed', { headers: { Cookie: aliceSessionCookie } }),
@@ -1654,7 +1655,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261222-v90', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261222-v92', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1673,6 +1674,7 @@ try {
       && stylesCssText.includes('max-height: 18px')
       && stylesCssText.includes('.pics-like-count-btn')
       && stylesCssText.includes('.story-share-btn')
+      && stylesCssText.includes('z-index: 22200;')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
     '/app.css must include v90 navigation (sliding only content, never .bottom-nav), Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
@@ -1688,7 +1690,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261222-v90"')
+    feedMusicHtml.includes('data-app-v="20261222-v92"')
       && feedMusicHtml.includes("p === '/messages'")
       && feedMusicHtml.includes('function isMainTabPath(')
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')
@@ -1725,11 +1727,128 @@ try {
       && !feedMusicHtml.includes('id="storyViewerViewsCount"')
       && feedMusicHtml.includes('pointerDownStartedOnTapZones')
       && feedMusicHtml.includes('forceRestart: true')
+      && feedMusicHtml.includes('stopStoryMusic(true)')
       && feedMusicHtml.includes("e.type === 'pointerup'")
       && messagesNavHtml.includes('setCoverSrcSafe'),
     'Explore must use eager grid batch loading + circular infinite-scroll spinner + instant thumb-to-full Pics upgrade + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
   );
   console.log('27. Instant navigation, For You recs, lazy Explore/Pics, pgMenuLock, voice sync, story eye UI & safety modal removal PASSED');
+
+  const prevGlobalCaches = globalThis.caches;
+  const mockEdgeMap = new Map();
+  globalThis.caches = {
+    default: {
+      async match(reqOrUrl) {
+        const k = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+        const stored = mockEdgeMap.get(k);
+        return stored ? stored.clone() : undefined;
+      },
+      async put(reqOrUrl, res) {
+        const k = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+        mockEdgeMap.set(k, res.clone());
+      },
+      async delete(reqOrUrl) {
+        const k = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+        return mockEdgeMap.delete(k);
+      },
+    },
+  };
+  try {
+    const sampleBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+    const cachePostBaseKey = 'posts/cache_test_post.webp';
+    const cachePostThumbKey = 'posts/cache_test_post_thumb.webp';
+    const cachePostFullKey = 'posts/cache_test_post_full.webp';
+    await envTg.STORAGE.put(cachePostBaseKey, sampleBytes, { httpMetadata: { contentType: 'image/webp' } });
+    await envTg.STORAGE.put(cachePostThumbKey, sampleBytes, { httpMetadata: { contentType: 'image/webp' } });
+    await envTg.STORAGE.put(cachePostFullKey, sampleBytes, { httpMetadata: { contentType: 'image/webp' } });
+    const insPost = sqlite
+      .prepare("INSERT INTO posts (user_id, image_key, caption) VALUES (?, ?, 'cache purge test')")
+      .run(aliceId, cachePostBaseKey);
+    const cachePostId = Number(insPost.lastInsertRowid);
+
+    const getPostBase = await worker.fetch(new Request(`https://photogramapp.com/media/${cachePostBaseKey}`), envTg);
+    const getPostThumb = await worker.fetch(new Request(`https://photogramapp.com/media/${cachePostBaseKey}?v=thumb`), envTg);
+    const getPostDl = await worker.fetch(new Request(`https://photogramapp.com/media/${cachePostBaseKey}?download=1`), envTg);
+    assert.equal(getPostBase.status, 200);
+    assert.equal(getPostThumb.status, 200);
+    assert.equal(getPostDl.status, 200);
+    assert.equal(getPostBase.headers.get('Cache-Control'), 'public, max-age=86400');
+    assert.equal(getPostBase.headers.get('CDN-Cache-Control'), 'public, max-age=86400');
+    assert.ok(!String(getPostBase.headers.get('Cache-Control')).includes('immutable'), 'Public media must not be immutable');
+    assert.ok(mockEdgeMap.size >= 3, 'GET /media/posts/* must populate unified edge cache');
+
+    const delPostRes = await worker.fetch(
+      new Request('https://photogramapp.com/api/posts/delete', {
+        method: 'POST',
+        headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ post_id: cachePostId }),
+      }),
+      envTg,
+    );
+    assert.equal(delPostRes.status, 200);
+    assert.equal((await worker.fetch(new Request(`https://photogramapp.com/media/${cachePostBaseKey}`), envTg)).status, 404, 'Deleted post base media must return 404 (not cached 200)');
+    assert.equal((await worker.fetch(new Request(`https://photogramapp.com/media/${cachePostBaseKey}?v=thumb`), envTg)).status, 404, 'Deleted post thumb must return 404 (not cached 200)');
+    assert.equal((await worker.fetch(new Request(`https://photogramapp.com/media/${cachePostBaseKey}?download=1`), envTg)).status, 404, 'Deleted post download must return 404 (not cached 200)');
+
+    const cacheAvatarKey = 'avatars/cache_test_avatar.webp';
+    await envTg.STORAGE.put(cacheAvatarKey, sampleBytes, { httpMetadata: { contentType: 'image/webp' } });
+    sqlite.prepare('UPDATE users SET avatar_key = ? WHERE id = ?').run(cacheAvatarKey, aliceId);
+    const getAvRes = await worker.fetch(new Request(`https://photogramapp.com/media/${cacheAvatarKey}`), envTg);
+    assert.equal(getAvRes.status, 200);
+    assert.equal(getAvRes.headers.get('Cache-Control'), 'public, max-age=86400');
+    const delAvRes = await worker.fetch(
+      new Request('https://photogramapp.com/api/profile/avatar/delete', {
+        method: 'POST',
+        headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com' },
+      }),
+      envTg,
+    );
+    assert.equal(delAvRes.status, 200);
+    assert.equal((await worker.fetch(new Request(`https://photogramapp.com/media/${cacheAvatarKey}`), envTg)).status, 404, 'Deleted avatar must be purged from edge cache and return 404');
+
+    const cacheStoryDelKey = 'stories/cache_test_story_del.webp';
+    const cacheStoryExpKey = 'stories/cache_test_story_exp.webp';
+    await envTg.STORAGE.put(cacheStoryDelKey, sampleBytes, { httpMetadata: { contentType: 'image/webp' } });
+    await envTg.STORAGE.put(cacheStoryExpKey, sampleBytes, { httpMetadata: { contentType: 'image/webp' } });
+    const futureStoryIso = new Date(Date.now() + 3600 * 1000).toISOString();
+    const pastStoryIso = new Date(Date.now() - 60 * 1000).toISOString();
+    const insStoryDel = sqlite
+      .prepare('INSERT INTO stories (user_id, image_key, created_at, expires_at) VALUES (?, ?, ?, ?)')
+      .run(aliceId, cacheStoryDelKey, new Date().toISOString(), futureStoryIso);
+    sqlite
+      .prepare('INSERT INTO stories (user_id, image_key, created_at, expires_at) VALUES (?, ?, ?, ?)')
+      .run(aliceId, cacheStoryExpKey, pastStoryIso, pastStoryIso);
+
+    const getStoryDelRes = await worker.fetch(new Request(`https://photogramapp.com/media/${cacheStoryDelKey}`), envTg);
+    const getStoryExpRes = await worker.fetch(new Request(`https://photogramapp.com/media/${cacheStoryExpKey}`), envTg);
+    assert.equal(getStoryDelRes.status, 200);
+    assert.equal(getStoryExpRes.status, 200);
+    assert.equal(getStoryDelRes.headers.get('Cache-Control'), 'public, max-age=3600');
+    assert.equal(getStoryDelRes.headers.get('CDN-Cache-Control'), 'public, max-age=3600');
+    assert.ok(!String(getStoryDelRes.headers.get('Cache-Control')).includes('immutable'));
+
+    const delStoryCacheRes = await worker.fetch(
+      new Request('https://photogramapp.com/api/stories/delete', {
+        method: 'POST',
+        headers: { Cookie: aliceSessionCookie, Origin: 'https://photogramapp.com', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ story_id: Number(insStoryDel.lastInsertRowid) }),
+      }),
+      envTg,
+    );
+    assert.equal(delStoryCacheRes.status, 200);
+    assert.equal((await worker.fetch(new Request(`https://photogramapp.com/media/${cacheStoryDelKey}`), envTg)).status, 404, 'Deleted story must be purged from edge cache and return 404');
+
+    sqlite.prepare("DELETE FROM auth_rate_limits WHERE key = 'stories:gc'").run();
+    const gcFeedRes = await worker.fetch(
+      new Request('https://photogramapp.com/api/stories/feed', { headers: { Cookie: aliceSessionCookie } }),
+      envTg,
+    );
+    assert.equal(gcFeedRes.status, 200);
+    assert.equal((await worker.fetch(new Request(`https://photogramapp.com/media/${cacheStoryExpKey}`), envTg)).status, 404, 'Pruned expired story must be purged from edge cache and return 404');
+  } finally {
+    globalThis.caches = prevGlobalCaches;
+  }
+  console.log('28. Unified public media Edge Cache URL, <=24h non-immutable headers & purge for posts/avatars/stories/expired stories PASSED');
 
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {

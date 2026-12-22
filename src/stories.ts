@@ -11,6 +11,8 @@ import {
   getClientIp,
   hasAdminPermission,
   parsePositiveId,
+  PUBLIC_STORY_CACHE_CONTROL,
+  purgePublicMediaEdgeCache,
   readJsonWithLimit,
   validateImageBytes,
 } from './security';
@@ -168,10 +170,11 @@ export async function pruneExpiredStories(env: Env, force = false): Promise<void
     const rows = expired.results || [];
     if (rows.length === 0) return;
 
-    const delR2 = rows
-      .filter((r) => r.image_key && r.image_key.startsWith('stories/'))
-      .map((r) => env.STORAGE.delete(r.image_key).catch(() => {}));
-    await Promise.all(delR2);
+    const expiredKeys = rows
+      .map((r) => r.image_key)
+      .filter((k): k is string => Boolean(k && k.startsWith('stories/')));
+    await Promise.all(expiredKeys.map((k) => env.STORAGE.delete(k).catch(() => {})));
+    await purgePublicMediaEdgeCache(expiredKeys);
 
     const ids = rows.map((r) => Number(r.id)).filter((id) => Number.isInteger(id) && id > 0);
     if (ids.length > 0) {
@@ -466,7 +469,7 @@ export async function handleCreateStory(request: Request, env: Env): Promise<Res
   await env.STORAGE.put(imageKey, bytes, {
     httpMetadata: {
       contentType: detected.mime,
-      cacheControl: 'public, max-age=86400',
+      cacheControl: PUBLIC_STORY_CACHE_CONTROL,
     },
   });
 
@@ -806,6 +809,7 @@ export async function handleDeleteStory(request: Request, env: Env): Promise<Res
 
   if (story.image_key && story.image_key.startsWith('stories/')) {
     await env.STORAGE.delete(story.image_key).catch(() => {});
+    await purgePublicMediaEdgeCache([story.image_key]);
   }
   await env.DB.prepare('DELETE FROM stories WHERE id = ?1').bind(storyId).run();
 

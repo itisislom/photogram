@@ -183,6 +183,7 @@ function makeEnv(aiRunImpl, opts = {}) {
     AI: aiRunImpl ? { run: aiRunImpl } : undefined,
     ADMIN_PERMISSIONS: opts.adminPermissions || '',
     KLIPY_API: opts.klipyApi || '',
+    PASSWORD_PEPPER: 'unit-test-pepper-value',
   };
 
   return { env, r2Writes, r2Deletes, dbInserts, dbDeletes };

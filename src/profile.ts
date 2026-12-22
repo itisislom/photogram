@@ -14,6 +14,7 @@ import {
   getClientIp,
   hasAdminPermission,
   parsePositiveId,
+  purgePublicMediaEdgeCache,
   readJsonWithLimit,
   validateImageBytes,
 } from './security';
@@ -425,6 +426,7 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
     try {
       await env.STORAGE.delete(oldAvatarKey);
     } catch { }
+    await purgePublicMediaEdgeCache([oldAvatarKey]);
   }
 
   return jsonResponse({
@@ -473,16 +475,7 @@ export async function handleDeleteAvatar(request: Request, env: Env): Promise<Re
     try {
       await env.STORAGE.delete(oldAvatarKey);
     } catch { }
-    try {
-      const edge = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
-      if (edge) {
-        for (const dl of ['0', '1']) {
-          try {
-            await edge.delete(`https://media-cache.photogram.internal/${encodeURIComponent(oldAvatarKey)}?dl=${dl}`);
-          } catch { }
-        }
-      }
-    } catch { }
+    await purgePublicMediaEdgeCache([oldAvatarKey]);
   }
 
   return jsonResponse({

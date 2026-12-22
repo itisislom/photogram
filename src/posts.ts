@@ -14,6 +14,8 @@ import {
   getClientIp,
   hasAdminPermission,
   parsePositiveId,
+  PUBLIC_MEDIA_CACHE_CONTROL,
+  purgePublicMediaEdgeCache,
   readJsonWithLimit,
   validateImageBytes,
 } from './security';
@@ -25,7 +27,6 @@ const MAX_CAROUSEL_ASPECT_DIFF = 0.04;
 const MIN_POST_ASPECT = 0.54;
 const MAX_POST_ASPECT = 1.95;
 const MAX_CAPTION_LEN = 1000;
-const PUBLIC_MEDIA_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 export async function attachPostMedia<T extends Post>(env: Env, posts: T[]): Promise<T[]> {
   if (!posts || posts.length === 0) return posts;
@@ -87,21 +88,6 @@ function derivePostVariantKeys(imageKey: string): { thumbKey: string | null; ful
     thumbKey: `${base}_thumb.webp`,
     fullKey: `${base}_full.webp`,
   };
-}
-
-async function purgePublicMediaEdgeCache(keys: string[]): Promise<void> {
-  try {
-    const edge = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
-    if (!edge) return;
-    for (const k of keys) {
-      if (!k) continue;
-      for (const dl of ['0', '1']) {
-        try {
-          await edge.delete(`https://media-cache.photogram.internal/${encodeURIComponent(k)}?dl=${dl}`);
-        } catch {}
-      }
-    }
-  } catch {}
 }
 
 function parsePostMusicFromForm(form: FormData): {

@@ -72,10 +72,13 @@ export interface Translations {
     errUsernameForbidden: string;
     errDisplayNameRequired: string;
     errPasswordMin: string;
+    errPasswordWeak: string;
     errTermsRequired: string;
     errTooManyRegAttempts: (mins: number) => string;
     errUsernameTaken: string;
     errAccountCreate: string;
+    errSessionCreateLogin: string;
+    errServerConfig: string;
     errTooManyIpAttempts: (mins: number) => string;
     errLoginRequired: string;
     errAccountLocked: (mins: number) => string;

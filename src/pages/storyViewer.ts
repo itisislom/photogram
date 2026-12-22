@@ -539,9 +539,14 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     muteBtn.setAttribute('title', lbl);
   }
 
-  function stopStoryMusic() {
+  function stopStoryMusic(immediate) {
     if (window.pgPostMusic && window.pgPostMusic.stop) {
-      try { window.pgPostMusic.stop(); } catch (e) {}
+      try {
+        window.pgPostMusic.stop(immediate ? { immediate: true } : undefined);
+      } catch (e) {}
+    }
+    if (immediate && window.__pgStopExploreMusicAudio) {
+      try { window.__pgStopExploreMusicAudio(); } catch (e) {}
     }
   }
 
@@ -654,7 +659,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     } else {
       if (musicLink) musicLink.style.display = 'none';
       if (muteBtn) muteBtn.style.display = 'none';
-      stopStoryMusic();
+      stopStoryMusic(true);
       warmStoryMusic(stories, activeIdx);
     }
     var isOwn = isOwnStoryItem(item);
@@ -717,6 +722,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
 
   window.openStoryViewer = function(list, startIndex, opts) {
     if (!modal || !Array.isArray(list) || list.length === 0) return false;
+    stopStoryMusic(true);
     stories = list.slice();
     optsRef = opts || {};
     isOpen = true;

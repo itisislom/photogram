@@ -5,11 +5,15 @@ import { revokeUserRealtimeSessions } from './realtime';
 import { invalidateRecommendationCaches } from './recommendations';
 import {
   checkContentLength,
+  consumeBurstWithLockoutAtomic,
   consumeRateLimitAtomic,
   getClientIp,
   parsePositiveId,
+  purgePublicMediaEdgeCache,
   readJsonWithLimit,
   recordFailureAtomic,
+  releaseQuotaSlotAtomic,
+  reserveQuotaSlotAtomic,
 } from './security';
 
 const PBKDF2_ITERATIONS = 100_000;
@@ -25,8 +29,93 @@ const MAX_PASSWORD_LEN = 256;
 const MAX_DISPLAY_NAME_LEN = 40;
 const MAX_EMAIL_LEN = 254;
 const TOKEN_HEX_RE = /^[a-f0-9]{64}$/;
+const HEX_RE = /^[a-f0-9]+$/i;
 export const MAX_SAVED_ACCOUNTS = 5;
 const MAX_CANDIDATE_TOKENS = MAX_SAVED_ACCOUNTS + 2;
+const REG_ATTEMPT_LIMIT = 15;
+const REG_ATTEMPT_WINDOW_SEC = 900;
+const REG_SUCCESS_LIMIT = 5;
+const REG_SUCCESS_WINDOW_SEC = 3600;
+
+const COMMON_WEAK_PASSWORDS = new Set([
+  '12345678', '123456789', '1234567890', '0123456789', '987654321', '87654321',
+  '11111111', '00000000', '22222222', '33333333', '44444444', '55555555',
+  '66666666', '77777777', '88888888', '99999999', '12121212', '12312312',
+  '123123123', '12341234', '11223344', '00001111', 'password', 'password1',
+  'password12', 'password123', 'password1234', 'passw0rd', 'p@ssword', 'p@ssw0rd',
+  'qwerty12', 'qwerty123', 'qwerty1234', 'qwerty12345', 'qwertyui', 'qwertyuiop',
+  'asdfghjk', 'asdfghjkl', 'zxcvbnm1', 'zxcvbnm123', '1q2w3e4r', '1q2w3e4r5t',
+  '1qaz2wsx', 'zaq12wsx', 'q1w2e3r4', 'qazwsxedc', '1234qwer', 'qwer1234',
+  'abcd1234', 'abc12345', 'a1b2c3d4', 'admin123', 'admin1234', 'administrator',
+  'letmein1', 'letmein123', 'welcome1', 'welcome123', 'iloveyou', 'iloveyou1',
+  'sunshine', 'princess', 'football', 'baseball', 'dragon12', 'monkey12',
+  'master12', 'shadow12', 'superman', 'trustno1', 'photogram', 'photogram123',
+  'instagram', 'telegram', 'parol123', 'parol1234',
+]);
+
+export class PasswordConfigError extends Error {
+  constructor() {
+    super('PASSWORD_PEPPER is not configured');
+    this.name = 'PasswordConfigError';
+  }
+}
+
+export function isWeakPassword(password: string, username: string): boolean {
+  const pwLower = (password || '').trim().toLowerCase();
+  if (!pwLower) return true;
+  if (/^(.)\1+$/.test(pwLower)) return true;
+  const userLower = (username || '').trim().toLowerCase();
+  const pwCompact = pwLower.replace(/[^a-z0-9]/g, '');
+  const userCompact = userLower.replace(/[^a-z0-9]/g, '');
+  if (userLower.length > 0) {
+    if (pwLower === userLower) return true;
+    if (userCompact.length >= 3 && pwCompact === userCompact) return true;
+    if (userLower.length >= 3 && pwLower === userLower.split('').reverse().join('')) return true;
+  }
+  if (COMMON_WEAK_PASSWORDS.has(pwLower) || (pwCompact.length >= 8 && COMMON_WEAK_PASSWORDS.has(pwCompact))) {
+    return true;
+  }
+  return false;
+}
+
+export function isUniqueConstraintError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const rec = err as { code?: unknown; errcode?: unknown; message?: unknown; cause?: { code?: unknown; message?: unknown } };
+  const code = typeof rec.code === 'string' ? rec.code : '';
+  const causeCode = rec.cause && typeof rec.cause.code === 'string' ? rec.cause.code : '';
+  if (
+    code === '23505' ||
+    causeCode === '23505' ||
+    code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+    code === 'SQLITE_CONSTRAINT_PRIMARYKEY' ||
+    rec.errcode === 2067
+  ) {
+    return true;
+  }
+  const msg = `${typeof rec.message === 'string' ? rec.message : ''} ${rec.cause && typeof rec.cause.message === 'string' ? rec.cause.message : ''}`.toLowerCase();
+  return (
+    msg.includes('unique constraint failed') ||
+    msg.includes('duplicate key value violates unique constraint')
+  );
+}
+
+function getSafeDbErrorMeta(err: unknown): { code: string; message: string } {
+  if (!err || typeof err !== 'object') {
+    return { code: '', message: String(err || 'unknown').slice(0, 200) };
+  }
+  const rec = err as { code?: unknown; errcode?: unknown; message?: unknown };
+  const code = typeof rec.code === 'string'
+    ? rec.code
+    : (typeof rec.errcode === 'number' ? String(rec.errcode) : '');
+  const message = typeof rec.message === 'string' ? rec.message.slice(0, 200) : 'unknown';
+  return { code, message };
+}
+
+function getPasswordPepper(env?: Pick<Env, 'PASSWORD_PEPPER'> | null): string {
+  const raw = env && typeof env.PASSWORD_PEPPER === 'string' ? env.PASSWORD_PEPPER.trim() : '';
+  if (!raw) throw new PasswordConfigError();
+  return raw;
+}
 
 
 function hex(buf: ArrayBuffer | Uint8Array): string {
@@ -158,14 +247,27 @@ function jsonError(message: string, status: number): Response {
   return jsonResponse({ error: message }, status);
 }
 
+async function applyPasswordPepper(password: string, pepper: string): Promise<Uint8Array> {
+  const enc = new TextEncoder();
+  const hmacKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(pepper),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const mac = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(password));
+  return new Uint8Array(mac);
+}
+
 async function deriveKey(
-  password: string,
+  material: Uint8Array,
   salt: Uint8Array,
   iterations: number,
 ): Promise<Uint8Array> {
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(password),
+    material,
     'PBKDF2',
     false,
     ['deriveBits'],
@@ -178,20 +280,52 @@ async function deriveKey(
   return new Uint8Array(bits);
 }
 
-export async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string, env: Pick<Env, 'PASSWORD_PEPPER'>): Promise<string> {
+  const pepper = getPasswordPepper(env);
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
-  const hash = await deriveKey(password, salt, PBKDF2_ITERATIONS);
-  return `${PBKDF2_ITERATIONS}:${hex(salt)}:${hex(hash)}`;
+  const peppered = await applyPasswordPepper(password, pepper);
+  const hash = await deriveKey(peppered, salt, PBKDF2_ITERATIONS);
+  return `v2:${PBKDF2_ITERATIONS}:${hex(salt)}:${hex(hash)}`;
 }
 
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+export function needsPasswordRehash(stored: string): boolean {
+  if (typeof stored !== 'string' || !stored.startsWith('v2:')) return true;
   const parts = stored.split(':');
-  const iterations = parseInt(parts[0], 10);
-  const salt = unhex(parts[1]);
-  const storedHash = unhex(parts[2]);
-  const computed = await deriveKey(password, salt, iterations);
-  if (computed.byteLength !== storedHash.byteLength) return false;
-  return crypto.subtle.timingSafeEqual(computed, storedHash);
+  return parts.length !== 4 || parseInt(parts[1], 10) !== PBKDF2_ITERATIONS;
+}
+
+export async function verifyPassword(
+  password: string,
+  stored: string,
+  env: Pick<Env, 'PASSWORD_PEPPER'>,
+): Promise<boolean> {
+  const pepper = getPasswordPepper(env);
+  if (typeof stored !== 'string' || !stored) return false;
+  const parts = stored.split(':');
+  if (parts.length === 4 && parts[0] === 'v2') {
+    const iterations = parseInt(parts[1], 10);
+    if (!Number.isInteger(iterations) || iterations <= 0 || iterations > PBKDF2_ITERATIONS) return false;
+    if (!parts[2] || !parts[3] || parts[2].length % 2 !== 0 || parts[3].length % 2 !== 0) return false;
+    if (!HEX_RE.test(parts[2]) || !HEX_RE.test(parts[3])) return false;
+    const salt = unhex(parts[2]);
+    const storedHash = unhex(parts[3]);
+    const peppered = await applyPasswordPepper(password, pepper);
+    const computed = await deriveKey(peppered, salt, iterations);
+    if (computed.byteLength !== storedHash.byteLength) return false;
+    return crypto.subtle.timingSafeEqual(computed, storedHash);
+  }
+  if (parts.length === 3) {
+    const iterations = parseInt(parts[0], 10);
+    if (!Number.isInteger(iterations) || iterations <= 0 || iterations > PBKDF2_ITERATIONS) return false;
+    if (!parts[1] || !parts[2] || parts[1].length % 2 !== 0 || parts[2].length % 2 !== 0) return false;
+    if (!HEX_RE.test(parts[1]) || !HEX_RE.test(parts[2])) return false;
+    const salt = unhex(parts[1]);
+    const storedHash = unhex(parts[2]);
+    const computed = await deriveKey(new TextEncoder().encode(password), salt, iterations);
+    if (computed.byteLength !== storedHash.byteLength) return false;
+    return crypto.subtle.timingSafeEqual(computed, storedHash);
+  }
+  return false;
 }
 
 export function isSecure(request: Request): boolean {
@@ -426,17 +560,19 @@ export async function getUserFromRequest(env: Env, request: Request): Promise<Us
 export async function handleRegister(request: Request, env: Env): Promise<Response> {
   const t = getTranslations(detectLanguage(request));
   const ip = getClientIp(request);
-  const rateKey = `reg:${ip}`;
+  const attemptRateKey = `reg:attempt:${ip}`;
+  const successRateKey = `reg:${ip}`;
   const now = Math.floor(Date.now() / 1000);
 
-  const regCheck = await env.DB.prepare(
-    'SELECT attempts, locked_until, updated_at FROM auth_rate_limits WHERE key = ?',
-  )
-    .bind(rateKey)
-    .first<{ attempts: number; locked_until: number; updated_at: number }>();
-
-  if (regCheck && regCheck.locked_until > now) {
-    const remainingMinutes = Math.max(1, Math.ceil((regCheck.locked_until - now) / 60));
+  const attemptCheck = await consumeBurstWithLockoutAtomic(
+    env,
+    attemptRateKey,
+    REG_ATTEMPT_LIMIT,
+    REG_ATTEMPT_WINDOW_SEC,
+    REG_ATTEMPT_WINDOW_SEC,
+  );
+  if (!attemptCheck.allowed) {
+    const remainingMinutes = Math.max(1, Math.ceil(Math.max(1, attemptCheck.lockedUntil - now) / 60));
     return jsonError(t.auth.errTooManyRegAttempts(remainingMinutes), 429);
   }
 
@@ -481,50 +617,110 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
     return jsonError(t.auth.errPasswordMin, 400);
   }
 
-  const existing = await env.DB.prepare(
-    'SELECT id FROM users WHERE username = ? OR email = ?',
-  )
-    .bind(username, email)
-    .first();
-
-  if (existing) return jsonError(t.auth.errUsernameTaken, 409);
-
-  const deviceSessions = await resolveDeviceSessions(env, request);
-  if (deviceSessions.entries.length >= MAX_SAVED_ACCOUNTS) {
-    return jsonError(t.auth.errAccountsLimitReached, 400);
+  if (isWeakPassword(password, username)) {
+    return jsonError(t.auth.errPasswordWeak, 400);
   }
-
-  const pwHash = await hashPassword(password);
 
   try {
-    await env.DB.prepare(
-      'INSERT INTO users (username, email, password_hash, display_name, link_previews_enabled) VALUES (?, ?, ?, ?, 1)',
-    )
-      .bind(username, email, pwHash, displayName || username)
-      .run();
-  } catch {
-    return jsonError(t.auth.errUsernameTaken, 409);
+    getPasswordPepper(env);
+  } catch (err) {
+    if (err instanceof PasswordConfigError) {
+      console.error('[auth:register] PASSWORD_PEPPER is not configured');
+      return jsonError(t.auth.errServerConfig, 500);
+    }
+    throw err;
   }
 
-  const user = await env.DB.prepare('SELECT id FROM users WHERE username = ?')
-    .bind(username)
-    .first<{ id: number }>();
+  const quota = await reserveQuotaSlotAtomic(env, successRateKey, REG_SUCCESS_LIMIT, REG_SUCCESS_WINDOW_SEC);
+  if (!quota.allowed) {
+    const remainingMinutes = Math.max(1, Math.ceil(Math.max(1, quota.remainingSeconds) / 60));
+    return jsonError(t.auth.errTooManyRegAttempts(remainingMinutes), 429);
+  }
 
-  if (!user) return jsonError(t.auth.errAccountCreate, 500);
+  let userCreated = false;
+  let createdUserId = 0;
+  let deviceSessions: { entries: DeviceSessionEntry[]; activeRaw: string | null; rawCookieValue: string };
+  try {
+    deviceSessions = await resolveDeviceSessions(env, request);
+    if (deviceSessions.entries.length >= MAX_SAVED_ACCOUNTS) {
+      return jsonError(t.auth.errAccountsLimitReached, 400);
+    }
 
-  await recordFailureAtomic(env, rateKey, 5, 3600, 3600);
+    const existing = await env.DB.prepare(
+      'SELECT id FROM users WHERE username = ? OR email = ?',
+    )
+      .bind(username, email)
+      .first();
+
+    if (existing) return jsonError(t.auth.errUsernameTaken, 409);
+
+    let pwHash: string;
+    try {
+      pwHash = await hashPassword(password, env);
+    } catch (err) {
+      if (err instanceof PasswordConfigError) {
+        console.error('[auth:register] PASSWORD_PEPPER is not configured');
+        return jsonError(t.auth.errServerConfig, 500);
+      }
+      throw err;
+    }
+
+    try {
+      await env.DB.prepare(
+        'INSERT INTO users (username, email, password_hash, display_name, link_previews_enabled) VALUES (?, ?, ?, ?, 1)',
+      )
+        .bind(username, email, pwHash, displayName || username)
+        .run();
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        return jsonError(t.auth.errUsernameTaken, 409);
+      }
+      console.error('[auth:register] db insert failed', getSafeDbErrorMeta(err));
+      return jsonError(t.auth.errAccountCreate, 500);
+    }
+
+    const user = await env.DB.prepare('SELECT id FROM users WHERE username = ?')
+      .bind(username)
+      .first<{ id: number }>();
+
+    if (!user) return jsonError(t.auth.errAccountCreate, 500);
+    createdUserId = Number(user.id);
+    userCreated = true;
+  } finally {
+    if (!userCreated) {
+      await releaseQuotaSlotAtomic(env, successRateKey, quota.windowStart);
+    }
+  }
 
   const secure = isSecure(request);
-  const token = await createSession(env, user.id);
+  let token: string;
+  try {
+    token = await createSession(env, createdUserId);
+  } catch (err) {
+    console.error('[auth:register] session create failed', {
+      user_id: createdUserId,
+      ...getSafeDbErrorMeta(err),
+    });
+    return jsonResponse(
+      {
+        error: t.auth.errSessionCreateLogin,
+        code: 'SESSION_CREATE_FAILED',
+        account_created: true,
+        redirect: '/login',
+      },
+      503,
+    );
+  }
+
   const updatedTokens = [...deviceSessions.entries.map((e) => e.rawToken), token].slice(0, MAX_SAVED_ACCOUNTS);
 
-  return jsonResponse({ success: true, user_id: Number(user.id) }, 201, undefined, [
+  return jsonResponse({ success: true, user_id: createdUserId }, 201, undefined, [
     sessionCookie(token, secure),
     buildAccountsCookie(updatedTokens, secure),
   ]);
 }
 
-const DUMMY_PASSWORD_HASH = '100000:00112233445566778899aabbccddeeff:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+const DUMMY_PASSWORD_HASH = 'v2:100000:00112233445566778899aabbccddeeff:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 export async function handleLogin(request: Request, env: Env): Promise<Response> {
   const t = getTranslations(detectLanguage(request));
@@ -586,10 +782,18 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
     .first<{ id: number; password_hash: string }>();
 
   let valid = false;
-  if (user) {
-    valid = await verifyPassword(password, user.password_hash);
-  } else {
-    await verifyPassword(password, DUMMY_PASSWORD_HASH);
+  try {
+    if (user) {
+      valid = await verifyPassword(password, user.password_hash, env);
+    } else {
+      await verifyPassword(password, DUMMY_PASSWORD_HASH, env);
+    }
+  } catch (err) {
+    if (err instanceof PasswordConfigError) {
+      console.error('[auth:login] PASSWORD_PEPPER is not configured');
+      return jsonError(t.auth.errServerConfig, 500);
+    }
+    throw err;
   }
 
   if (!user || !valid) {
@@ -602,6 +806,24 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
       return jsonError(t.auth.errLoginLocked15m, 429);
     }
     return jsonError(t.auth.errInvalidCredentials, 401);
+  }
+
+  if (needsPasswordRehash(user.password_hash)) {
+    try {
+      const upgradedHash = await hashPassword(password, env);
+      await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+        .bind(upgradedHash, user.id)
+        .run();
+    } catch (err) {
+      if (err instanceof PasswordConfigError) {
+        console.error('[auth:login] PASSWORD_PEPPER is not configured');
+        return jsonError(t.auth.errServerConfig, 500);
+      }
+      console.error('[auth:login] password rehash update failed', {
+        user_id: Number(user.id),
+        ...getSafeDbErrorMeta(err),
+      });
+    }
   }
 
   const deviceSessions = await resolveDeviceSessions(env, request);
@@ -735,6 +957,10 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     return jsonError(t.auth.errPasswordSame, 400);
   }
 
+  if (isWeakPassword(newPassword, currentUser.username)) {
+    return jsonError(t.auth.errPasswordWeak, 400);
+  }
+
   const userRow = await env.DB.prepare('SELECT id, password_hash FROM users WHERE id = ?')
     .bind(currentUser.id)
     .first<{ id: number; password_hash: string }>();
@@ -743,7 +969,16 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     return jsonError(t.common.authRequired, 401);
   }
 
-  const valid = await verifyPassword(currentPassword, userRow.password_hash);
+  let valid = false;
+  try {
+    valid = await verifyPassword(currentPassword, userRow.password_hash, env);
+  } catch (err) {
+    if (err instanceof PasswordConfigError) {
+      console.error('[auth:change-password] PASSWORD_PEPPER is not configured');
+      return jsonError(t.auth.errServerConfig, 500);
+    }
+    throw err;
+  }
   if (!valid) {
     const fail = await recordFailureAtomic(env, rateKey, 5, 900, 900);
     if (fail.attempts >= 5) {
@@ -757,7 +992,16 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     .filter((e) => e.user.id !== currentUser.id)
     .map((e) => e.rawToken);
 
-  const newHash = await hashPassword(newPassword);
+  let newHash: string;
+  try {
+    newHash = await hashPassword(newPassword, env);
+  } catch (err) {
+    if (err instanceof PasswordConfigError) {
+      console.error('[auth:change-password] PASSWORD_PEPPER is not configured');
+      return jsonError(t.auth.errServerConfig, 500);
+    }
+    throw err;
+  }
   await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
     .bind(newHash, currentUser.id)
     .run();
@@ -938,7 +1182,16 @@ export async function handleDeleteAccount(request: Request, env: Env): Promise<R
     return jsonError(t.common.authRequired, 401);
   }
 
-  const valid = await verifyPassword(password, userRow.password_hash);
+  let valid = false;
+  try {
+    valid = await verifyPassword(password, userRow.password_hash, env);
+  } catch (err) {
+    if (err instanceof PasswordConfigError) {
+      console.error('[auth:delete-account] PASSWORD_PEPPER is not configured');
+      return jsonError(t.auth.errServerConfig, 500);
+    }
+    throw err;
+  }
   if (!valid) {
     return jsonError(t.auth.errCurrentPasswordWrong, 403);
   }
@@ -970,6 +1223,15 @@ export async function handleDeleteAccount(request: Request, env: Env): Promise<R
       .bind(currentUser.id)
       .all<{ image_key: string }>();
     for (const r of mediaRows.results || []) addPostKeyWithVariants(r.image_key);
+  } catch {}
+
+  try {
+    const storyRows = await env.DB.prepare('SELECT image_key FROM stories WHERE user_id = ?')
+      .bind(currentUser.id)
+      .all<{ image_key: string }>();
+    for (const r of storyRows.results || []) {
+      if (r.image_key && r.image_key.startsWith('stories/')) r2Keys.add(r.image_key);
+    }
   } catch {}
 
   try {
@@ -1016,18 +1278,7 @@ export async function handleDeleteAccount(request: Request, env: Env): Promise<R
       const batch = keysArray.slice(i, i + 25);
       await Promise.all(batch.map((k) => env.STORAGE.delete(k).catch(() => {})));
     }
-    try {
-      const edgeCache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default || null;
-      if (edgeCache) {
-        const publicKeys = keysArray.filter((k) => k.startsWith('posts/') || k.startsWith('avatars/'));
-        await Promise.all(
-          publicKeys.flatMap((k) => [
-            edgeCache.delete(`https://media-cache.photogram.internal/${encodeURIComponent(k)}?dl=0`).catch(() => {}),
-            edgeCache.delete(`https://media-cache.photogram.internal/${encodeURIComponent(k)}?dl=1`).catch(() => {}),
-          ]),
-        );
-      }
-    } catch {}
+    await purgePublicMediaEdgeCache(keysArray);
   }
 
   try {

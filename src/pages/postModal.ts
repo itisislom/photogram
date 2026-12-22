@@ -1637,6 +1637,8 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
 
   var onPostModalEsc = function(e) {
     if (e.key === 'Escape' && viewModal && viewModal.classList.contains('visible')) {
+      var storyModal = document.getElementById('storyViewerModal');
+      if (storyModal && storyModal.classList.contains('visible')) return;
       var postMenu = document.getElementById('appPostMenuModal');
       if (postMenu && postMenu.classList.contains('visible')) return;
       closePostView(false);

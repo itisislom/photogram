@@ -1,5 +1,5 @@
 import { Env } from './types';
-import { checkNewDeviceSessionCooldown, getUserFromRequest, newDeviceCooldownResponse, verifyPassword } from './auth';
+import { checkNewDeviceSessionCooldown, getUserFromRequest, newDeviceCooldownResponse, PasswordConfigError, verifyPassword } from './auth';
 import { detectLanguage, getTranslations } from './languages';
 import { checkContentLength, consumeRateLimitAtomic, parsePositiveId, readJsonWithLimit } from './security';
 import { emitUserEvent } from './realtime';
@@ -1069,7 +1069,15 @@ export async function handleDeleteBackup(request: Request, env: Env): Promise<Re
       .bind(user.id)
       .first<{ password_hash: string }>();
     if (uRow) {
-      authorized = await verifyPassword(password, uRow.password_hash);
+      try {
+        authorized = await verifyPassword(password, uRow.password_hash, env);
+      } catch (err) {
+        if (err instanceof PasswordConfigError) {
+          console.error('[backup:delete] PASSWORD_PEPPER is not configured');
+          return jsonError(t.auth.errServerConfig, 500, 'SERVER_CONFIG_ERROR');
+        }
+        throw err;
+      }
     }
   }
 
