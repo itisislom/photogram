@@ -53,7 +53,6 @@ html {
 #appPageRoot {
   min-height: 100dvh;
   background: var(--bg-primary);
-  transition: opacity 0.16s ease;
 }
 
 body {
@@ -1090,7 +1089,7 @@ body {
 }
 
 .bottom-nav-item:active {
-  opacity: 0.6;
+  opacity: 0.78;
 }
 
 .bottom-nav-item.active {
@@ -1100,6 +1099,12 @@ body {
 .bottom-nav-item svg {
   width: 24px;
   height: 24px;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.bottom-nav-item:active svg {
+  transform: scale(0.86);
 }
 
 .profile-grid {
@@ -1678,34 +1683,63 @@ body {
   }
 }
 
-@view-transition {
-  navigation: auto;
-}
-
-::view-transition-old(root) {
-  animation: 0.2s ease forwards pageFadeOut;
-}
-
-::view-transition-new(root) {
-  animation: 0.2s ease forwards pageFadeIn;
-}
-
-@keyframes pageFadeOut {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
 @keyframes pageFadeIn {
   from {
-    opacity: 0;
+    opacity: 1;
   }
   to {
     opacity: 1;
   }
+}
+
+@keyframes pgNavPushIn {
+  from {
+    opacity: 1;
+    transform: translate3d(14%, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pgNavPopIn {
+  from {
+    opacity: 1;
+    transform: translate3d(-8%, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+html[data-nav-kind="tab"] #appPageRoot,
+html[data-nav-kind="tab"] #appPageRoot .app-layout,
+html[data-nav-kind="tab"] #appPageRoot .main-content,
+html[data-nav-kind="tab"] #appPageRoot .feed-page,
+html[data-nav-kind="tab"] #appPageRoot .feed-container,
+html[data-nav-kind="tab"] #appPageRoot .explore-page,
+html[data-nav-kind="tab"] #appPageRoot .profile-page,
+html[data-nav-kind="tab"] #appPageRoot .profile-container,
+html[data-nav-kind="tab"] #appPageRoot .dm-shell {
+  animation: none !important;
+  transition: none !important;
+}
+
+html[data-nav-kind="push"] #appPageRoot {
+  animation: pgNavPushIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+html[data-nav-kind="pop"] #appPageRoot {
+  animation: pgNavPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+html[data-nav-kind="push"] #appPageRoot .app-layout > *:not(.bottom-nav),
+html[data-nav-kind="pop"] #appPageRoot .app-layout > *:not(.bottom-nav) {
+  animation: none !important;
 }
 
 .modal-backdrop {
@@ -5926,7 +5960,11 @@ body.dm-lock-scroll {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  transition: background 0.2s ease, opacity 0.2s ease;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.dm-conv-item:active {
+  background: var(--bg-tertiary, rgba(128, 128, 128, 0.14));
 }
 
 .dm-conv-item:hover,
@@ -6897,7 +6935,7 @@ body.dm-lock-scroll {
 .dm-voice-live-bars {
   flex: 1;
   min-width: 0;
-  height: 26px;
+  height: 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -6906,12 +6944,13 @@ body.dm-lock-scroll {
 }
 
 .dm-voice-live-bar {
-  width: 2.5px;
-  min-height: 4px;
-  max-height: 24px;
-  border-radius: 2px;
+  width: 2px;
+  min-height: 2px;
+  max-height: 18px;
+  border-radius: 99px;
   background: var(--accent-color, #0095f6);
   flex-shrink: 0;
+  transition: height 0.06s linear;
 }
 
 .dm-composer.is-voice-cancelling .dm-voice-live-bar {
@@ -6978,7 +7017,7 @@ body.dm-lock-scroll {
 }
 
 .dm-voice-wave {
-  height: 26px;
+  height: 20px;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -6987,12 +7026,12 @@ body.dm-lock-scroll {
 }
 
 .dm-voice-bar {
-  flex: 1 1 2.5px;
+  flex: 1 1 2px;
   min-width: 2px;
-  max-width: 3px;
-  min-height: 4px;
-  max-height: 24px;
-  border-radius: 2px;
+  max-width: 2.5px;
+  min-height: 2px;
+  max-height: 18px;
+  border-radius: 99px;
   background: var(--accent-color, #0095f6);
   opacity: 0.35;
 }
@@ -7178,6 +7217,7 @@ body.dm-lock-scroll {
 
 @media (max-width: 768px) {
   .dm-shell {
+    position: relative;
     max-width: none;
     border: none;
     height: calc(100dvh - 54px - env(safe-area-inset-bottom, 0px));
@@ -7188,6 +7228,24 @@ body.dm-lock-scroll {
     max-width: none;
     min-width: 0;
     border-right: none;
+  }
+
+  @keyframes dmThreadSlideIn {
+    from {
+      transform: translate3d(100%, 0, 0);
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes dmThreadSlideOut {
+    from {
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      transform: translate3d(100%, 0, 0);
+    }
   }
 
   .dm-thread {
@@ -7206,14 +7264,38 @@ body.dm-lock-scroll {
   }
 
   .dm-shell.has-active-chat .dm-sidebar {
-    display: none;
+    display: flex;
+    width: 100%;
+    height: 100%;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .dm-shell.has-active-chat.dm-thread-entering .dm-sidebar,
+  .dm-shell.has-active-chat.dm-thread-leaving .dm-sidebar {
+    visibility: visible;
   }
 
   .dm-shell.has-active-chat .dm-thread {
     display: flex;
+    position: absolute;
+    inset: 0;
+    width: 100%;
     height: 100%;
     min-height: 0;
     overflow: hidden;
+    background: var(--bg-primary);
+    z-index: 5;
+  }
+
+  .dm-shell.has-active-chat.dm-thread-entering .dm-thread {
+    will-change: transform;
+    animation: dmThreadSlideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .dm-shell.has-active-chat.dm-thread-leaving .dm-thread {
+    will-change: transform;
+    animation: dmThreadSlideOut 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
   }
 
   .dm-input,

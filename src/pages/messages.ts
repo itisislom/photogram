@@ -1989,9 +1989,13 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       var unsubSync = c.onSyncEvent(function(sev) {
         if (!sev || typeof sev.type !== 'string') return;
         if (sev.type === 'backup_restored' || sev.type === 'history_key_ready') {
+          if (typeof convApiPreload === 'object') convApiPreload = {};
+          if (typeof threadFragCache === 'object') threadFragCache = {};
+          if (typeof window.__pgClearSpaCache === 'function') window.__pgClearSpaCache();
           if (typeof retryFailedDecryptsInActiveChat === 'function') {
-            retryFailedDecryptsInActiveChat(sev.type === 'history_key_ready');
+            retryFailedDecryptsInActiveChat(true);
           }
+          if (typeof pollConversationList === 'function') pollConversationList();
         }
       });
       if (typeof unsubSync === 'function') extraCleanups.push(unsubSync);
@@ -2004,6 +2008,121 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
   var activeVoiceAudio = null;
   var activeVoiceUi = null;
+  var localKnownListenedIds = {};
+  var LISTENED_QUEUE_KEY = 'pg_listened_pending_u_' + String(state.currentUserId || 0);
+
+  function loadPendingListenedIds() {
+    try {
+      var raw = localStorage.getItem(LISTENED_QUEUE_KEY);
+      if (!raw) return [];
+      var arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.map(function(x) { return Number(x); }).filter(function(n) { return n > 0; }) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function savePendingListenedIds(arr) {
+    try {
+      if (!arr || arr.length === 0) {
+        localStorage.removeItem(LISTENED_QUEUE_KEY);
+      } else {
+        localStorage.setItem(LISTENED_QUEUE_KEY, JSON.stringify(arr.slice(-100)));
+      }
+    } catch (e) {}
+  }
+
+  function addPendingListenedId(msgId) {
+    var mid = Number(msgId || 0);
+    if (!mid) return;
+    var cur = loadPendingListenedIds();
+    if (cur.indexOf(mid) === -1) {
+      cur.push(mid);
+      savePendingListenedIds(cur);
+    }
+  }
+
+  function removePendingListenedId(msgId) {
+    var mid = Number(msgId || 0);
+    if (!mid) return;
+    var cur = loadPendingListenedIds();
+    var next = cur.filter(function(n) { return n !== mid; });
+    if (next.length !== cur.length) savePendingListenedIds(next);
+  }
+
+  function markMessageListenedLocal(msgId, convId) {
+    var mid = Number(msgId || 0);
+    if (!mid) return;
+    localKnownListenedIds[mid] = true;
+    if (listEl) {
+      var lRow = listEl.querySelector('.dm-msg-row[data-msg-id="' + String(mid) + '"]');
+      if (lRow) {
+        lRow.setAttribute('data-listened', '1');
+        var lDot = lRow.querySelector('.dm-voice-unheard-dot');
+        if (lDot && lDot.parentNode) lDot.parentNode.removeChild(lDot);
+      }
+    }
+    var cid = Number(convId || 0);
+    if (cid > 0 && threadFragCache && threadFragCache[cid] && threadFragCache[cid].frag) {
+      var cRow = threadFragCache[cid].frag.querySelector('.dm-msg-row[data-msg-id="' + String(mid) + '"]');
+      if (cRow) {
+        cRow.setAttribute('data-listened', '1');
+        var cDot = cRow.querySelector('.dm-voice-unheard-dot');
+        if (cDot && cDot.parentNode) cDot.parentNode.removeChild(cDot);
+      }
+    }
+    if (cid > 0 && convApiPreload && convApiPreload[cid] && convApiPreload[cid].data && Array.isArray(convApiPreload[cid].data.messages)) {
+      var pMsgs = convApiPreload[cid].data.messages;
+      for (var pi = 0; pi < pMsgs.length; pi++) {
+        if (Number(pMsgs[pi].id || 0) === mid && !pMsgs[pi].listened_at) {
+          pMsgs[pi].listened_at = new Date().toISOString();
+        }
+      }
+    }
+  }
+
+  function persistMessageListened(msgId, attempt) {
+    var mid = Number(msgId || 0);
+    if (!mid) return;
+    var tryNum = Number(attempt || 0);
+    addPendingListenedId(mid);
+    fetch('/api/messages/listened', {
+      method: 'POST',
+      credentials: 'same-origin',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message_id: mid })
+    })
+      .then(function(res) {
+        if (res && (res.ok || res.status === 404 || res.status === 400)) {
+          removePendingListenedId(mid);
+          return;
+        }
+        if (tryNum < 3) {
+          setTimeout(function() { persistMessageListened(mid, tryNum + 1); }, 1000 * Math.pow(2, tryNum));
+        }
+      })
+      .catch(function() {
+        if (tryNum < 3) {
+          setTimeout(function() { persistMessageListened(mid, tryNum + 1); }, 1000 * Math.pow(2, tryNum));
+        }
+      });
+  }
+
+  function flushPendingListenedIds() {
+    var pending = loadPendingListenedIds();
+    for (var i = 0; i < pending.length; i++) {
+      localKnownListenedIds[pending[i]] = true;
+      markMessageListenedLocal(pending[i], state.activeConversationId);
+      persistMessageListened(pending[i], 0);
+    }
+  }
+
+  flushPendingListenedIds();
+  window.addEventListener('online', flushPendingListenedIds);
+  extraCleanups.push(function() {
+    window.removeEventListener('online', flushPendingListenedIds);
+  });
 
   function formatVoiceDuration(ms) {
     var totalSec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
@@ -2028,7 +2147,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     var vOpts = voiceOpts || {};
     var vMsgId = Number(vOpts.msgId || 0);
     var vIsMine = Boolean(vOpts.isMine);
-    var vIsListened = Boolean(vOpts.isListened);
+    var vIsListened = Boolean(vOpts.isListened) || (vMsgId > 0 && Boolean(localKnownListenedIds[vMsgId]));
     var wrap = document.createElement('div');
     wrap.className = 'dm-voice-msg';
 
@@ -2051,8 +2170,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     for (var i = 0; i < rawWf.length; i++) {
       var bar = document.createElement('span');
       bar.className = 'dm-voice-bar';
-      var val = Math.max(12, Math.min(100, Number(rawWf[i]) || 18));
-      bar.style.height = Math.max(4, Math.round((val / 100) * 24)) + 'px';
+      var val = Math.max(4, Math.min(100, Number(rawWf[i]) || 16));
+      bar.style.height = Math.max(2, Math.min(18, Math.round(2 + (val / 100) * 16))) + 'px';
       wave.appendChild(bar);
       barEls.push(bar);
     }
@@ -2084,21 +2203,15 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     var listenedReported = vIsListened;
 
     function markListenedOnce() {
-      if (vIsMine || listenedReported || !vMsgId) return;
+      if (vIsMine || !vMsgId) return;
+      if (listenedReported) return;
       listenedReported = true;
       if (unheardDot && unheardDot.parentNode) {
         unheardDot.parentNode.removeChild(unheardDot);
         unheardDot = null;
       }
-      var rowEl = wrap.closest ? wrap.closest('.dm-msg-row') : null;
-      if (rowEl) rowEl.setAttribute('data-listened', '1');
-      fetch('/api/messages/listened', {
-        method: 'POST',
-        credentials: 'same-origin',
-        keepalive: true,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message_id: vMsgId })
-      }).catch(function() {});
+      markMessageListenedLocal(vMsgId, state.activeConversationId);
+      persistMessageListened(vMsgId, 0);
     }
 
     var uiHandle = {
@@ -2135,6 +2248,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       if (!resolvedUrl) return null;
       audioEl = new Audio(resolvedUrl);
       audioEl.preload = 'metadata';
+      audioEl.addEventListener('play', markListenedOnce);
       audioEl.addEventListener('loadedmetadata', function() {
         if (isFinite(audioEl.duration) && audioEl.duration > 0) {
           totalMs = Math.round(audioEl.duration * 1000);
@@ -2779,7 +2893,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (m.is_encrypted) row.setAttribute('data-encrypted', '1');
     row.setAttribute('data-edit-version', String(Number(m.edit_version || 0)));
     row.setAttribute('data-image-key', m.image_key || '');
-    row.setAttribute('data-listened', m.listened_at ? '1' : '0');
+    var isMsgListened = Boolean(m.listened_at) || (Number(m.id || 0) > 0 && Boolean(localKnownListenedIds[Number(m.id)]));
+    row.setAttribute('data-listened', isMsgListened ? '1' : '0');
 
     var stack = document.createElement('div');
     stack.className = 'dm-msg-stack';
@@ -2804,7 +2919,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         hydrateBubbleContent(bubble, timeEl, decryptedPayload, m.image_key || '', localMediaUrl || '', {
           msgId: Number(m.id || 0),
           isMine: isMine,
-          isListened: Boolean(m.listened_at)
+          isListened: isMsgListened
         });
       } else {
         row.setAttribute('data-decrypt-failed', '1');
@@ -3085,6 +3200,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       var initCachedMap = (initIds.length > 0 && typeof c.getCachedMessagesBatch === 'function')
         ? await c.getCachedMessagesBatch(initIds)
         : new Map();
+      var hadOtherDevDecryptFail = false;
       for (var i = 0; i < list.length; i++) {
         var m = list[i];
         var row = listEl ? listEl.querySelector('.dm-msg-row[data-msg-id="' + m.id + '"]') : null;
@@ -3092,6 +3208,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         var bubble = row.querySelector('.dm-msg-bubble');
         var timeEl = row.querySelector('.dm-msg-time');
         if (!bubble || !timeEl) continue;
+        var mListenedNow = Boolean(m.listened_at) || Boolean(localKnownListenedIds[Number(m.id || 0)]);
+        row.setAttribute('data-listened', mListenedNow ? '1' : '0');
         var mVer = Math.max(0, Number(m.edit_version || 0));
         var preCached = initCachedMap.get(Number(m.id || 0));
         var res = (preCached && Number(preCached.editVersion || 0) >= mVer)
@@ -3103,12 +3221,15 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
           hydrateBubbleContent(bubble, timeEl, res.payload, m.image_key || '', '', {
             msgId: Number(m.id || 0),
             isMine: Number(m.sender_id) === Number(state.currentUserId),
-            isListened: Boolean(m.listened_at)
+            isListened: mListenedNow
           });
           if (Number(m.id) === Number(state.lastMsgId) && Number(m.edit_version || 0) > 0) {
             updateSidebarPreview(state.activeConversationId, m.sender_id, res.payload.text, Boolean(res.payload.media));
           }
         } else {
+          if (res && (res.reason === 'SENT_FROM_OTHER_DEVICE' || res.reason === 'NOT_FOR_THIS_DEVICE' || res.reason === 'NO_ENVELOPE')) {
+            hadOtherDevDecryptFail = true;
+          }
           row.setAttribute('data-decrypt-failed', '1');
           if (Number(m.id || 0) > 0) failedDecryptMsgs[Number(m.id)] = m;
           if (res && res.reason === 'KEY_CHANGED' && res.userId && res.deviceId) {
@@ -3124,6 +3245,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
             slot.textContent = getDecryptFailText(res && res.reason);
           }
         }
+      }
+      if (hadOtherDevDecryptFail && c && typeof c.ensureHistorySyncOnApprovedDevice === 'function') {
+        c.ensureHistorySyncOnApprovedDevice(true).catch(function() {});
       }
       await hydrateSidebarEncryptedPreviews();
       if (pendingScrollRestore && !pendingScrollRestore.wasPinnedToBottom) {
@@ -4379,10 +4503,10 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     for (var vbIdx = 0; vbIdx < VOICE_LIVE_BAR_COUNT; vbIdx++) {
       var vBar = document.createElement('span');
       vBar.className = 'dm-voice-live-bar';
-      vBar.style.height = '4px';
+      vBar.style.height = '2px';
       voiceLiveBars.appendChild(vBar);
       voiceLiveBarEls.push(vBar);
-      voiceLiveLevels.push(4);
+      voiceLiveLevels.push(0);
     }
   }
 
@@ -4400,7 +4524,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   function downsampleVoiceWaveform(samples, count) {
     var out = [];
     if (!samples || samples.length === 0) {
-      for (var i = 0; i < count; i++) out.push(18);
+      for (var i = 0; i < count; i++) out.push(10);
       return out;
     }
     var raw = [];
@@ -4419,7 +4543,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         if (sv > localMax) localMax = sv;
         cnt++;
       }
-      var blended = cnt > 0 ? Math.round((sum / cnt) * 0.45 + localMax * 0.55) : 14;
+      var blended = cnt > 0 ? Math.round((sum / cnt) * 0.55 + localMax * 0.45) : 10;
       if (blended < minV) minV = blended;
       if (blended > maxV) maxV = blended;
       raw.push(blended);
@@ -4427,10 +4551,10 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     var spread = maxV - minV;
     for (var n = 0; n < raw.length; n++) {
       var v = raw[n];
-      if (maxV > 12 && spread >= 4 && maxV < 75) {
-        v = Math.round(14 + ((v - minV) / Math.max(1, spread)) * 78);
+      if (maxV > 8 && spread >= 4 && maxV < 82) {
+        v = Math.round(6 + ((v - minV) / Math.max(1, spread)) * 90);
       }
-      out.push(Math.max(12, Math.min(100, v)));
+      out.push(Math.max(4, Math.min(100, v)));
     }
     return out;
   }
@@ -4468,12 +4592,12 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         if (val > maxPeak) maxPeak = val;
         rawPeaks.push(val);
       }
-      if (maxPeak < 0.002) return null;
+      if (maxPeak < 0.0012) return null;
       var normOut = [];
       for (var j = 0; j < rawPeaks.length; j++) {
         var ratio = Math.min(1, rawPeaks[j] / maxPeak);
-        var bar = Math.round(14 + Math.pow(ratio, 0.72) * 84);
-        normOut.push(Math.max(12, Math.min(100, bar)));
+        var bar = Math.round(6 + Math.pow(ratio, 0.88) * 92);
+        normOut.push(Math.max(4, Math.min(100, bar)));
       }
       return normOut;
     } catch (e) {
@@ -4594,19 +4718,34 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       sumSq += norm * norm;
     }
     var rms = Math.sqrt(sumSq / buf.length);
-    var energy = Math.max(rms * 5.2, maxAbs * 1.45);
-    var level = Math.max(8, Math.min(100, Math.round(Math.pow(Math.min(1, energy), 0.7) * 100)));
+    var energy = Math.max(rms * 2.6, maxAbs * 0.9);
+    if (energy < 0.008 && typeof voiceAnalyser.getByteFrequencyData === 'function') {
+      var fBuf = new Uint8Array(voiceAnalyser.frequencyBinCount || 64);
+      voiceAnalyser.getByteFrequencyData(fBuf);
+      var fMax = 0;
+      var fSum = 0;
+      var fLimit = Math.min(fBuf.length, 48);
+      for (var fi = 1; fi < fLimit; fi++) {
+        var fv = fBuf[fi] / 255;
+        fSum += fv;
+        if (fv > fMax) fMax = fv;
+      }
+      var fAvg = fLimit > 1 ? fSum / (fLimit - 1) : 0;
+      energy = Math.max(energy, fAvg * 1.65, fMax * 0.72);
+    }
+    var gated = Math.max(0, energy - 0.015) / 0.985;
+    var level = gated <= 0 ? 0 : Math.max(4, Math.min(100, Math.round(Math.pow(Math.min(1, gated), 0.92) * 100)));
     if (level > voiceFramePeak) voiceFramePeak = level;
     var now = Date.now();
     if (now - voiceLastSampleAt >= 48) {
       voiceLastSampleAt = now;
-      var sampleLevel = voiceFramePeak || level;
+      var sampleLevel = voiceFramePeak > 0 ? voiceFramePeak : level;
       voiceFramePeak = 0;
       voicePeakSamples.push(sampleLevel);
       voiceLiveLevels.shift();
       voiceLiveLevels.push(sampleLevel);
       for (var j = 0; j < voiceLiveBarEls.length; j++) {
-        var px = Math.max(4, Math.round((voiceLiveLevels[j] / 100) * 24));
+        var px = Math.max(2, Math.min(18, Math.round(2 + (voiceLiveLevels[j] / 100) * 16)));
         voiceLiveBarEls[j].style.height = px + 'px';
       }
     }
@@ -4746,12 +4885,11 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       voiceChunks = [];
       var finalMime = (rec.mimeType || (chunks[0] && chunks[0].type) || 'audio/webm');
       var blob = new Blob(chunks, { type: finalMime });
-      var waveform = null;
-      if (!hasDynamicWaveform(samplesCopy)) {
-        waveform = await extractWaveformFromBlob(blob, VOICE_WAVEFORM_BARS);
-      }
-      if (!waveform) {
-        waveform = downsampleVoiceWaveform(samplesCopy, VOICE_WAVEFORM_BARS);
+      var waveform = await extractWaveformFromBlob(blob, VOICE_WAVEFORM_BARS);
+      if (!waveform || !hasDynamicWaveform(waveform)) {
+        waveform = hasDynamicWaveform(samplesCopy)
+          ? downsampleVoiceWaveform(samplesCopy, VOICE_WAVEFORM_BARS)
+          : (waveform || downsampleVoiceWaveform(samplesCopy, VOICE_WAVEFORM_BARS));
       }
       sendVoiceMessage(blob, elapsedMs, waveform);
     };
@@ -4843,22 +4981,31 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
           echoCancellation: false,
           noiseSuppression: true,
           autoGainControl: true,
-          channelCount: 1,
-          sampleRate: 48000
+          channelCount: 1
         }
       });
     } catch (err) {
-      if (preAudioCtx) { try { preAudioCtx.close(); } catch (ce) {} }
-      voiceStarting = false;
-      voicePointerHeld = false;
-      voiceTapLockWanted = false;
-      var errName = err && err.name ? String(err.name) : '';
-      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
-        if (window.showAppToast) window.showAppToast(state.voiceMicDenied);
-      } else {
-        openMicBlockedModal();
+      if (err && (err.name === 'OverconstrainedError' || err.name === 'ConstraintNotSatisfiedError')) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (errFallback) {
+          err = errFallback;
+          stream = null;
+        }
       }
-      return;
+      if (!stream) {
+        if (preAudioCtx) { try { preAudioCtx.close(); } catch (ce) {} }
+        voiceStarting = false;
+        voicePointerHeld = false;
+        voiceTapLockWanted = false;
+        var errName = err && err.name ? String(err.name) : '';
+        if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+          if (window.showAppToast) window.showAppToast(state.voiceMicDenied);
+        } else {
+          openMicBlockedModal();
+        }
+        return;
+      }
     }
 
     if (!voicePointerHeld && !voiceTapLockWanted) {
@@ -6135,6 +6282,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     var cid = Number(convId || 0);
     if (cid > 0) {
       delete threadFragCache[cid];
+      invalidateConvPreload(cid);
       delete convEncryptedMeta[String(cid)];
       if (convListEl) {
         var cEl = convListEl.querySelector('.dm-conv-item[data-conv-id="' + cid + '"]');
@@ -6781,16 +6929,10 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
             }
           }
         }
-        if (Array.isArray(d.listened_message_ids) && d.listened_message_ids.length > 0 && listEl) {
+        if (Array.isArray(d.listened_message_ids) && d.listened_message_ids.length > 0) {
           for (var li = 0; li < d.listened_message_ids.length; li++) {
             var lId = Number(d.listened_message_ids[li]);
-            if (!lId) continue;
-            var lRow = listEl.querySelector('.dm-msg-row[data-msg-id="' + String(lId) + '"]');
-            if (lRow && lRow.getAttribute('data-listened') !== '1') {
-              lRow.setAttribute('data-listened', '1');
-              var lDot = lRow.querySelector('.dm-voice-unheard-dot');
-              if (lDot && lDot.parentNode) lDot.parentNode.removeChild(lDot);
-            }
+            if (lId) markMessageListenedLocal(lId, state.activeConversationId);
           }
         }
         if (d.reactions_map && typeof d.reactions_map === 'object' && listEl) {
@@ -7132,8 +7274,12 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       if (e2eeClient && ev.transfer_id && typeof e2eeClient.tryCompleteAutoHistoryTransfer === 'function') {
         try {
           var xfRes = await e2eeClient.tryCompleteAutoHistoryTransfer(String(ev.transfer_id));
-          if (xfRes && xfRes.restoredMessages > 0) {
-            retryFailedDecryptsInActiveChat(false);
+          if (xfRes && (xfRes.restoredMessages > 0 || xfRes.importedHistoryKey)) {
+            convApiPreload = {};
+            threadFragCache = {};
+            if (typeof window.__pgClearSpaCache === 'function') window.__pgClearSpaCache();
+            retryFailedDecryptsInActiveChat(true);
+            pollConversationList();
           }
         } catch (e) {}
       }
@@ -7198,13 +7344,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     }
 
     if (ev.type === 'message.listened') {
-      if (Number(ev.conversation_id) === Number(state.activeConversationId) && listEl && ev.message_id) {
-        var lRow = listEl.querySelector('.dm-msg-row[data-msg-id="' + String(ev.message_id) + '"]');
-        if (lRow) {
-          lRow.setAttribute('data-listened', '1');
-          var lDot = lRow.querySelector('.dm-voice-unheard-dot');
-          if (lDot && lDot.parentNode) lDot.parentNode.removeChild(lDot);
-        }
+      if (ev.message_id) {
+        markMessageListenedLocal(ev.message_id, ev.conversation_id);
       }
       return;
     }
@@ -7264,6 +7405,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       var dConvId = Number(ev.conversation_id || 0);
       var dMsgId = Number(ev.message_id || 0);
       if (!dMsgId) return;
+      if (dConvId > 0) invalidateConvPreload(dConvId);
       if (dConvId === Number(state.activeConversationId) && listEl) {
         var delRow = listEl.querySelector('.dm-msg-row[data-msg-id="' + dMsgId + '"]');
         if (delRow) {
@@ -7287,6 +7429,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (ev.type === 'message.edited' && ev.message) {
       var em = ev.message;
       var eConvId = Number(ev.conversation_id || em.conversation_id || 0);
+      if (eConvId > 0) invalidateConvPreload(eConvId);
       var srvVer = Number(em.edit_version || 0);
       var decEdit = null;
       if (em.is_encrypted) {
@@ -7362,6 +7505,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (ev.type === 'message.new' && ev.message) {
       var m = ev.message;
       var mConvId = Number(ev.conversation_id || m.conversation_id || 0);
+      if (mConvId > 0) invalidateConvPreload(mConvId);
       var isFromPartnerForBlankActive =
         state.activeConversationId === 0 &&
         state.activePartnerId > 0 &&
@@ -7470,6 +7614,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       return;
     }
     if (document.visibilityState === 'visible') {
+      flushPendingListenedIds();
       if (micBlockedModal && micBlockedModal.classList.contains('visible') && navigator.permissions && typeof navigator.permissions.query === 'function') {
         navigator.permissions.query({ name: 'microphone' }).then(function(st) {
           if (st && st.state === 'granted') closeMicBlockedModal();
@@ -7501,8 +7646,141 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   var dmThreadUsernameEl = document.getElementById('dmThreadUsername');
   var dmThreadSubtitleEl = document.getElementById('dmThreadSubtitle');
   var threadFragCache = {};
+  var convApiPreload = {};
+  var CONV_PRELOAD_TTL_MS = 35000;
   var dmSwitchSeq = 0;
   var dmSwitchAbort = null;
+  var dmAnimEnterTimer = null;
+  var dmAnimLeaveTimer = null;
+
+  function invalidateConvPreload(convId) {
+    var cid = Number(convId || 0);
+    if (cid > 0) {
+      delete convApiPreload[cid];
+      delete threadFragCache[cid];
+    }
+  }
+
+  function clearDmThreadAnimTimers() {
+    if (dmAnimEnterTimer) {
+      clearTimeout(dmAnimEnterTimer);
+      dmAnimEnterTimer = null;
+    }
+    if (dmAnimLeaveTimer) {
+      clearTimeout(dmAnimLeaveTimer);
+      dmAnimLeaveTimer = null;
+    }
+    if (dmShellEl) {
+      dmShellEl.classList.remove('dm-thread-entering');
+      dmShellEl.classList.remove('dm-thread-leaving');
+    }
+  }
+
+  async function decryptMessagesConcurrent(msgs, c, cachedMap, isAborted) {
+    var results = new Array(msgs.length);
+    if (!c || msgs.length === 0) return results;
+    var uncachedIdx = [];
+    for (var i = 0; i < msgs.length; i++) {
+      var m = msgs[i];
+      if (!m.is_encrypted) {
+        results[i] = null;
+        continue;
+      }
+      var mId = Number(m.id || 0);
+      var mVer = Math.max(0, Number(m.edit_version || 0));
+      var hit = cachedMap.get(mId);
+      if (hit && Number(hit.editVersion || 0) >= mVer) {
+        results[i] = { ok: true, payload: hit, fromCache: true };
+      } else {
+        uncachedIdx.push(i);
+      }
+    }
+    var CHUNK_SIZE = 8;
+    for (var start = 0; start < uncachedIdx.length; start += CHUNK_SIZE) {
+      if (isAborted && isAborted()) return null;
+      var slice = uncachedIdx.slice(start, start + CHUNK_SIZE);
+      var batchRes = await Promise.all(slice.map(function(idx) {
+        return c.decryptMessage(msgs[idx]).catch(function() {
+          return { ok: false, reason: 'DECRYPT_FAILED' };
+        });
+      }));
+      if (isAborted && isAborted()) return null;
+      for (var k = 0; k < slice.length; k++) {
+        results[slice[k]] = batchRes[k];
+      }
+    }
+    return results;
+  }
+
+  function prefetchConversationListApi(convId) {
+    var cid = Number(convId || 0);
+    if (!cid) return null;
+    if (threadFragCache[cid] && Date.now() - threadFragCache[cid].savedAt < CONV_PRELOAD_TTL_MS) {
+      return null;
+    }
+    var existing = convApiPreload[cid];
+    if (existing) {
+      if (existing.promise) return existing.promise;
+      if (existing.data && Date.now() - existing.ts < CONV_PRELOAD_TTL_MS) {
+        return Promise.resolve(existing.data);
+      }
+    }
+    var keys = Object.keys(convApiPreload);
+    if (keys.length >= 10) {
+      var oldestCid = keys[0];
+      var oldestTs = Infinity;
+      for (var ki = 0; ki < keys.length; ki++) {
+        var entry = convApiPreload[keys[ki]];
+        if (entry && entry.ts < oldestTs) {
+          oldestTs = entry.ts;
+          oldestCid = keys[ki];
+        }
+      }
+      delete convApiPreload[oldestCid];
+    }
+    var entryObj = { ts: Date.now(), data: null, decResults: null, promise: null };
+    convApiPreload[cid] = entryObj;
+    var p = Promise.all([
+      fetch('/api/messages/list?conversation_id=' + encodeURIComponent(String(cid)) + '&mark_read=0', {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      }).then(function(r) { return r.ok ? r.json() : null; }).catch(function() { return null; }),
+      ensureE2eeReady().catch(function() { return null; })
+    ]).then(async function(pair) {
+      var data = pair[0];
+      var c = pair[1];
+      if (!data || !Array.isArray(data.messages)) {
+        if (convApiPreload[cid] === entryObj) delete convApiPreload[cid];
+        return null;
+      }
+      entryObj.data = data;
+      entryObj.ts = Date.now();
+      if (c && data.messages.length > 0) {
+        var encIds = [];
+        for (var ei = 0; ei < data.messages.length; ei++) {
+          if (data.messages[ei].is_encrypted && Number(data.messages[ei].id || 0) > 0) {
+            encIds.push(Number(data.messages[ei].id));
+          }
+        }
+        var cachedMap = (encIds.length > 0 && typeof c.getCachedMessagesBatch === 'function')
+          ? await c.getCachedMessagesBatch(encIds)
+          : new Map();
+        var decResults = await decryptMessagesConcurrent(data.messages, c, cachedMap, function() {
+          return convApiPreload[cid] !== entryObj;
+        });
+        if (convApiPreload[cid] === entryObj && decResults) {
+          entryObj.decResults = decResults;
+        }
+      }
+      entryObj.promise = null;
+      return data;
+    }).catch(function() {
+      if (convApiPreload[cid] === entryObj) delete convApiPreload[cid];
+      return null;
+    });
+    entryObj.promise = p;
+    return p;
+  }
 
   function saveCurrentThreadToCache() {
     var curCid = Number(state.activeConversationId || 0);
@@ -7586,39 +7864,56 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     cancelEditMode();
     clearPendingFile();
     hideBanner();
-    saveCurrentThreadToCache();
-    state.activeConversationId = 0;
-    state.activePartnerId = 0;
-    state.activePartnerUsername = '';
-    state.lastMsgId = 0;
-    state.oldestMsgId = 0;
-    state.lastReadOwnId = 0;
-    if (dmActiveWrapEl) dmActiveWrapEl.style.display = 'none';
-    if (dmEmptyWrapEl) dmEmptyWrapEl.style.display = '';
-    if (dmPageLayoutEl) dmPageLayoutEl.classList.remove('dm-mobile-in-chat');
-    if (dmShellEl) dmShellEl.classList.remove('has-active-chat');
-    document.documentElement.classList.remove('dm-lock-scroll');
-    document.body.classList.remove('dm-lock-scroll');
-    if (convListEl) {
-      convListEl.querySelectorAll('.dm-conv-item.active').forEach(function(el) {
-        el.classList.remove('active');
-      });
-    }
+    var isMobileSlide = window.innerWidth <= 768 && dmShellEl && dmShellEl.classList.contains('has-active-chat');
     if (pushHist) {
       try {
         history.pushState({ spa: true, dmInPlace: true }, '', '/messages');
       } catch (e) {}
     }
+    if (convListEl) {
+      convListEl.querySelectorAll('.dm-conv-item.active').forEach(function(el) {
+        el.classList.remove('active');
+      });
+    }
+    function finalizeCloseUi() {
+      clearDmThreadAnimTimers();
+      saveCurrentThreadToCache();
+      state.activeConversationId = 0;
+      state.activePartnerId = 0;
+      state.activePartnerUsername = '';
+      state.lastMsgId = 0;
+      state.oldestMsgId = 0;
+      state.lastReadOwnId = 0;
+      if (dmActiveWrapEl) dmActiveWrapEl.style.display = 'none';
+      if (dmEmptyWrapEl) dmEmptyWrapEl.style.display = '';
+      if (dmPageLayoutEl) dmPageLayoutEl.classList.remove('dm-mobile-in-chat');
+      if (dmShellEl) dmShellEl.classList.remove('has-active-chat');
+      document.documentElement.classList.remove('dm-lock-scroll');
+      document.body.classList.remove('dm-lock-scroll');
+    }
+    if (isMobileSlide && dmShellEl) {
+      clearDmThreadAnimTimers();
+      dmShellEl.classList.add('dm-thread-leaving');
+      dmAnimLeaveTimer = setTimeout(function() {
+        finalizeCloseUi();
+      }, 185);
+      return;
+    }
+    finalizeCloseUi();
   }
 
   async function openConversationInPlace(partner, pushHist) {
     if (!partner || !partner.convId || !partner.username) return false;
     var targetConvId = Number(partner.convId);
-    if (targetConvId === Number(state.activeConversationId || 0) && dmActiveWrapEl && dmActiveWrapEl.style.display !== 'none') {
+    if (targetConvId === Number(state.activeConversationId || 0) && dmActiveWrapEl && dmActiveWrapEl.style.display !== 'none' && !(dmShellEl && dmShellEl.classList.contains('dm-thread-leaving'))) {
       if (dmPageLayoutEl) dmPageLayoutEl.classList.add('dm-mobile-in-chat');
       if (dmShellEl) dmShellEl.classList.add('has-active-chat');
       return true;
     }
+
+    var wasLeaving = Boolean(dmShellEl && dmShellEl.classList.contains('dm-thread-leaving'));
+    var hadActiveChat = Boolean(dmShellEl && dmShellEl.classList.contains('has-active-chat')) && !wasLeaving;
+    clearDmThreadAnimTimers();
 
     var mySeq = ++dmSwitchSeq;
     if (dmSwitchAbort) {
@@ -7663,7 +7958,18 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (dmEmptyWrapEl) dmEmptyWrapEl.style.display = 'none';
     if (dmActiveWrapEl) dmActiveWrapEl.style.display = '';
     if (dmPageLayoutEl) dmPageLayoutEl.classList.add('dm-mobile-in-chat');
-    if (dmShellEl) dmShellEl.classList.add('has-active-chat');
+    if (dmShellEl) {
+      if (window.innerWidth <= 768 && !hadActiveChat) {
+        dmShellEl.classList.add('has-active-chat');
+        dmShellEl.classList.add('dm-thread-entering');
+        dmAnimEnterTimer = setTimeout(function() {
+          dmAnimEnterTimer = null;
+          if (dmShellEl) dmShellEl.classList.remove('dm-thread-entering');
+        }, 240);
+      } else {
+        dmShellEl.classList.add('has-active-chat');
+      }
+    }
     if (window.innerWidth <= 768) {
       document.documentElement.classList.add('dm-lock-scroll');
       document.body.classList.add('dm-lock-scroll');
@@ -7718,27 +8024,74 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     state.hasMoreOlder = false;
     state.lastReadOwnId = 0;
     setOlderLoaderVisible(false);
+
+    var preloadEntry = convApiPreload[targetConvId];
+    var hasFreshPreloadData = Boolean(preloadEntry && preloadEntry.data && Date.now() - preloadEntry.ts < CONV_PRELOAD_TTL_MS);
+    var loadingTimer = null;
     if (listEl) {
       while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
-      var ld = document.createElement('div');
-      ld.className = 'dm-no-msgs dm-thread-loading';
-      ld.textContent = state.e2eeInitializing || '';
-      listEl.appendChild(ld);
+      if (!hasFreshPreloadData) {
+        loadingTimer = setTimeout(function() {
+          if (mySeq !== dmSwitchSeq || !listEl || listEl.firstChild) return;
+          var ld = document.createElement('div');
+          ld.className = 'dm-no-msgs dm-thread-loading';
+          ld.textContent = state.e2eeInitializing || '';
+          listEl.appendChild(ld);
+        }, 120);
+      }
     }
 
     try {
-      var listRes = await fetch(
-        '/api/messages/list?conversation_id=' + encodeURIComponent(String(targetConvId)) + '&mark_read=1',
-        {
-          credentials: 'same-origin',
-          cache: 'no-store',
-          signal: dmSwitchAbort ? dmSwitchAbort.signal : undefined
+      var data = null;
+      var c = null;
+      var preDecResults = null;
+
+      if (hasFreshPreloadData && preloadEntry.decResults && preloadEntry.decResults.length === (preloadEntry.data.messages || []).length) {
+        data = preloadEntry.data;
+        preDecResults = preloadEntry.decResults;
+        delete convApiPreload[targetConvId];
+        c = e2eeClient || null;
+        if (!c) ensureE2eeReady().catch(function() {});
+        markActiveChatReadAsync(targetConvId);
+      } else if (hasFreshPreloadData) {
+        data = preloadEntry.data;
+        preDecResults = preloadEntry.decResults || null;
+        delete convApiPreload[targetConvId];
+        c = await ensureE2eeReady();
+        markActiveChatReadAsync(targetConvId);
+      } else {
+        var listFetchPromise;
+        if (preloadEntry && preloadEntry.promise) {
+          listFetchPromise = preloadEntry.promise.then(function() {
+            var got = preloadEntry.data || null;
+            if (preloadEntry.decResults) preDecResults = preloadEntry.decResults;
+            delete convApiPreload[targetConvId];
+            if (got) markActiveChatReadAsync(targetConvId);
+            return got;
+          });
+        } else {
+          listFetchPromise = fetch(
+            '/api/messages/list?conversation_id=' + encodeURIComponent(String(targetConvId)) + '&mark_read=1',
+            {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              signal: dmSwitchAbort ? dmSwitchAbort.signal : undefined
+            }
+          ).then(function(r) {
+            return r.ok ? r.json() : null;
+          });
         }
-      );
+        var pair = await Promise.all([listFetchPromise, ensureE2eeReady()]);
+        data = pair[0];
+        c = pair[1];
+      }
+
+      if (loadingTimer) {
+        clearTimeout(loadingTimer);
+        loadingTimer = null;
+      }
       if (mySeq !== dmSwitchSeq) return false;
-      var data = await listRes.json();
-      if (mySeq !== dmSwitchSeq) return false;
-      if (!listRes.ok || !data || !Array.isArray(data.messages)) {
+      if (!data || !Array.isArray(data.messages)) {
         if (listEl) while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
         return false;
       }
@@ -7748,23 +8101,31 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       syncComposerLockUi();
 
       var msgs = data.messages;
-      var c = await ensureE2eeReady();
       if (mySeq !== dmSwitchSeq) return false;
 
-      var encIds = [];
-      for (var ei = 0; ei < msgs.length; ei++) {
-        if (msgs[ei].is_encrypted && Number(msgs[ei].id || 0) > 0) {
-          encIds.push(Number(msgs[ei].id));
+      var decResults = preDecResults;
+      if (!decResults || decResults.length !== msgs.length) {
+        var encIds = [];
+        for (var ei = 0; ei < msgs.length; ei++) {
+          if (msgs[ei].is_encrypted && Number(msgs[ei].id || 0) > 0) {
+            encIds.push(Number(msgs[ei].id));
+          }
         }
+        var cachedMap = (c && encIds.length > 0 && typeof c.getCachedMessagesBatch === 'function')
+          ? await c.getCachedMessagesBatch(encIds)
+          : new Map();
+        if (mySeq !== dmSwitchSeq) return false;
+        decResults = await decryptMessagesConcurrent(msgs, c, cachedMap, function() {
+          return mySeq !== dmSwitchSeq;
+        });
+        if (!decResults || mySeq !== dmSwitchSeq) return false;
       }
-      var cachedMap = (c && encIds.length > 0 && typeof c.getCachedMessagesBatch === 'function')
-        ? await c.getCachedMessagesBatch(encIds)
-        : new Map();
-      if (mySeq !== dmSwitchSeq) return false;
 
       var frag = document.createDocumentFragment();
       var maxId = 0;
       var minId = 0;
+      var shownKeyChanged = false;
+      var hadOtherDevFailOpen = false;
       for (var mi = 0; mi < msgs.length; mi++) {
         var m = msgs[mi];
         var mId = Number(m.id || 0);
@@ -7772,30 +8133,30 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         if (mId > 0 && (minId === 0 || mId < minId)) minId = mId;
         var decPayload = null;
         var decReason = '';
-        if (m.is_encrypted && c) {
-          var mVer = Math.max(0, Number(m.edit_version || 0));
-          var hit = cachedMap.get(mId);
-          if (hit && Number(hit.editVersion || 0) >= mVer) {
-            decPayload = hit;
+        if (m.is_encrypted && decResults) {
+          var decRes = decResults[mi];
+          if (decRes && decRes.ok && decRes.payload) {
+            decPayload = decRes.payload;
           } else {
-            var decRes = await c.decryptMessage(m);
-            if (mySeq !== dmSwitchSeq) return false;
-            if (decRes && decRes.ok && decRes.payload) {
-              decPayload = decRes.payload;
-            } else {
-              decReason = (decRes && decRes.reason) || '';
-              if (decReason === 'KEY_CHANGED' && decRes.userId && decRes.deviceId) {
-                showKeyChangedBanner({
-                  userId: decRes.userId,
-                  deviceId: decRes.deviceId,
-                  identityKey: decRes.identityKey || '',
-                  retryAction: 'decrypt'
-                });
-              }
+            decReason = (decRes && decRes.reason) || '';
+            if (decReason === 'SENT_FROM_OTHER_DEVICE' || decReason === 'NOT_FOR_THIS_DEVICE' || decReason === 'NO_ENVELOPE') {
+              hadOtherDevFailOpen = true;
+            }
+            if (!shownKeyChanged && decReason === 'KEY_CHANGED' && decRes && decRes.userId && decRes.deviceId) {
+              shownKeyChanged = true;
+              showKeyChangedBanner({
+                userId: decRes.userId,
+                deviceId: decRes.deviceId,
+                identityKey: decRes.identityKey || '',
+                retryAction: 'decrypt'
+              });
             }
           }
         }
         frag.appendChild(buildMessageRowEl(m, decPayload, '', decReason));
+      }
+      if (hadOtherDevFailOpen && c && typeof c.ensureHistorySyncOnApprovedDevice === 'function') {
+        c.ensureHistorySyncOnApprovedDevice(true).catch(function() {});
       }
 
       if (mySeq !== dmSwitchSeq) return false;
@@ -7830,6 +8191,10 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       }
       return true;
     } catch (e) {
+      if (loadingTimer) {
+        clearTimeout(loadingTimer);
+        loadingTimer = null;
+      }
       return false;
     }
   }
@@ -7851,6 +8216,17 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   }
 
   if (convListEl) {
+    function onConvPrefetchEvt(e) {
+      var item = e.target && e.target.closest ? e.target.closest('.dm-conv-item[data-conv-id]') : null;
+      if (!item) return;
+      var cid = parseInt(item.getAttribute('data-conv-id') || '0', 10);
+      if (cid > 0 && cid !== Number(state.activeConversationId || 0)) {
+        prefetchConversationListApi(cid);
+      }
+    }
+    convListEl.addEventListener('pointerdown', onConvPrefetchEvt, { passive: true });
+    convListEl.addEventListener('touchstart', onConvPrefetchEvt, { passive: true });
+    convListEl.addEventListener('mouseover', onConvPrefetchEvt, { passive: true });
     convListEl.addEventListener('click', function(e) {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       var item = e.target && e.target.closest ? e.target.closest('.dm-conv-item[data-conv-id]') : null;
@@ -7861,6 +8237,24 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       e.stopPropagation();
       openConversationInPlace(partner, true);
     });
+    if (!(navigator.connection && navigator.connection.saveData)) {
+      setTimeout(function() {
+        if (!convListEl) return;
+        var items = convListEl.querySelectorAll('.dm-conv-item[data-conv-id]');
+        var warmList = [];
+        for (var wi = 0; wi < items.length && warmList.length < 4; wi++) {
+          var wCid = parseInt(items[wi].getAttribute('data-conv-id') || '0', 10);
+          if (wCid > 0 && wCid !== Number(state.activeConversationId || 0)) warmList.push(wCid);
+        }
+        var wIdx = 0;
+        function stepWarmConvs() {
+          if (wIdx >= warmList.length) return;
+          prefetchConversationListApi(warmList[wIdx++]);
+          if (wIdx < warmList.length) setTimeout(stepWarmConvs, 280);
+        }
+        stepWarmConvs();
+      }, 450);
+    }
   }
 
   if (dmThreadBackBtn) {
@@ -7920,7 +8314,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   extraCleanups.push(function() {
     window.removeEventListener('pg:dm-message-sent', onExternalDmSent);
     stopSafetyQrScanner();
+    clearDmThreadAnimTimers();
     threadFragCache = {};
+    convApiPreload = {};
     window.__pgHandleDmPopstate = null;
     if (dmSwitchAbort) {
       try { dmSwitchAbort.abort(); } catch (e) {}

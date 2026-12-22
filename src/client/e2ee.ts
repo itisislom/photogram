@@ -1726,6 +1726,12 @@ export class E2eeClient {
   private autoBackupEnabledCache: boolean | null = null;
   private autoBackupRunning = false;
   private activeReceiveTransfers = new Map<string, { ephPriv: CryptoKey; ephPub: string; deviceId: number }>();
+  private completeTransferInFlight = new Map<
+    string,
+    Promise<{ restoredMessages: number; appliedTombstones: number; importedRecoveryKey: boolean } | null>
+  >();
+  private lastAutoHistoryCheckAt = 0;
+  private lastAutoRequestAt = 0;
   private recentlyApprovedTargets = new Map<number, number>();
   private autoSentTransfers = new Set<string>();
   private autoReceiveTransferId: string | null = null;
@@ -2005,6 +2011,15 @@ export class E2eeClient {
       try {
         await this.publishSignedDeviceListInternal(deviceId, identityKp);
       } catch {}
+    }
+
+    if (typeof (globalThis as unknown as { document?: unknown }).document !== 'undefined' && approvalStatus === 'approved') {
+      if (this.pruneAndLoadRecentApproved().size > 0) {
+        void this.fulfillAutoTransferIfEligible().catch(() => {});
+      }
+      if (approvedCount > 1) {
+        void this.ensureHistorySyncOnApprovedDevice(false).catch(() => {});
+      }
     }
 
     return deviceId;
@@ -4921,6 +4936,7 @@ export class E2eeClient {
         ephPub: ephPubSpki,
         deviceId: myDeviceId,
       });
+      await this.persistReceiveTransferSession(transferId, ephKp.privateKey, ephPubSpki, myDeviceId);
 
       const code6 = await computeTransferCode6(this.userId, transferId, myDeviceId, ephPubSpki);
       const qrPayload = `PGX1:${this.userId}:${myDeviceId}:${transferId}:${ephPubSpki}`;
@@ -5127,7 +5143,7 @@ export class E2eeClient {
   }> {
     return withCryptoLock(`pg_e2ee_u_${this.userId}:backup`, async () => {
       const myDeviceId = await this.ensureInitialized();
-      const session = this.activeReceiveTransfers.get(transferId);
+      const session = await this.loadReceiveTransferSession(transferId, myDeviceId);
       if (!session || session.deviceId !== myDeviceId) {
         throw Object.assign(new Error('Transfer session not found on this device'), { code: 'TRANSFER_SESSION_MISSING' });
       }
@@ -5247,6 +5263,7 @@ export class E2eeClient {
       }
 
       this.activeReceiveTransfers.delete(transferId);
+      this.removePersistedReceiveTransferSession(transferId);
 
       const compRes = await this.fetchImpl('/api/e2ee/transfer/complete', {
         method: 'POST',
@@ -5269,21 +5286,119 @@ export class E2eeClient {
     });
   }
 
+  private getBrowserLocalStorage(): { getItem(k: string): string | null; setItem(k: string, v: string): void } | null {
+    if (typeof (globalThis as unknown as { document?: unknown }).document === 'undefined') return null;
+    try {
+      const w = globalThis as unknown as {
+        localStorage?: { getItem(k: string): string | null; setItem(k: string, v: string): void };
+      };
+      return w.localStorage || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private getReceiveTransferStorageKey(): string {
+    return `pg_e2ee_rx_xfer_${this.userId}`;
+  }
+
+  private async persistReceiveTransferSession(
+    transferId: string,
+    ephPriv: CryptoKey,
+    ephPub: string,
+    deviceId: number,
+  ): Promise<void> {
+    const ls = this.getBrowserLocalStorage();
+    if (!ls) return;
+    try {
+      const jwk = (await crypto.subtle.exportKey('jwk', ephPriv)) as JsonWebKey;
+      let mapObj: Record<string, { ephPrivJwk: JsonWebKey; ephPub: string; deviceId: number; ts: number }> = {};
+      try {
+        const raw = ls.getItem(this.getReceiveTransferStorageKey());
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') mapObj = parsed;
+        }
+      } catch {}
+      const now = Date.now();
+      for (const k of Object.keys(mapObj)) {
+        if (!mapObj[k] || now - Number(mapObj[k].ts || 0) > 20 * 60 * 1000) {
+          delete mapObj[k];
+        }
+      }
+      mapObj[transferId] = { ephPrivJwk: jwk, ephPub, deviceId, ts: now };
+      ls.setItem(this.getReceiveTransferStorageKey(), JSON.stringify(mapObj));
+    } catch {}
+  }
+
+  private async loadReceiveTransferSession(
+    transferId: string,
+    myDeviceId: number,
+  ): Promise<{ ephPriv: CryptoKey; ephPub: string; deviceId: number } | undefined> {
+    const mem = this.activeReceiveTransfers.get(transferId);
+    if (mem && mem.deviceId === myDeviceId) return mem;
+    const ls = this.getBrowserLocalStorage();
+    if (!ls) return mem;
+    try {
+      const raw = ls.getItem(this.getReceiveTransferStorageKey());
+      if (!raw) return mem;
+      const parsed = JSON.parse(raw) as Record<
+        string,
+        { ephPrivJwk?: JsonWebKey; ephPub?: string; deviceId?: number; ts?: number }
+      >;
+      const rec = parsed?.[transferId];
+      if (!rec || Number(rec.deviceId) !== myDeviceId || !rec.ephPrivJwk || !rec.ephPub) return undefined;
+      if (Date.now() - Number(rec.ts || 0) > 20 * 60 * 1000) return undefined;
+      const ephPriv = await crypto.subtle.importKey(
+        'jwk',
+        rec.ephPrivJwk,
+        { name: 'ECDH', namedCurve: 'P-256' },
+        true,
+        ['deriveBits'],
+      );
+      const restored = { ephPriv, ephPub: rec.ephPub, deviceId: myDeviceId };
+      this.activeReceiveTransfers.set(transferId, restored);
+      return restored;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private removePersistedReceiveTransferSession(transferId: string): void {
+    const ls = this.getBrowserLocalStorage();
+    if (!ls) return;
+    try {
+      const raw = ls.getItem(this.getReceiveTransferStorageKey());
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && transferId in parsed) {
+        delete parsed[transferId];
+        ls.setItem(this.getReceiveTransferStorageKey(), JSON.stringify(parsed));
+      }
+    } catch {}
+  }
+
   private getRecentApprovedStorageKey(): string {
     return `pg_e2ee_recent_appr_${this.userId}`;
   }
 
   private pruneAndLoadRecentApproved(): Map<number, number> {
     const now = Date.now();
-    const ttlMs = 10 * 60 * 1000;
+    const ttlMs = 30 * 60 * 1000;
+    const storages: Array<{ getItem(k: string): string | null; setItem(k: string, v: string): void }> = [];
+    const ls = this.getBrowserLocalStorage();
+    if (ls) storages.push(ls);
     try {
       const ss = (
         globalThis as unknown as {
           sessionStorage?: { getItem(k: string): string | null; setItem(k: string, v: string): void };
         }
       ).sessionStorage;
-      if (ss) {
-        const raw = ss.getItem(this.getRecentApprovedStorageKey());
+      if (ss) storages.push(ss);
+    } catch {}
+    for (const st of storages) {
+      try {
+        const raw = st.getItem(this.getRecentApprovedStorageKey());
         if (raw) {
           const parsed = JSON.parse(raw) as Record<string, number>;
           if (parsed && typeof parsed === 'object') {
@@ -5297,8 +5412,8 @@ export class E2eeClient {
             }
           }
         }
-      }
-    } catch {}
+      } catch {}
+    }
     for (const [did, ts] of Array.from(this.recentlyApprovedTargets.entries())) {
       if (now - ts >= ttlMs) this.recentlyApprovedTargets.delete(did);
     }
@@ -5310,6 +5425,17 @@ export class E2eeClient {
     if (!Number.isInteger(did) || did <= 0) return;
     const map = this.pruneAndLoadRecentApproved();
     map.set(did, Date.now());
+    const obj: Record<string, number> = {};
+    map.forEach((ts, id) => {
+      obj[String(id)] = ts;
+    });
+    const serialized = JSON.stringify(obj);
+    const ls = this.getBrowserLocalStorage();
+    if (ls) {
+      try {
+        ls.setItem(this.getRecentApprovedStorageKey(), serialized);
+      } catch {}
+    }
     try {
       const ss = (
         globalThis as unknown as {
@@ -5317,11 +5443,7 @@ export class E2eeClient {
         }
       ).sessionStorage;
       if (ss) {
-        const obj: Record<string, number> = {};
-        map.forEach((ts, id) => {
-          obj[String(id)] = ts;
-        });
-        ss.setItem(this.getRecentApprovedStorageKey(), JSON.stringify(obj));
+        ss.setItem(this.getRecentApprovedStorageKey(), serialized);
       }
     } catch {}
   }
@@ -5333,7 +5455,7 @@ export class E2eeClient {
   }
 
   private scheduleAutoTransferFulfillChecks(): void {
-    const delays = [1200, 3500, 7500, 14000];
+    const delays = [800, 2200, 5000, 10000, 18000, 30000];
     for (const ms of delays) {
       const t = setTimeout(() => {
         this.autoFulfillTimers = this.autoFulfillTimers.filter((x) => x !== t);
@@ -5406,6 +5528,7 @@ export class E2eeClient {
           if (!mine) {
             this.autoReceiveTransferId = null;
             this.activeReceiveTransfers.delete(transferId);
+      this.removePersistedReceiveTransferSession(transferId);
             return;
           }
         } catch {}
@@ -5439,27 +5562,77 @@ export class E2eeClient {
     return work;
   }
 
+  async ensureHistorySyncOnApprovedDevice(forceRequestIfMissing: boolean = false): Promise<boolean> {
+    const now = Date.now();
+    if (!forceRequestIfMissing && now - this.lastAutoHistoryCheckAt < 5000) return false;
+    this.lastAutoHistoryCheckAt = now;
+    try {
+      const st = this.deviceStatus || (await this.getDeviceStatus());
+      if (!st || st.approvalStatus !== 'approved' || Number(st.approvedCount || 0) <= 1) return false;
+
+      const list = await this.listPendingDeviceTransfers();
+      for (const tr of list) {
+        if (!tr.is_mine) continue;
+        const sess = await this.loadReceiveTransferSession(tr.transfer_id, Number(st.deviceId));
+        if (!sess) continue;
+        if (tr.status === 'uploaded') {
+          await this.tryCompleteAutoHistoryTransfer(tr.transfer_id);
+          return true;
+        }
+        if (tr.status === 'pending') {
+          if (this.autoReceiveTransferId !== tr.transfer_id) {
+            this.autoReceiveTransferId = tr.transfer_id;
+            this.scheduleAutoReceivePoll(tr.transfer_id, 15);
+          }
+          return true;
+        }
+      }
+
+      const [hk, cached] = await Promise.all([this.loadLocalHistoryKey(), this.store.getAllCachedMessages()]);
+      const needsSync = forceRequestIfMissing || (!hk && cached.length === 0);
+      if (needsSync && now - this.lastAutoRequestAt >= 25000) {
+        this.lastAutoRequestAt = now;
+        const req = await this.requestAutoHistoryTransfer();
+        return Boolean(req && req.transferId);
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
   async tryCompleteAutoHistoryTransfer(
     transferId?: string,
   ): Promise<{ restoredMessages: number; appliedTombstones: number; importedRecoveryKey: boolean } | null> {
     const tid = String(transferId || this.autoReceiveTransferId || '').trim();
-    if (!tid || !this.activeReceiveTransfers.has(tid)) return null;
+    if (!tid) return null;
+    const inflight = this.completeTransferInFlight.get(tid);
+    if (inflight) return inflight;
+    const myDeviceId = await this.ensureInitialized();
+    const sess = await this.loadReceiveTransferSession(tid, myDeviceId);
+    if (!sess) return null;
     this.stopAutoReceivePoll();
-    try {
-      const res = await this.completeDeviceTransferReceive(tid);
-      if (this.autoReceiveTransferId === tid) {
-        this.autoReceiveTransferId = null;
+    const work = (async () => {
+      try {
+        const res = await this.completeDeviceTransferReceive(tid);
+        if (this.autoReceiveTransferId === tid) {
+          this.autoReceiveTransferId = null;
+        }
+        return res;
+      } catch (err: unknown) {
+        const code = (err as { code?: string } | null)?.code || '';
+        if (code === 'TRANSFER_NOT_READY' && this.autoReceiveTransferId === tid) {
+          this.scheduleAutoReceivePoll(tid, 10);
+        } else if (this.autoReceiveTransferId === tid) {
+          this.autoReceiveTransferId = null;
+        }
+        return null;
+      } finally {
+        this.completeTransferInFlight.delete(tid);
       }
-      return res;
-    } catch (err: unknown) {
-      const code = (err as { code?: string } | null)?.code || '';
-      if (code === 'TRANSFER_NOT_READY' && this.autoReceiveTransferId === tid) {
-        this.scheduleAutoReceivePoll(tid, 10);
-      } else if (this.autoReceiveTransferId === tid) {
-        this.autoReceiveTransferId = null;
-      }
-      return null;
-    }
+    })();
+    this.completeTransferInFlight.set(tid, work);
+    return work;
   }
 
   async close(): Promise<void> {

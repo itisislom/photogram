@@ -1653,6 +1653,55 @@ try {
   );
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
+  const stylesCssRes = await worker.fetch(
+    new Request('https://photogramapp.com/app.css?v=20261222-v87', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  assert.equal(stylesCssRes.status, 200);
+  const stylesCssText = await stylesCssRes.text();
+  assert.ok(
+    stylesCssText.includes('html[data-nav-kind="tab"]')
+      && stylesCssText.includes('pgNavPushIn')
+      && stylesCssText.includes('dmThreadSlideIn')
+      && stylesCssText.includes('.bottom-nav-item:active svg')
+      && stylesCssText.includes('max-height: 18px'),
+    '/app.css must include 0ms root-tab switching, child GPU push animations, mobile chat slide animations, tactile nav press scale, and 18px Telegram voice bars',
+  );
+  const messagesNavRes = await worker.fetch(
+    new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  assert.equal(messagesNavRes.status, 200);
+  const messagesNavHtml = await messagesNavRes.text();
+  assertScriptsNonceAndSyntax(
+    messagesNavHtml,
+    messagesNavRes.headers.get('content-security-policy') || '',
+    '/messages (voice waveforms & instant chat switch)',
+  );
+  assert.ok(
+    feedMusicHtml.includes('data-app-v="20261222-v87"')
+      && feedMusicHtml.includes("p === '/messages'")
+      && feedMusicHtml.includes('function isMainTabPath(')
+      && feedMusicHtml.includes('function revalidateCacheEntryInBg(')
+      && feedMusicHtml.includes('function stepWarmMainTabs(')
+      && feedMusicHtml.includes('nextNav.parentNode.replaceChild(liveNav, nextNav)'),
+    'Layout shell must include v87 styles tag, /messages SPA cache, 0ms root-tab classification, persistent bottom nav, stale-while-revalidate, and idle main-tab warming',
+  );
+  assert.ok(
+    messagesNavHtml.includes('2 + (val / 100) * 16')
+      && messagesNavHtml.includes('getByteFrequencyData')
+      && messagesNavHtml.includes('OverconstrainedError')
+      && messagesNavHtml.includes('function prefetchConversationListApi(')
+      && messagesNavHtml.includes('function decryptMessagesConcurrent(')
+      && messagesNavHtml.includes('function markMessageListenedLocal(')
+      && messagesNavHtml.includes('function persistMessageListened(')
+      && messagesNavHtml.includes('ensureHistorySyncOnApprovedDevice')
+      && messagesNavHtml.includes('dm-thread-entering')
+      && messagesNavHtml.includes('dm-thread-leaving'),
+    '/messages must calibrate Telegram voice waveforms (2..18px + frequency fallback), cross-device voice listened sync, approved-device history sync, and wire concurrent decryption + thread prefetch + mobile slide transitions',
+  );
+  console.log('27. Instant Flutter-style navigation, concurrent DM preload & Telegram voice waveforms PASSED');
+
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {
   globalThis.fetch = originalFetch;

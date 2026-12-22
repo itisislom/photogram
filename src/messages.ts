@@ -1039,7 +1039,7 @@ async function getListenedMessageIdsInWindow(
        AND listened_at IS NOT NULL
        AND id > ?
      ORDER BY id DESC
-     LIMIT 200`,
+     LIMIT 1000`,
   )
     .bind(conversationId, floorId)
     .all<{ id: number }>();
