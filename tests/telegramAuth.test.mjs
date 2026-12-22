@@ -1654,7 +1654,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261222-v87', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261222-v88', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1664,8 +1664,11 @@ try {
       && stylesCssText.includes('pgNavPushIn')
       && stylesCssText.includes('dmThreadSlideIn')
       && stylesCssText.includes('.bottom-nav-item:active svg')
-      && stylesCssText.includes('max-height: 18px'),
-    '/app.css must include 0ms root-tab switching, child GPU push animations, mobile chat slide animations, tactile nav press scale, and 18px Telegram voice bars',
+      && stylesCssText.includes('max-height: 18px')
+      && stylesCssText.includes('.pics-like-count-btn')
+      && stylesCssText.includes('.story-share-btn')
+      && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
+    '/app.css must include v88 navigation, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1679,13 +1682,14 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261222-v87"')
+    feedMusicHtml.includes('data-app-v="20261222-v88"')
       && feedMusicHtml.includes("p === '/messages'")
       && feedMusicHtml.includes('function isMainTabPath(')
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')
       && feedMusicHtml.includes('function stepWarmMainTabs(')
-      && feedMusicHtml.includes('nextNav.parentNode.replaceChild(liveNav, nextNav)'),
-    'Layout shell must include v87 styles tag, /messages SPA cache, 0ms root-tab classification, persistent bottom nav, stale-while-revalidate, and idle main-tab warming',
+      && feedMusicHtml.includes('nextNav.parentNode.replaceChild(liveNav, nextNav)')
+      && feedMusicHtml.includes('window.pgMenuLock'),
+    'Layout shell must include v88 styles tag, /messages SPA cache, 0ms root-tab classification, persistent bottom nav, global pgMenuLock, stale-while-revalidate, and idle main-tab warming',
   );
   assert.ok(
     messagesNavHtml.includes('2 + (val / 100) * 16')
@@ -1697,10 +1701,23 @@ try {
       && messagesNavHtml.includes('function persistMessageListened(')
       && messagesNavHtml.includes('ensureHistorySyncOnApprovedDevice')
       && messagesNavHtml.includes('dm-thread-entering')
-      && messagesNavHtml.includes('dm-thread-leaving'),
-    '/messages must calibrate Telegram voice waveforms (2..18px + frequency fallback), cross-device voice listened sync, approved-device history sync, and wire concurrent decryption + thread prefetch + mobile slide transitions',
+      && messagesNavHtml.includes('dm-thread-leaving')
+      && !messagesNavHtml.includes('id="dmSafetyModal"')
+      && !messagesNavHtml.includes('id="dmSafetyCheckBtn"'),
+    '/messages must calibrate Telegram voice waveforms, sync voice listened state, trigger approved-device history sync, lock open menus, and omit the removed safety modal',
   );
-  console.log('27. Instant Flutter-style navigation, concurrent DM preload & Telegram voice waveforms PASSED');
+  assert.ok(
+    exploreCrossfadeHtml.includes('id="exploreLoadSentinel"')
+      && exploreCrossfadeHtml.includes('function hydrateNearbyPicsMedia(')
+      && exploreCrossfadeHtml.includes('pics-like-count-btn')
+      && exploreCrossfadeHtml.includes('data-pics-src=')
+      && exploreCrossfadeHtml.includes('&limit=18')
+      && feedMusicHtml.includes('id="storyViewerViewsBtn"')
+      && !feedMusicHtml.includes('id="storyViewerViewsCount"')
+      && messagesNavHtml.includes('setCoverSrcSafe'),
+    'Explore must use lazy 18-post pagination + deferred Pics media + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
+  );
+  console.log('27. Instant navigation, For You recs, lazy Explore/Pics, pgMenuLock, voice sync, story eye UI & safety modal removal PASSED');
 
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {

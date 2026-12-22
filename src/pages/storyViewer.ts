@@ -52,10 +52,7 @@ export function renderStoryViewerHtml(t: Translations = ru): string {
       </div>
 
       <div class="story-viewer-bottom">
-        <button type="button" class="story-views-btn" id="storyViewerViewsBtn" style="display:none;" aria-label="${escapeHtml(t.stories.viewersAria)}" title="${escapeHtml(t.stories.viewersTitle)}">
-          ${EYE_ICON}
-          <span class="story-views-count" id="storyViewerViewsCount">0</span>
-        </button>
+        <button type="button" class="story-views-btn" id="storyViewerViewsBtn" style="display:none;" aria-label="${escapeHtml(t.stories.viewersAria)}" title="${escapeHtml(t.stories.viewersTitle)}">${EYE_ICON}</button>
         <div class="story-reply-pill" id="storyReplyPill">
           <input type="text" class="story-reply-input" id="storyReplyInput" maxlength="400" autocomplete="off" placeholder="${escapeHtml(t.stories.sendMessagePlaceholder)}" aria-label="${escapeHtml(t.stories.sendMessagePlaceholder)}">
         </div>
@@ -99,7 +96,6 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var closeBtn = document.getElementById('storyViewerCloseBtn');
   var tapZones = document.getElementById('storyViewerTapZones');
   var viewsBtn = document.getElementById('storyViewerViewsBtn');
-  var viewsCountEl = document.getElementById('storyViewerViewsCount');
   var replyPill = document.getElementById('storyReplyPill');
   var replyInput = document.getElementById('storyReplyInput');
   var likeBtn = document.getElementById('storyViewerLikeBtn');
@@ -479,6 +475,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (!menuEl) return;
     menuEl.classList.remove('visible');
     menuEl.setAttribute('aria-hidden', 'true');
+    if (window.pgMenuLock) window.pgMenuLock.close(menuEl);
   }
 
   function stopTicker() {
@@ -656,7 +653,6 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (!Array.isArray(item.likers)) item.likers = [];
     var viewsCount = typeof item.viewersCount === 'number' ? item.viewersCount : item.viewers.length;
     if (viewsBtn) viewsBtn.style.display = isOwn ? 'inline-flex' : 'none';
-    if (viewsCountEl) viewsCountEl.textContent = String(viewsCount);
     if (replyPill) replyPill.style.display = isOwn ? 'none' : 'flex';
     var likedByCurrent = Boolean(item.liked);
     syncLikeBtn(likedByCurrent);
@@ -840,6 +836,12 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         pausePlayback();
         menuEl.classList.add('visible');
         menuEl.setAttribute('aria-hidden', 'false');
+        if (window.pgMenuLock) {
+          window.pgMenuLock.open(menuEl, function() {
+            closeMoreMenu();
+            if (isOpen) resumePlayback();
+          }, { guardMs: 80 });
+        }
       } else {
         closeMoreMenu();
         resumePlayback();
@@ -925,9 +927,6 @@ export function renderStoryViewerScript(t: Translations = ru): string {
             if (d && d.success && Array.isArray(d.viewers)) {
               item.viewers = d.viewers;
               item.viewersCount = d.viewers.length;
-              if (stories[activeIdx] && String(stories[activeIdx].id) === sid && viewsCountEl) {
-                viewsCountEl.textContent = String(d.viewers.length);
-              }
               if (typeof window.updateStoryViewerList === 'function') {
                 window.updateStoryViewerList(d.viewers);
               }

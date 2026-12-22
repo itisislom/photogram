@@ -113,7 +113,7 @@ export function explorePage(
             data-likes-count="${p.likes_count ?? 0}"
             data-comments-count="${p.comments_count ?? 0}"
             data-is-liked="${p.is_liked ? '1' : '0'}">
-            <img src="${postMediaUrl(p.image_key, 'thumb')}" alt="${escapeHtml(t.nav.explore)}" loading="${idx < 6 ? 'eager' : 'lazy'}">
+            <img src="${postMediaUrl(p.image_key, 'thumb')}" alt="${escapeHtml(t.nav.explore)}" loading="${idx < 6 ? 'eager' : 'lazy'}" decoding="async"${idx < 3 ? ' fetchpriority="high"' : ''}>
             ${Array.isArray(p.media) && p.media.length > 1 ? `<span class="grid-carousel-badge" aria-hidden="true">${CAROUSEL_BADGE_ICON}</span>` : ''}
             <div class="explore-item-likes-badge">
               <span class="explore-badge-part">${MINI_HEART_ICON} <span class="badge-count">${p.likes_count ?? 0}</span></span>
@@ -133,7 +133,7 @@ export function explorePage(
   const picsSlidesHtml = postList.map((p, idx) => {
     const authorInit = (p.display_name || p.username || '?').charAt(0).toUpperCase();
     const avatarHtml = p.author_avatar_key
-      ? `<img src="/media/${encodeURIComponent(p.author_avatar_key)}" alt="${escapeHtml(p.username)}">`
+      ? `<img data-pics-src="/media/${encodeURIComponent(p.author_avatar_key)}" alt="${escapeHtml(p.username)}" decoding="async">`
       : `<span>${escapeHtml(authorInit)}</span>`;
     const pw = Number(p.image_width) || 0;
     const ph = Number(p.image_height) || 0;
@@ -142,16 +142,16 @@ export function explorePage(
     const picsMediaHtml = mediaList
       ? `
         <div class="pg-carousel-track">
-          ${mediaList.map((m: { image_key: string }, mIdx: number) => `
+          ${mediaList.map((m: { image_key: string }) => `
             <div class="pg-carousel-slide pics-carousel-slide" data-full-src="${postMediaUrl(m.image_key, 'full')}">
-              <img class="pics-image" src="${postMediaUrl(m.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" loading="${idx < 3 && mIdx === 0 ? 'eager' : 'lazy'}">
+              <img class="pics-image" data-pics-src="${postMediaUrl(m.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" decoding="async">
             </div>
           `).join('')}
         </div>
         <div class="pg-carousel-counter pics-carousel-counter">1/${mediaList.length}</div>
         <button type="button" class="pg-carousel-prev" aria-label="${escapeHtml(t.post.carouselPrev)}" style="display:none;">${CAROUSEL_PREV_ICON}</button>
         <button type="button" class="pg-carousel-next" aria-label="${escapeHtml(t.post.carouselNext)}">${CAROUSEL_NEXT_ICON}</button>`
-      : `<img class="pics-image" src="${postMediaUrl(p.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" loading="${idx < 3 ? 'eager' : 'lazy'}">`;
+      : `<img class="pics-image" data-pics-src="${postMediaUrl(p.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" decoding="async">`;
     const picsDotsHtml = mediaList
       ? `<div class="pg-carousel-dots pics-carousel-dots">${mediaList.map((_: unknown, dIdx: number) => `<button type="button" class="pg-carousel-dot${dIdx === 0 ? ' active' : ''}" aria-label="${dIdx + 1}"></button>`).join('')}</div>`
       : '';
@@ -172,14 +172,18 @@ export function explorePage(
           <span class="pics-author-name">${escapeHtml(p.username)}${p.is_verified ? renderVerifiedBadge(13) : ''}</span>
         </a>
         ${p.caption ? `<div class="pics-caption">${formatPicsCaptionHtml(p.caption)}</div>` : ''}
-        ${p.music_id && p.music_title ? `<div class="pics-music-pill"><a href="/exploremusic?trackId=${encodeURIComponent(String(p.music_id))}" class="pics-music-link">${(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? `<img class="pics-music-cover" src="/api/itunes/cover/${encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id))}" alt="" loading="lazy">` : `<span class="post-music-bar-icon">${POST_MUSIC_MINI_ICON}</span>`}<span class="post-header-music-marquee"><span class="post-header-music-track">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span><span class="pics-music-source">iTunes</span></a><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="${p.id}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button></div>` : ''}
+        ${p.music_id && p.music_title ? `<div class="pics-music-pill"><a href="/exploremusic?trackId=${encodeURIComponent(String(p.music_id))}" class="pics-music-link">${(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? `<img class="pics-music-cover" data-pics-src="/api/itunes/cover/${encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id))}" alt="" decoding="async">` : `<span class="post-music-bar-icon">${POST_MUSIC_MINI_ICON}</span>`}<span class="post-header-music-marquee"><span class="post-header-music-track">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span><span class="pics-music-source">iTunes</span></a><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="${p.id}" aria-label="${escapeHtml(t.post.muteMusic)}">${POST_SOUND_OFF_ICON}</button></div>` : ''}
         <div class="pics-date" data-ts="${escapeHtml(p.created_at || '')}">${escapeHtml(p.created_at ? formatPostDateTime(p.created_at, t) : '')}${p.edited_at ? ` • ${escapeHtml(t.messages.editedLabel)}` : ''}</div>
       </div>
       <div class="pics-side-bar">
-        <button class="pics-action-btn pics-like-btn ${p.is_liked ? 'liked' : ''}" type="button" aria-label="${escapeHtml(t.common.likesCount(1))}">
-          ${HEART_ICON}
-          <span class="pics-action-count">${p.likes_count ?? 0}</span>
-        </button>
+        <div class="pics-like-group">
+          <button class="pics-action-btn pics-like-btn ${p.is_liked ? 'liked' : ''}" type="button" aria-label="${escapeHtml(t.common.likesCount(1))}">
+            ${HEART_ICON}
+          </button>
+          <button class="pics-like-count-btn" type="button" aria-label="${escapeHtml(t.common.likesCount(p.likes_count ?? 0))}">
+            <span class="pics-action-count pics-like-count">${p.likes_count ?? 0}</span>
+          </button>
+        </div>
         <button class="pics-action-btn pics-comment-btn" type="button" data-post-id="${p.id}" data-comments-count="${p.comments_count ?? 0}" aria-label="${escapeHtml(t.comments.title)}">
           ${COMMENT_ICON}
           <span class="pics-action-count pics-comment-count">${p.comments_count ?? 0}</span>
@@ -208,6 +212,7 @@ export function explorePage(
 
   <main id="exploreDefaultContent" class="explore-content">
     ${postsGridHtml}
+    <div id="exploreLoadSentinel" class="explore-load-sentinel" aria-hidden="true"></div>
   </main>
 
   ${renderBottomNav('explore', t)}
@@ -579,6 +584,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     document.body.style.overflow = 'hidden';
 
     if (targetSlide) {
+      hydrateNearbyPicsMedia(targetSlide);
       targetSlide.scrollIntoView({ behavior: 'instant', block: 'start' });
       syncActivePicsMusic(targetSlide);
       if (!attachOnly) {
@@ -646,6 +652,27 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     closePicsBtn.addEventListener('click', function() {
       closePics(false);
     });
+  }
+
+  function hydrateNearbyPicsMedia(centerSlide) {
+    if (!picsFeed || !centerSlide) return;
+    var slides = Array.prototype.slice.call(picsFeed.querySelectorAll('.pics-slide'));
+    var idx = slides.indexOf(centerSlide);
+    if (idx < 0) return;
+    var fromIdx = Math.max(0, idx - 1);
+    var toIdx = Math.min(slides.length - 1, idx + 2);
+    for (var si = fromIdx; si <= toIdx; si++) {
+      var imgs = slides[si].querySelectorAll('img[data-pics-src]');
+      for (var ii = 0; ii < imgs.length; ii++) {
+        var im = imgs[ii];
+        var nextSrc = im.getAttribute('data-pics-src');
+        if (nextSrc) {
+          if (si === idx) im.setAttribute('fetchpriority', 'high');
+          im.setAttribute('src', nextSrc);
+          im.removeAttribute('data-pics-src');
+        }
+      }
+    }
   }
 
   function getActivePicsSlide() {
@@ -989,7 +1016,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     if (!slide || isLiking) return;
     var pid = slide.dataset.postId;
     var likeBtn = slide.querySelector('.pics-like-btn');
-    var countEl = likeBtn ? likeBtn.querySelector('.pics-action-count') : null;
+    var countEl = slide.querySelector('.pics-like-count') || (likeBtn ? likeBtn.querySelector('.pics-action-count') : null);
     var gridBtn = document.querySelector('#exploreGrid .post-item-btn[data-post-id="' + pid + '"]');
 
     var wasLiked = likeBtn ? likeBtn.classList.contains('liked') : false;
@@ -1114,16 +1141,22 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       if (likeBtn) {
         likeBtn.onclick = function(e) {
           e.stopPropagation();
-          var cntHit = e.target && e.target.closest ? e.target.closest('.pics-action-count') : null;
-          if (cntHit && window.openLikeList) {
-            var pidNum = parseInt(slide.dataset.postId || '0', 10);
-            if (pidNum > 0) {
-              window.openLikeList({ postId: pidNum, initialCount: parseInt(cntHit.textContent || '0', 10) || 0 });
-              return;
-            }
-          }
           if (window.markPostEngaged) window.markPostEngaged(slide.dataset.postId);
           toggleSlideLike(slide, false);
+        };
+      }
+
+      var likeCountBtn = slide.querySelector('.pics-like-count-btn');
+      if (likeCountBtn) {
+        likeCountBtn.onclick = function(e) {
+          e.stopPropagation();
+          if (window.openLikeList) {
+            var pidNum = parseInt(slide.dataset.postId || '0', 10);
+            var cntSpan = likeCountBtn.querySelector('.pics-like-count');
+            if (pidNum > 0) {
+              window.openLikeList({ postId: pidNum, initialCount: parseInt((cntSpan ? cntSpan.textContent : likeCountBtn.textContent) || '0', 10) || 0 });
+            }
+          }
         };
       }
 
@@ -1282,7 +1315,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       var authorInit = (p.display_name || p.username || '?').charAt(0).toUpperCase();
       var avKey = p.author_avatar_key || p.avatar_key || '';
       var avHtml = avKey
-        ? '<img src="/media/' + encodeURIComponent(avKey) + '" alt="' + escapeHtmlClient(p.username) + '">'
+        ? '<img data-pics-src="/media/' + encodeURIComponent(avKey) + '" alt="' + escapeHtmlClient(p.username) + '" decoding="async">'
         : '<span>' + escapeHtmlClient(authorInit) + '</span>';
       var verifiedHtml = (Number(p.is_verified) === 1 && window.renderVerifiedBadge) ? window.renderVerifiedBadge(13) : '';
 
@@ -1293,7 +1326,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
 
       var isCarousel = Array.isArray(p.media) && p.media.length > 1;
       gridHtml += '<button class="explore-grid-item post-item-btn" type="button" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-index="' + idx + '" data-likes-count="' + likes + '" data-comments-count="' + comments + '" data-is-liked="' + liked + '">' +
-        '<img src="' + thumbUrl + '" alt="Explore" loading="' + (idx < 6 ? 'eager' : 'lazy') + '">' +
+        '<img src="' + thumbUrl + '" alt="Explore" loading="' + (idx < 6 ? 'eager' : 'lazy') + '" decoding="async">' +
         (isCarousel ? '<span class="grid-carousel-badge" aria-hidden="true">' + ${safeJsonForScript(CAROUSEL_BADGE_ICON)} + '</span>' : '') +
         '<div class="explore-item-likes-badge">' +
           '<span class="explore-badge-part">' + ${safeJsonForScript(MINI_HEART_ICON)} + ' <span class="badge-count">' + likes + '</span></span>' +
@@ -1312,7 +1345,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
         for (var ci = 0; ci < p.media.length; ci++) {
           var cmk = p.media[ci].image_key || '';
           var cFull = '/media/' + encodeURIComponent(cmk) + (cmk.slice(-5) === '.webp' ? '?v=full' : '');
-          cSlides += '<div class="pg-carousel-slide pics-carousel-slide" data-full-src="' + cFull + '"><img class="pics-image" src="' + cFull + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" loading="' + (idx < 3 && ci === 0 ? 'eager' : 'lazy') + '"></div>';
+          cSlides += '<div class="pg-carousel-slide pics-carousel-slide" data-full-src="' + cFull + '"><img class="pics-image" data-pics-src="' + cFull + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" decoding="async"></div>';
           cDots += '<button type="button" class="pg-carousel-dot' + (ci === 0 ? ' active' : '') + '" aria-label="' + (ci + 1) + '"></button>';
         }
         picsMediaInner = '<div class="pg-carousel-track">' + cSlides + '</div>' +
@@ -1321,7 +1354,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
           '<button type="button" class="pg-carousel-next">' + ${safeJsonForScript(CAROUSEL_NEXT_ICON)} + '</button>';
         picsDotsStr = '<div class="pg-carousel-dots pics-carousel-dots">' + cDots + '</div>';
       } else {
-        picsMediaInner = '<img class="pics-image" src="' + fullUrl + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" loading="' + (idx < 3 ? 'eager' : 'lazy') + '">';
+        picsMediaInner = '<img class="pics-image" data-pics-src="' + fullUrl + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" decoding="async">';
       }
 
       slidesHtml += '<div class="pics-slide" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-post-img="' + fullUrl + '" data-post-username="' + escapeHtmlClient(p.username) + '" data-author-avatar="' + escapeHtmlClient(avKey) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-image-key="' + escapeHtmlClient(p.image_key || '') + '" data-img-w="' + pw + '" data-img-h="' + ph + '" data-caption="' + escapeHtmlClient((p.caption || '').slice(0, 200)) + '" data-music-id="' + escapeHtmlClient(p.music_id || '') + '" data-music-title="' + escapeHtmlClient(p.music_title || '') + '" data-music-artist="' + escapeHtmlClient(p.music_artist || '') + '" data-music-cover="' + escapeHtmlClient(p.music_cover || '') + '" data-music-start="' + (p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : '') + '" data-music-end="' + (p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : '') + '" data-index="' + idx + '">' +
@@ -1337,14 +1370,18 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
             '<span class="pics-author-name">' + escapeHtmlClient(p.username) + verifiedHtml + '</span>' +
           '</a>' +
           (p.caption ? '<div class="pics-caption">' + formatPicsCaptionClient(p.caption) + '</div>' : '') +
-          (p.music_id && p.music_title ? '<div class="pics-music-pill"><a href="/exploremusic?trackId=' + encodeURIComponent(String(p.music_id)) + '" class="pics-music-link">' + ((/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? '<img class="pics-music-cover" src="/api/itunes/cover/' + encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id)) + '" alt="" loading="lazy">' : '<span class="post-music-bar-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span>') + '<span class="post-header-music-marquee"><span class="post-header-music-track">' + escapeHtmlClient(p.music_artist ? (p.music_artist + ' • ' + p.music_title) : String(p.music_title || '')) + '</span></span><span class="pics-music-source">iTunes</span></a><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="' + Number(p.id) + '">' + ${safeJsonForScript(POST_SOUND_OFF_ICON)} + '</button></div>' : '') +
+          (p.music_id && p.music_title ? '<div class="pics-music-pill"><a href="/exploremusic?trackId=' + encodeURIComponent(String(p.music_id)) + '" class="pics-music-link">' + ((/^[0-9]{1,18}$/.test(String(p.music_cover || '')) || /^[0-9]{1,18}$/.test(String(p.music_id || ''))) ? '<img class="pics-music-cover" data-pics-src="/api/itunes/cover/' + encodeURIComponent(/^[0-9]{1,18}$/.test(String(p.music_cover || '')) ? String(p.music_cover) : String(p.music_id)) + '" alt="" decoding="async">' : '<span class="post-music-bar-icon">' + ${safeJsonForScript(POST_MUSIC_MINI_ICON)} + '</span>') + '<span class="post-header-music-marquee"><span class="post-header-music-track">' + escapeHtmlClient(p.music_artist ? (p.music_artist + ' • ' + p.music_title) : String(p.music_title || '')) + '</span></span><span class="pics-music-source">iTunes</span></a><button type="button" class="post-music-sound-btn is-muted" data-music-toggle-post="' + Number(p.id) + '">' + ${safeJsonForScript(POST_SOUND_OFF_ICON)} + '</button></div>' : '') +
           '<div class="pics-date">' + escapeHtmlClient(formatExploreDateClient(p.created_at || '')) + (p.edited_at ? ' • ' + escapeHtmlClient(i18n.editedLabel) : '') + '</div>' +
         '</div>' +
         '<div class="pics-side-bar">' +
-          '<button class="pics-action-btn pics-like-btn ' + (p.is_liked ? 'liked' : '') + '" type="button">' +
-            ${safeJsonForScript(HEART_ICON)} +
-            '<span class="pics-action-count">' + likes + '</span>' +
-          '</button>' +
+          '<div class="pics-like-group">' +
+            '<button class="pics-action-btn pics-like-btn ' + (p.is_liked ? 'liked' : '') + '" type="button">' +
+              ${safeJsonForScript(HEART_ICON)} +
+            '</button>' +
+            '<button class="pics-like-count-btn" type="button">' +
+              '<span class="pics-action-count pics-like-count">' + likes + '</span>' +
+            '</button>' +
+          '</div>' +
           '<button class="pics-action-btn pics-comment-btn" type="button" data-post-id="' + Number(p.id) + '" data-comments-count="' + comments + '">' +
             ${safeJsonForScript(COMMENT_ICON)} +
             '<span class="pics-action-count pics-comment-count">' + comments + '</span>' +
@@ -1361,7 +1398,9 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       if (gridHtml) gridEl.insertAdjacentHTML('beforeend', gridHtml);
       if (slidesHtml) feedEl.insertAdjacentHTML('beforeend', slidesHtml);
       if (picsModal && picsModal.classList.contains('visible')) {
-        warmNearbyPicsMusic(getActivePicsSlide());
+        var curActiveSlide = getActivePicsSlide();
+        hydrateNearbyPicsMedia(curActiveSlide);
+        warmNearbyPicsMusic(curActiveSlide);
       }
     } else {
       gridEl.innerHTML = gridHtml;
@@ -1380,7 +1419,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
   var exploreEpoch = 0;
 
   function fetchExplorePage(tag, cursor) {
-    var url = '/api/recommendations/explore?tag=' + encodeURIComponent(tag) + '&limit=20';
+    var url = '/api/recommendations/explore?tag=' + encodeURIComponent(tag) + '&limit=18';
     if (cursor) url += '&cursor=' + encodeURIComponent(cursor);
     return fetch(url)
       .then(function(res) {
@@ -1429,8 +1468,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       exploreNextCursor = data.next_cursor || null;
       exploreHasMore = Boolean(data.has_more && exploreNextCursor);
       if (exploreHasMore) {
-        prefetchNextExplorePage();
-        setTimeout(checkExploreScroll, 60);
+        setTimeout(checkExploreScroll, 80);
       }
     } finally {
       exploreLoadingMore = false;
@@ -1444,24 +1482,45 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     var scrollBottom = (window.scrollY || document.documentElement.scrollTop || 0) + window.innerHeight;
     var docHeight = document.documentElement.scrollHeight || 0;
     var remaining = docHeight - scrollBottom;
-    if (remaining < 1600) {
-      prefetchNextExplorePage();
-    }
-    if (remaining < 700) {
+    if (remaining < 450) {
       loadNextExplorePage();
     }
   }
 
   function checkPicsScroll() {
-    if (!exploreHasMore || !picsFeed) return;
+    if (!picsFeed) return;
+    var activeSl = getActivePicsSlide();
+    if (activeSl) hydrateNearbyPicsMedia(activeSl);
+    if (!exploreHasMore) return;
     var slideH = picsFeed.clientHeight || window.innerHeight || 1;
     var currentSlide = Math.round(picsFeed.scrollTop / slideH);
     var totalSlides = picsFeed.querySelectorAll('.pics-slide').length;
-    if (totalSlides > 0 && currentSlide >= totalSlides - 6) {
-      prefetchNextExplorePage();
-    }
-    if (totalSlides > 0 && currentSlide >= totalSlides - 4) {
+    if (totalSlides > 0 && currentSlide >= totalSlides - 3) {
       loadNextExplorePage();
+    }
+  }
+
+  var exploreSentinelEl = document.getElementById('exploreLoadSentinel');
+  var exploreSentinelIo = null;
+  if (exploreSentinelEl && typeof IntersectionObserver !== 'undefined') {
+    exploreSentinelIo = new IntersectionObserver(function(entries) {
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i].isIntersecting) {
+          if (defaultContent && defaultContent.style.display !== 'none' && !(picsModal && picsModal.classList.contains('visible'))) {
+            loadNextExplorePage();
+          }
+          break;
+        }
+      }
+    }, { rootMargin: '420px 0px' });
+    exploreSentinelIo.observe(exploreSentinelEl);
+    if (window.__pgRegisterCleanup) {
+      window.__pgRegisterCleanup(function() {
+        if (exploreSentinelIo) {
+          exploreSentinelIo.disconnect();
+          exploreSentinelIo = null;
+        }
+      });
     }
   }
 
@@ -1470,7 +1529,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     picsFeed.addEventListener('scroll', checkPicsScroll, { passive: true });
   }
   if (exploreHasMore) {
-    setTimeout(prefetchNextExplorePage, 150);
     setTimeout(checkExploreScroll, 220);
   }
 
@@ -1500,7 +1558,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
         exploreNextCursor = data.next_cursor || null;
         exploreHasMore = Boolean(data.has_more && exploreNextCursor);
         if (exploreHasMore) {
-          prefetchNextExplorePage();
           setTimeout(checkExploreScroll, 120);
         }
       }

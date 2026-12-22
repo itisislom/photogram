@@ -328,7 +328,7 @@ export function messagesPage(
     </div>
 
     <div class="dm-messages-scroll" id="dmMessagesScroll">
-      <button type="button" class="dm-e2ee-pill dm-e2ee-pill-btn" id="dmSafetyCheckBtn">${LOCK_XS_ICON}<span>${escapeHtml(t.messages.e2eeBadge)}</span></button>
+      <div class="dm-e2ee-pill">${LOCK_XS_ICON}<span>${escapeHtml(t.messages.e2eeBadge)}</span></div>
       <div class="dm-older-loader" id="dmOlderLoader" style="display:none;" aria-live="polite"><span class="dm-older-spinner" aria-hidden="true"></span></div>
       <div class="dm-messages-list" id="dmMessagesList">
         ${msgsHtml}
@@ -416,7 +416,7 @@ export function messagesPage(
     </div>
 
     <div class="dm-messages-scroll" id="dmMessagesScroll">
-      <button type="button" class="dm-e2ee-pill dm-e2ee-pill-btn" id="dmSafetyCheckBtn">${LOCK_XS_ICON}<span>${escapeHtml(t.messages.e2eeBadge)}</span></button>
+      <div class="dm-e2ee-pill">${LOCK_XS_ICON}<span>${escapeHtml(t.messages.e2eeBadge)}</span></div>
       <div class="dm-older-loader" id="dmOlderLoader" style="display:none;" aria-live="polite"><span class="dm-older-spinner" aria-hidden="true"></span></div>
       <div class="dm-messages-list" id="dmMessagesList"></div>
       <div class="dm-seen-indicator" id="dmSeenIndicator">${escapeHtml(t.messages.seen)}</div>
@@ -595,28 +595,6 @@ export function messagesPage(
       <div class="dm-delete-modal-actions">
         <button type="button" class="dm-delete-action-btn" id="dmDeleteChatCancelBtn">${escapeHtml(t.common.cancel)}</button>
         <button type="button" class="dm-delete-action-btn dm-delete-action-danger" id="dmDeleteChatConfirmBtn">${escapeHtml(t.common.delete)}</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="modal-backdrop" id="dmSafetyModal" aria-hidden="true">
-    <div class="modal-content" style="max-width: 420px;">
-      <div class="modal-header">
-        <h3 class="modal-title">${escapeHtml(t.security.safetyTitle)}</h3>
-        <button class="modal-close" id="closeDmSafetyBtn" type="button" aria-label="${escapeHtml(t.common.close)}">${CLOSE_ICON}</button>
-      </div>
-      <div class="dm-safety-body" id="dmSafetyBody">
-        <p class="dm-safety-desc">${escapeHtml(t.security.safetyDesc)}</p>
-        <div class="dm-safety-warn" id="dmSafetyKeyWarn" style="display:none;">${escapeHtml(t.security.safetyKeyChangedWarning)}</div>
-        <div class="dm-safety-badge" id="dmSafetyStatusBadge">${escapeHtml(t.security.safetyUnverifiedBadge)}</div>
-        <div class="dm-safety-qr-wrap" id="dmSafetyQrWrap"></div>
-        <div class="dm-safety-digits" id="dmSafetyDigits"></div>
-        <video class="dm-safety-video" id="dmSafetyScanVideo" playsinline muted style="display:none;"></video>
-        <div class="dm-safety-scan-status" id="dmSafetyScanStatus"></div>
-        <div class="dm-safety-actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="dmSafetyScanBtn" style="flex:1;">${escapeHtml(t.security.safetyScanQrBtn)}</button>
-          <button type="button" class="btn btn-primary btn-sm" id="dmSafetyVerifyToggleBtn" style="flex:1;">${escapeHtml(t.security.safetyMarkVerifiedBtn)}</button>
-        </div>
       </div>
     </div>
   </div>
@@ -1016,17 +994,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   var e2eeBannerText = document.getElementById('dmE2eeBannerText');
   var e2eeBannerBtn = document.getElementById('dmE2eeBannerBtn');
   var e2eeBannerSecondaryBtn = document.getElementById('dmE2eeBannerSecondaryBtn');
-  var safetyCheckBtn = document.getElementById('dmSafetyCheckBtn');
-  var safetyModal = document.getElementById('dmSafetyModal');
-  var closeSafetyBtn = document.getElementById('closeDmSafetyBtn');
-  var safetyKeyWarn = document.getElementById('dmSafetyKeyWarn');
-  var safetyStatusBadge = document.getElementById('dmSafetyStatusBadge');
-  var safetyQrWrap = document.getElementById('dmSafetyQrWrap');
-  var safetyDigits = document.getElementById('dmSafetyDigits');
-  var safetyScanVideo = document.getElementById('dmSafetyScanVideo');
-  var safetyScanStatus = document.getElementById('dmSafetyScanStatus');
-  var safetyScanBtn = document.getElementById('dmSafetyScanBtn');
-  var safetyVerifyToggleBtn = document.getElementById('dmSafetyVerifyToggleBtn');
   var dmRecoverModal = document.getElementById('dmRecoverModal');
   var closeDmRecoverBtn = document.getElementById('closeDmRecoverBtn');
   var dmRecoverCancelBtn = document.getElementById('dmRecoverCancelBtn');
@@ -1034,9 +1001,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   var dmRecoverPwInput = document.getElementById('dmRecoverPwInput');
   var dmRecoverError = document.getElementById('dmRecoverError');
   var dmRecoverSubmitBtn = document.getElementById('dmRecoverSubmitBtn');
-  var activeSafetyInfo = null;
-  var activeScanStream = null;
-  var activeScanRaf = 0;
   var bannerMode = '';
   var convCtxMenu = document.getElementById('dmConvCtxMenu');
   var ctxDeleteBtn = document.getElementById('dmCtxDeleteBtn');
@@ -1909,14 +1873,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   }
 
   async function syncSafetyPillStatus() {
-    if (!safetyCheckBtn || !state.activePartnerId) return;
-    try {
-      var c = e2eeClient;
-      if (!c || typeof c.getPartnerVerificationStatus !== 'function') return;
-      var verified = await c.getPartnerVerificationStatus(Number(state.activePartnerId));
-      if (verified) safetyCheckBtn.classList.add('is-verified');
-      else safetyCheckBtn.classList.remove('is-verified');
-    } catch (e) {}
   }
 
   function clearPendingFile() {
@@ -3409,116 +3365,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     }
   }
 
-  function stopSafetyQrScanner() {
-    if (activeScanRaf) {
-      try { cancelAnimationFrame(activeScanRaf); } catch (e) {}
-      activeScanRaf = 0;
-    }
-    if (activeScanStream) {
-      try {
-        activeScanStream.getTracks().forEach(function(tr) { tr.stop(); });
-      } catch (e) {}
-      activeScanStream = null;
-    }
-    if (safetyScanVideo) {
-      try { safetyScanVideo.srcObject = null; } catch (e) {}
-      safetyScanVideo.style.display = 'none';
-    }
-  }
-
-  function renderQrSvgModules(container, modules, size) {
-    if (!container) return;
-    while (container.firstChild) container.removeChild(container.firstChild);
-    if (!Array.isArray(modules) || !size) return;
-    var ns = 'http://www.w3.org/2000/svg';
-    var quiet = 2;
-    var total = size + quiet * 2;
-    var svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 ' + total + ' ' + total);
-    svg.setAttribute('shape-rendering', 'crispEdges');
-    var bg = document.createElementNS(ns, 'rect');
-    bg.setAttribute('x', '0');
-    bg.setAttribute('y', '0');
-    bg.setAttribute('width', String(total));
-    bg.setAttribute('height', String(total));
-    bg.setAttribute('fill', '#ffffff');
-    svg.appendChild(bg);
-    for (var r = 0; r < size; r++) {
-      var row = modules[r];
-      if (!row) continue;
-      for (var c = 0; c < size; c++) {
-        if (row[c]) {
-          var rect = document.createElementNS(ns, 'rect');
-          rect.setAttribute('x', String(c + quiet));
-          rect.setAttribute('y', String(r + quiet));
-          rect.setAttribute('width', '1');
-          rect.setAttribute('height', '1');
-          rect.setAttribute('fill', '#111111');
-          svg.appendChild(rect);
-        }
-      }
-    }
-    container.appendChild(svg);
-  }
-
-  function updateSafetyModalBadges(verified) {
-    if (safetyStatusBadge && state.secI18n) {
-      safetyStatusBadge.textContent = verified ? state.secI18n.safetyVerifiedBadge : state.secI18n.safetyUnverifiedBadge;
-      if (verified) safetyStatusBadge.classList.add('is-verified');
-      else safetyStatusBadge.classList.remove('is-verified');
-    }
-    if (safetyVerifyToggleBtn && state.secI18n) {
-      safetyVerifyToggleBtn.textContent = verified ? state.secI18n.safetyUnmarkVerifiedBtn : state.secI18n.safetyMarkVerifiedBtn;
-    }
-    if (safetyCheckBtn) {
-      if (verified) safetyCheckBtn.classList.add('is-verified');
-      else safetyCheckBtn.classList.remove('is-verified');
-    }
-  }
-
-  function closeSafetyModal() {
-    stopSafetyQrScanner();
-    if (safetyModal) {
-      safetyModal.classList.remove('visible');
-      safetyModal.setAttribute('aria-hidden', 'true');
-    }
-  }
-
-  async function openSafetyModal() {
-    if (!safetyModal || !state.activePartnerId) return;
-    stopSafetyQrScanner();
-    if (safetyScanStatus) {
-      safetyScanStatus.textContent = (state.secI18n && state.secI18n.safetyCompareHint) || '';
-      safetyScanStatus.className = 'dm-safety-scan-status';
-    }
-    if (safetyDigits) safetyDigits.textContent = '...';
-    if (safetyQrWrap) while (safetyQrWrap.firstChild) safetyQrWrap.removeChild(safetyQrWrap.firstChild);
-    safetyModal.classList.add('visible');
-    safetyModal.setAttribute('aria-hidden', 'false');
-    try {
-      var c = e2eeClient || await ensureE2eeReady();
-      if (!c || typeof c.getSafetyNumberAndQr !== 'function') return;
-      var info = await c.getSafetyNumberAndQr(Number(state.activePartnerId));
-      activeSafetyInfo = info;
-      if (safetyKeyWarn) {
-        safetyKeyWarn.style.display = info.keyChanged ? 'block' : 'none';
-      }
-      renderQrSvgModules(safetyQrWrap, info.qrModules, info.qrSize);
-      if (safetyDigits) {
-        while (safetyDigits.firstChild) safetyDigits.removeChild(safetyDigits.firstChild);
-        var grps = Array.isArray(info.groups) ? info.groups : [];
-        for (var gi = 0; gi < grps.length; gi++) {
-          var sp = document.createElement('span');
-          sp.textContent = grps[gi];
-          safetyDigits.appendChild(sp);
-        }
-      }
-      updateSafetyModalBadges(Boolean(info.verified));
-    } catch (e) {
-      if (safetyDigits) safetyDigits.textContent = state.e2eePartnerNotReady || state.networkError;
-    }
-  }
-
   function openDmRecoverModal() {
     if (!dmRecoverModal) return;
     if (dmRecoverError) {
@@ -3535,93 +3381,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (!dmRecoverModal) return;
     dmRecoverModal.classList.remove('visible');
     dmRecoverModal.setAttribute('aria-hidden', 'true');
-  }
-
-  if (safetyCheckBtn) {
-    safetyCheckBtn.addEventListener('click', function() {
-      openSafetyModal();
-    });
-  }
-  if (closeSafetyBtn) closeSafetyBtn.addEventListener('click', closeSafetyModal);
-  if (safetyModal) {
-    safetyModal.addEventListener('click', function(e) {
-      if (e.target === safetyModal) closeSafetyModal();
-    });
-  }
-  if (safetyVerifyToggleBtn) {
-    safetyVerifyToggleBtn.addEventListener('click', async function() {
-      if (!activeSafetyInfo || !state.activePartnerId) return;
-      try {
-        var c = e2eeClient || await ensureE2eeReady();
-        if (!c || typeof c.markPartnerVerified !== 'function') return;
-        var nextVer = !activeSafetyInfo.verified;
-        await c.markPartnerVerified(Number(state.activePartnerId), activeSafetyInfo.fingerprint60, nextVer);
-        activeSafetyInfo.verified = nextVer;
-        updateSafetyModalBadges(nextVer);
-      } catch (e) {}
-    });
-  }
-  if (safetyScanBtn) {
-    safetyScanBtn.addEventListener('click', async function() {
-      if (!activeSafetyInfo) return;
-      if (activeScanStream) {
-        stopSafetyQrScanner();
-        return;
-      }
-      var hasDetector = typeof window.BarcodeDetector === 'function';
-      var hasMedia = Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
-      if (!hasDetector || !hasMedia) {
-        if (safetyScanStatus && state.secI18n) {
-          safetyScanStatus.textContent = state.secI18n.safetyScanUnsupported;
-          safetyScanStatus.className = 'dm-safety-scan-status';
-        }
-        return;
-      }
-      try {
-        var stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-        activeScanStream = stream;
-        if (safetyScanVideo) {
-          safetyScanVideo.srcObject = stream;
-          safetyScanVideo.style.display = 'block';
-          await safetyScanVideo.play();
-        }
-        var detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-        var scanLoop = async function() {
-          if (!activeScanStream || !safetyScanVideo) return;
-          try {
-            var codes = await detector.detect(safetyScanVideo);
-            if (codes && codes.length > 0 && codes[0].rawValue) {
-              var scanned = String(codes[0].rawValue).trim();
-              stopSafetyQrScanner();
-              if (scanned === activeSafetyInfo.qrPayload) {
-                var c = e2eeClient || await ensureE2eeReady();
-                if (c && typeof c.markPartnerVerified === 'function') {
-                  await c.markPartnerVerified(Number(state.activePartnerId), activeSafetyInfo.fingerprint60, true);
-                }
-                activeSafetyInfo.verified = true;
-                updateSafetyModalBadges(true);
-                if (safetyScanStatus && state.secI18n) {
-                  safetyScanStatus.textContent = state.secI18n.safetyScanMatch;
-                  safetyScanStatus.className = 'dm-safety-scan-status is-ok';
-                }
-              } else if (safetyScanStatus && state.secI18n) {
-                safetyScanStatus.textContent = state.secI18n.safetyScanMismatch;
-                safetyScanStatus.className = 'dm-safety-scan-status is-err';
-              }
-              return;
-            }
-          } catch (e) {}
-          activeScanRaf = requestAnimationFrame(scanLoop);
-        };
-        activeScanRaf = requestAnimationFrame(scanLoop);
-      } catch (err) {
-        stopSafetyQrScanner();
-        if (safetyScanStatus && state.secI18n) {
-          safetyScanStatus.textContent = state.secI18n.safetyScanUnsupported;
-          safetyScanStatus.className = 'dm-safety-scan-status';
-        }
-      }
-    });
   }
 
   if (closeDmRecoverBtn) closeDmRecoverBtn.addEventListener('click', closeDmRecoverModal);
@@ -3674,9 +3433,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
   if (e2eeBannerSecondaryBtn) {
     e2eeBannerSecondaryBtn.addEventListener('click', function() {
-      if (bannerMode === 'key_changed') {
-        openSafetyModal();
-      } else if (bannerMode === 'device_pending') {
+      if (bannerMode === 'device_pending') {
         openDmRecoverModal();
       }
     });
@@ -5316,6 +5073,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (reactionPicker) {
       reactionPicker.classList.remove('visible');
       reactionPicker.setAttribute('aria-hidden', 'true');
+      if (window.pgMenuLock) window.pgMenuLock.close(reactionPicker);
     }
     if (reactActiveRow) {
       reactActiveRow.classList.remove('is-react-open');
@@ -5402,6 +5160,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
     reactionPicker.style.left = Math.round(x) + 'px';
     reactionPicker.style.top = Math.round(y) + 'px';
+    if (window.pgMenuLock) {
+      window.pgMenuLock.open(reactionPicker, closeReactionPicker, { guardMs: 220 });
+    }
   }
 
   async function toggleMessageReaction(msgId, emoji) {
@@ -6134,6 +5895,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (convCtxMenu) {
       convCtxMenu.classList.remove('visible');
       convCtxMenu.setAttribute('aria-hidden', 'true');
+      if (window.pgMenuLock) window.pgMenuLock.close(convCtxMenu);
     }
     if (ctxActiveItem) {
       ctxActiveItem.classList.remove('is-ctx-open');
@@ -6174,6 +5936,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
     convCtxMenu.style.left = Math.round(x) + 'px';
     convCtxMenu.style.top = Math.round(y) + 'px';
+    if (window.pgMenuLock) {
+      window.pgMenuLock.open(convCtxMenu, closeConvCtxMenu, { guardMs: 220 });
+    }
   }
 
   function closeDeleteChatModal() {
@@ -6245,6 +6010,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (threadDropdown) {
       threadDropdown.classList.remove('visible');
       threadDropdown.setAttribute('aria-hidden', 'true');
+      if (window.pgMenuLock) window.pgMenuLock.close(threadDropdown);
     }
     if (threadMenuBtn) {
       threadMenuBtn.setAttribute('aria-expanded', 'false');
@@ -6357,6 +6123,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         threadDropdown.classList.add('visible');
         threadDropdown.setAttribute('aria-hidden', 'false');
         threadMenuBtn.setAttribute('aria-expanded', 'true');
+        if (window.pgMenuLock) {
+          window.pgMenuLock.open(threadDropdown, closeThreadMenu, { guardMs: 80 });
+        }
       } else {
         closeThreadMenu();
       }
@@ -8313,7 +8082,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
   extraCleanups.push(function() {
     window.removeEventListener('pg:dm-message-sent', onExternalDmSent);
-    stopSafetyQrScanner();
     clearDmThreadAnimTimers();
     threadFragCache = {};
     convApiPreload = {};

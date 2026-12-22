@@ -43,7 +43,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261222-v87';
+export const APP_STYLE_VERSION = '20261222-v88';
 
 let activeCspNonce = '';
 
@@ -5199,7 +5199,107 @@ ${trustedScriptOpen()}
     }
   };
 
+  window.pgMenuLock = (function() {
+    var active = null;
+    var suppressClickUntil = 0;
+
+    function isInside(el, target) {
+      if (!el || !target) return false;
+      try { return el === target || (el.contains && el.contains(target)); } catch (e) { return false; }
+    }
+
+    function onBlockScroll(e) {
+      if (!active) return;
+      if (isInside(active.menuEl, e.target)) return;
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+    }
+
+    function dismissOutside(e, isPrimaryDown) {
+      if (!active) {
+        if (Date.now() < suppressClickUntil && e.type === 'click') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+        }
+        return;
+      }
+      if (isInside(active.menuEl, e.target)) return;
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (isPrimaryDown && Date.now() - active.openedAt < active.guardMs) return;
+      var cb = active.onClose;
+      close(active.menuEl);
+      suppressClickUntil = Date.now() + 280;
+      if (typeof cb === 'function') {
+        try { cb(); } catch (err) {}
+      }
+    }
+
+    function onPointerDown(e) { dismissOutside(e, true); }
+    function onTouchStart(e) { dismissOutside(e, true); }
+    function onClick(e) { dismissOutside(e, false); }
+    function onContextMenu(e) { dismissOutside(e, true); }
+    function onKeyDown(e) {
+      if (!active || e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      var cb = active.onClose;
+      close(active.menuEl);
+      if (typeof cb === 'function') {
+        try { cb(); } catch (err) {}
+      }
+    }
+
+    var bound = false;
+    function ensureBound() {
+      if (bound) return;
+      bound = true;
+      window.addEventListener('wheel', onBlockScroll, { passive: false, capture: true });
+      window.addEventListener('touchmove', onBlockScroll, { passive: false, capture: true });
+      window.addEventListener('pointerdown', onPointerDown, true);
+      window.addEventListener('touchstart', onTouchStart, { passive: false, capture: true });
+      window.addEventListener('click', onClick, true);
+      window.addEventListener('contextmenu', onContextMenu, true);
+      window.addEventListener('keydown', onKeyDown, true);
+    }
+
+    function open(menuEl, onClose, opts) {
+      if (!menuEl) return;
+      ensureBound();
+      if (active && active.menuEl !== menuEl) {
+        var prevCb = active.onClose;
+        active = null;
+        if (typeof prevCb === 'function') {
+          try { prevCb(); } catch (err) {}
+        }
+      }
+      active = {
+        menuEl: menuEl,
+        onClose: onClose || null,
+        openedAt: Date.now(),
+        guardMs: (opts && typeof opts.guardMs === 'number') ? opts.guardMs : 120
+      };
+    }
+
+    function close(menuEl) {
+      if (!active) return;
+      if (menuEl && active.menuEl !== menuEl) return;
+      active = null;
+    }
+
+    return {
+      open: open,
+      close: close,
+      isOpen: function() { return Boolean(active); }
+    };
+  })();
+
   function closeAllOverlaysImmediate() {
+    if (window.pgMenuLock) {
+      try { window.pgMenuLock.close(); } catch (e) {}
+    }
     if (window.pgPostMusic && window.pgPostMusic.stop) {
       window.pgPostMusic.stop({ immediate: true });
     }

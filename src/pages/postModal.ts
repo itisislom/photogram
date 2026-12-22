@@ -389,6 +389,9 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
   }
 
   function closeCommentCtxMenu() {
+    if (activeCommentCtx && activeCommentCtx.menu && window.pgMenuLock) {
+      window.pgMenuLock.close(activeCommentCtx.menu);
+    }
     if (activeCommentCtx && activeCommentCtx.backdrop && activeCommentCtx.backdrop.parentNode) {
       activeCommentCtx.backdrop.parentNode.removeChild(activeCommentCtx.backdrop);
     }
@@ -587,6 +590,9 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     ctxState.backdrop = backdrop;
     ctxState.menu = menu;
     activeCommentCtx = ctxState;
+    if (window.pgMenuLock) {
+      window.pgMenuLock.open(menu, closeCommentCtxMenu, { guardMs: fromTouch ? 240 : 80 });
+    }
   }
 
   function cancelReplyMode() {
@@ -1209,24 +1215,43 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
         ? mCover
         : (/^[0-9]{1,18}$/.test(mId) ? mId : '');
       if (viewMusicCover) {
+        viewMusicCover.onload = null;
+        viewMusicCover.onerror = null;
         viewMusicCover.removeAttribute('data-itunes-fallback-id');
+        viewMusicCover.style.display = 'none';
+        viewMusicCover.removeAttribute('src');
+        if (viewMusicIcon) viewMusicIcon.style.display = 'inline-flex';
         if (viewCoverId) {
           viewMusicCover.setAttribute('data-cover-track-id', viewCoverId);
+          var setCoverSrcSafe = function(expectedId, targetUrl) {
+            if (!viewMusicCover || viewMusicCover.getAttribute('data-cover-track-id') !== expectedId) return;
+            viewMusicCover.onload = function() {
+              if (!viewMusicCover || viewMusicCover.getAttribute('data-cover-track-id') !== expectedId) return;
+              viewMusicCover.style.display = 'block';
+              if (viewMusicIcon) viewMusicIcon.style.display = 'none';
+            };
+            viewMusicCover.onerror = function() {
+              if (!viewMusicCover || viewMusicCover.getAttribute('data-cover-track-id') !== expectedId) return;
+              viewMusicCover.style.display = 'none';
+              if (viewMusicIcon) viewMusicIcon.style.display = 'inline-flex';
+            };
+            viewMusicCover.src = targetUrl;
+            if (viewMusicCover.complete && viewMusicCover.naturalWidth > 0) {
+              viewMusicCover.style.display = 'block';
+              if (viewMusicIcon) viewMusicIcon.style.display = 'none';
+            }
+          };
           var cachedCover = window.pgItunes ? window.pgItunes.getCached(viewCoverId) : null;
           if (cachedCover && cachedCover.artworkUrl) {
-            viewMusicCover.src = cachedCover.artworkUrl;
-            viewMusicCover.style.display = 'block';
-            if (viewMusicIcon) viewMusicIcon.style.display = 'none';
+            setCoverSrcSafe(viewCoverId, cachedCover.artworkUrl);
           } else {
-            viewMusicCover.src = '/api/itunes/cover/' + encodeURIComponent(viewCoverId);
-            viewMusicCover.style.display = 'block';
-            if (viewMusicIcon) viewMusicIcon.style.display = 'none';
+            setCoverSrcSafe(viewCoverId, '/api/itunes/cover/' + encodeURIComponent(viewCoverId));
             if (window.pgItunes) {
               (function(expectedId) {
                 window.pgItunes.resolve(expectedId).then(function(info) {
                   if (!viewMusicCover || viewMusicCover.getAttribute('data-cover-track-id') !== expectedId) return;
                   if (info && info.artworkUrl && viewMusicCover.src !== info.artworkUrl) {
-                    viewMusicCover.src = info.artworkUrl;
+                    setCoverSrcSafe(expectedId, info.artworkUrl);
                   }
                 });
               })(viewCoverId);
@@ -1234,9 +1259,6 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
           }
         } else {
           viewMusicCover.removeAttribute('data-cover-track-id');
-          viewMusicCover.removeAttribute('src');
-          viewMusicCover.style.display = 'none';
-          if (viewMusicIcon) viewMusicIcon.style.display = 'inline-flex';
         }
       }
       if (viewMusicText) {
@@ -1369,6 +1391,14 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
         viewModal.classList.remove('visible');
       }
     }
+    if (viewMusicCover) {
+      viewMusicCover.onload = null;
+      viewMusicCover.onerror = null;
+      viewMusicCover.removeAttribute('data-cover-track-id');
+      viewMusicCover.removeAttribute('src');
+      viewMusicCover.style.display = 'none';
+    }
+    if (viewMusicIcon) viewMusicIcon.style.display = 'inline-flex';
     var scrollBody = viewModal ? viewModal.querySelector('.post-view-scroll-body') : null;
     if (scrollBody) scrollBody.scrollTop = 0;
     activePostId = null;

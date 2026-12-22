@@ -75,26 +75,27 @@ function formatPostAspectStyle(w?: number, h?: number): string {
   return '';
 }
 
-function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean = false, canAdminDelete: boolean = false, currentUserId: number = 0, canAdminEdit: boolean = false): string {
+function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean = false, canAdminDelete: boolean = false, currentUserId: number = 0, canAdminEdit: boolean = false, isPriority: boolean = false): string {
   const initial = (p.display_name || p.username || '?').charAt(0).toUpperCase();
   const avatarHtml = p.avatar_key
-    ? `<img src="/media/${encodeURIComponent(p.avatar_key)}" alt="${escapeHtml(p.username)}">`
+    ? `<img src="/media/${encodeURIComponent(p.avatar_key)}" alt="${escapeHtml(p.username)}" decoding="async">`
     : `<span>${escapeHtml(initial)}</span>`;
   const aspectStyle = formatPostAspectStyle(p.image_width, p.image_height);
   const mediaList = Array.isArray(p.media) && p.media.length > 1 ? p.media : null;
+  const imgLoadAttrs = isPriority ? 'loading="eager" fetchpriority="high" decoding="async"' : 'loading="lazy" decoding="async"';
   const mediaInnerHtml = mediaList
     ? `
       <div class="pg-carousel-track">
         ${mediaList.map((m, mIdx) => `
           <div class="pg-carousel-slide" data-full-src="${postMediaUrl(m.image_key, 'full')}">
-            <img src="/media/${encodeURIComponent(m.image_key)}" class="feed-card-img" alt="${escapeHtml(t.nav.feed)}" loading="${mIdx === 0 ? 'lazy' : 'lazy'}">
+            <img src="/media/${encodeURIComponent(m.image_key)}" class="feed-card-img" alt="${escapeHtml(t.nav.feed)}" ${mIdx === 0 ? imgLoadAttrs : 'loading="lazy" decoding="async"'}>
           </div>
         `).join('')}
       </div>
       <div class="pg-carousel-counter">1/${mediaList.length}</div>
       <button type="button" class="pg-carousel-prev" aria-label="${escapeHtml(t.post.carouselPrev)}" style="display:none;">${CAROUSEL_PREV_ICON}</button>
       <button type="button" class="pg-carousel-next" aria-label="${escapeHtml(t.post.carouselNext)}">${CAROUSEL_NEXT_ICON}</button>`
-    : `<img src="/media/${encodeURIComponent(p.image_key)}" class="feed-card-img" alt="${escapeHtml(t.nav.feed)}" loading="lazy">`;
+    : `<img src="/media/${encodeURIComponent(p.image_key)}" class="feed-card-img" alt="${escapeHtml(t.nav.feed)}" ${imgLoadAttrs}>`;
   const dotsHtml = mediaList
     ? `<div class="pg-carousel-dots" data-post-id="${p.id}">${mediaList.map((_, dIdx) => `<button type="button" class="pg-carousel-dot${dIdx === 0 ? ' active' : ''}" aria-label="${dIdx + 1}"></button>`).join('')}</div>`
     : '';
@@ -104,7 +105,7 @@ function renderFeedPostCard(p: FeedPost, t: Translations, isSuggested: boolean =
     ? p.music_cover
     : (p.music_id && /^[0-9]{1,18}$/.test(p.music_id) ? p.music_id : '');
   const musicCoverHtml = musicCoverId
-    ? `<img class="post-header-music-cover" src="/api/itunes/cover/${encodeURIComponent(musicCoverId)}" alt="" loading="lazy">`
+    ? `<img class="post-header-music-cover" src="/api/itunes/cover/${encodeURIComponent(musicCoverId)}" alt="" loading="lazy" decoding="async">`
     : `<span class="post-header-music-icon">${POST_MUSIC_MINI_ICON}</span>`;
   const musicSubtitleHtml = hasMusic
     ? `<a href="/exploremusic?trackId=${encodeURIComponent(String(p.music_id || ''))}" class="post-header-music post-header-music-link">${musicCoverHtml}<span class="post-header-music-marquee"><span class="post-header-music-track">${escapeHtml(p.music_artist ? `${p.music_artist} • ${p.music_title}` : String(p.music_title || ''))}</span></span><span class="post-music-source">iTunes</span></a>`
@@ -274,10 +275,10 @@ export function feedPage(
     ? `
     <div class="feed-container" id="feedContainer">
       ${storiesTrayHtml}
-      ${followedPosts.map(p => renderFeedPostCard(p, t, false, isAdmin, currentUser.id, canAdminEdit)).join('')}
+      ${followedPosts.map((p, idx) => renderFeedPostCard(p, t, false, isAdmin, currentUser.id, canAdminEdit, idx < 2)).join('')}
       ${caughtUpBannerHtml}
       ${whoToFollowHtml}
-      ${suggestedPosts.map(p => renderFeedPostCard(p, t, true, isAdmin, currentUser.id, canAdminEdit)).join('')}
+      ${suggestedPosts.map((p, idx) => renderFeedPostCard(p, t, true, isAdmin, currentUser.id, canAdminEdit, followedPosts.length === 0 && idx < 2)).join('')}
       <div id="feedLoadSentinel" style="height: 1px;"></div>
     </div>`
     : `

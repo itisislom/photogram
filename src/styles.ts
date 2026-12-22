@@ -2544,6 +2544,46 @@ html[data-nav-kind="pop"] #appPageRoot .app-layout > *:not(.bottom-nav) {
   stroke: #ED4956;
 }
 
+.pics-like-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.pics-like-btn {
+  min-height: 36px;
+  padding: 6px 6px 2px;
+}
+
+.pics-like-count-btn {
+  background: transparent;
+  border: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 52px;
+  min-height: 44px;
+  padding: 2px 10px 22px;
+  margin-bottom: -16px;
+  cursor: pointer;
+  color: #FFFFFF;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pics-like-count-btn:active {
+  opacity: 0.72;
+}
+
+.explore-load-sentinel {
+  width: 100%;
+  height: 1px;
+  pointer-events: none;
+}
+
 .pics-action-count {
   font-size: 12px;
   font-weight: 700;
@@ -13412,34 +13452,28 @@ html[data-theme="dark"] .story-viewer-avatar {
 
 .story-views-btn {
   margin-right: auto;
+  width: 44px;
   height: 44px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1.5px solid rgba(17, 17, 17, 0.35);
-  background: rgba(255, 255, 255, 0.35);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: inherit;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #FFFFFF;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 14px;
-  font-weight: 700;
+  justify-content: center;
   cursor: pointer;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78));
   -webkit-tap-highlight-color: transparent;
 }
 
-html[data-theme="dark"] .story-views-btn {
-  border-color: rgba(255, 255, 255, 0.36);
-  background: rgba(0, 0, 0, 0.38);
+.story-views-btn svg {
+  width: 24px;
+  height: 24px;
 }
 
 .story-views-btn:active {
   opacity: 0.72;
-}
-
-.story-views-count {
-  line-height: 1;
 }
 
 .story-viewers-sheet-backdrop {
@@ -13612,6 +13646,11 @@ html[data-theme="dark"] .story-reply-input::placeholder {
   padding: 0;
   flex-shrink: 0;
   -webkit-tap-highlight-color: transparent;
+}
+
+.story-share-btn {
+  color: #FFFFFF;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78));
 }
 
 .story-bottom-icon-btn:active {

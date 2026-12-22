@@ -1110,7 +1110,9 @@ for (const lang of ['ru', 'en', 'uz', 'kz']) {
       assert.ok(html.includes('id="settingsDevicesBtn"'));
       assert.ok(html.includes('id="devicesModal"'));
     } else if (route === '/messages') {
-      assert.ok(html.includes('id="dmSafetyModal"'));
+      assert.ok(html.includes('class="dm-e2ee-pill"'));
+      assert.ok(!html.includes('id="dmSafetyModal"'));
+      assert.ok(!html.includes('id="dmSafetyCheckBtn"'));
       assert.ok(html.includes('id="dmRecoverModal"'));
       assert.ok(html.includes('"linkPreviewsEnabled":true'));
       assert.ok(html.includes('e2eeNotForThisDevice'));

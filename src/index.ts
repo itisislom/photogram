@@ -1059,7 +1059,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname.startsWith('/api/itunes/cover/') && method === 'GET') {
       const coverId = pathname.slice('/api/itunes/cover/'.length).replace(/\/+$/, '');
-      return handleItunesCover(request, env, coverId);
+      return handleItunesCover(request, env, coverId, ctx);
     }
 
     if (pathname === '/api/klipy/trending' && method === 'GET') {
@@ -1245,7 +1245,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
         });
       }
       const tag = (url.searchParams.get('tag') || 'all').slice(0, 40);
-      const limit = parseInt(url.searchParams.get('limit') || '20', 10);
+      const limit = parseInt(url.searchParams.get('limit') || '18', 10);
       const cursor = url.searchParams.get('cursor') || undefined;
       const data = await getPersonalizedExplore(env, user.id, tag, limit, cursor);
       return new Response(JSON.stringify(data), {

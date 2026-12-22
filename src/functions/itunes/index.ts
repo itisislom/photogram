@@ -89,6 +89,7 @@ let chartCache: { ts: number; tracks: ItunesTrackItem[] } | null = null;
 const searchCache = new Map<string, { ts: number; tracks: ItunesTrackItem[] }>();
 const mediaCache = new Map<string, CachedTrackMedia>();
 const trackMetaCache = new Map<string, CachedTrackMeta>();
+const inflightMediaLookups = new Map<string, Promise<CachedTrackMedia | null>>();
 
 function jsonRes(body: Record<string, unknown>, status: number, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
@@ -428,30 +429,46 @@ async function resolveTrackMedia(trackId: string, forceFresh: boolean = false): 
     if (cached && now - cached.ts < MEDIA_TTL_MS) {
       return cached;
     }
-    const edgeHit = await edgeJsonGet<{ previewUrl: string; artworkUrl: string }>(edgeKey);
-    if (edgeHit && isAllowedItunesPreviewUrl(edgeHit.previewUrl)) {
-      const entry: CachedTrackMedia = { ts: now, previewUrl: edgeHit.previewUrl, artworkUrl: edgeHit.artworkUrl || '' };
+    const inflight = inflightMediaLookups.get(trackId);
+    if (inflight) return inflight;
+  }
+  const work = (async (): Promise<CachedTrackMedia | null> => {
+    if (!forceFresh) {
+      const edgeHit = await edgeJsonGet<{ previewUrl: string; artworkUrl: string }>(edgeKey);
+      if (edgeHit && isAllowedItunesPreviewUrl(edgeHit.previewUrl)) {
+        const entry: CachedTrackMedia = { ts: Date.now(), previewUrl: edgeHit.previewUrl, artworkUrl: edgeHit.artworkUrl || '' };
+        setBoundedCache(mediaCache, trackId, entry, MAX_MEDIA_CACHE);
+        return entry;
+      }
+    }
+    const data = await fetchJsonWithTimeout(`${ITUNES_API_BASE}/lookup?id=${encodeURIComponent(trackId)}`, 6500) as {
+      results?: unknown[];
+    } | null;
+    const results = data && Array.isArray(data.results) ? data.results : [];
+    for (const row of results) {
+      const parsed = normalizeSearchTrack(row);
+      if (!parsed) continue;
+      const entry: CachedTrackMedia = {
+        ts: Date.now(),
+        previewUrl: parsed.previewUrl,
+        artworkUrl: parsed.artworkUrl,
+      };
       setBoundedCache(mediaCache, trackId, entry, MAX_MEDIA_CACHE);
+      await edgeJsonSet(edgeKey, { previewUrl: entry.previewUrl, artworkUrl: entry.artworkUrl }, 3600);
       return entry;
     }
+    return null;
+  })();
+  if (!forceFresh) {
+    inflightMediaLookups.set(trackId, work);
   }
-  const data = await fetchJsonWithTimeout(`${ITUNES_API_BASE}/lookup?id=${encodeURIComponent(trackId)}`, 6500) as {
-    results?: unknown[];
-  } | null;
-  const results = data && Array.isArray(data.results) ? data.results : [];
-  for (const row of results) {
-    const parsed = normalizeSearchTrack(row);
-    if (!parsed) continue;
-    const entry: CachedTrackMedia = {
-      ts: now,
-      previewUrl: parsed.previewUrl,
-      artworkUrl: parsed.artworkUrl,
-    };
-    setBoundedCache(mediaCache, trackId, entry, MAX_MEDIA_CACHE);
-    await edgeJsonSet(edgeKey, { previewUrl: entry.previewUrl, artworkUrl: entry.artworkUrl }, 1800);
-    return entry;
+  try {
+    return await work;
+  } finally {
+    if (inflightMediaLookups.get(trackId) === work) {
+      inflightMediaLookups.delete(trackId);
+    }
   }
-  return null;
 }
 
 export async function handleItunesChart(request: Request, env: Env): Promise<Response> {
@@ -594,14 +611,19 @@ export async function handleItunesStream(request: Request, env: Env, trackId: st
   });
 }
 
-export async function handleItunesCover(request: Request, env: Env, trackId: string): Promise<Response> {
+export async function handleItunesCover(
+  request: Request,
+  env: Env,
+  trackId: string,
+  ctx?: ExecutionContext,
+): Promise<Response> {
   const cleanId = (trackId || '').trim();
   if (!TRACK_ID_RE.test(cleanId)) {
     return new Response('Bad Request', { status: 400 });
   }
 
   const edgeCache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default || null;
-  const cacheUrl = `https://media-cache.photogram.internal/itunes-cover/${cleanId}`;
+  const cacheUrl = `https://media-cache.photogram.internal/itunes-cover/v2/${cleanId}`;
   if (edgeCache && request.method === 'GET') {
     try {
       const hit = await edgeCache.match(cacheUrl);
@@ -626,14 +648,20 @@ export async function handleItunesCover(request: Request, env: Env, trackId: str
 
   const outHeaders = new Headers();
   outHeaders.set('Content-Type', ct);
-  outHeaders.set('Cache-Control', 'public, max-age=86400');
+  outHeaders.set('Cache-Control', 'public, max-age=604800, immutable');
+  outHeaders.set('CDN-Cache-Control', 'public, max-age=604800, immutable');
   outHeaders.set('X-Content-Type-Options', 'nosniff');
   outHeaders.set('Content-Security-Policy', "default-src 'none'");
 
   const resp = new Response(upstream.body, { status: 200, headers: outHeaders });
   if (edgeCache && request.method === 'GET') {
     try {
-      await edgeCache.put(cacheUrl, resp.clone());
+      const putTask = edgeCache.put(cacheUrl, resp.clone()).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(putTask);
+      } else {
+        void putTask;
+      }
     } catch {}
   }
   return resp;

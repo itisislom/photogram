@@ -217,8 +217,11 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     if (activeCommentCtx && activeCommentCtx.backdrop && activeCommentCtx.backdrop.parentNode) {
       activeCommentCtx.backdrop.parentNode.removeChild(activeCommentCtx.backdrop);
     }
-    if (activeCommentCtx && activeCommentCtx.menu && activeCommentCtx.menu.parentNode) {
-      activeCommentCtx.menu.parentNode.removeChild(activeCommentCtx.menu);
+    if (activeCommentCtx && activeCommentCtx.menu) {
+      if (window.pgMenuLock) window.pgMenuLock.close(activeCommentCtx.menu);
+      if (activeCommentCtx.menu.parentNode) {
+        activeCommentCtx.menu.parentNode.removeChild(activeCommentCtx.menu);
+      }
     }
     activeCommentCtx = null;
   }
@@ -418,6 +421,9 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     ctxState.backdrop = backdrop;
     ctxState.menu = menu;
     activeCommentCtx = ctxState;
+    if (window.pgMenuLock) {
+      window.pgMenuLock.open(menu, closeCommentCtxMenu, { guardMs: fromTouch ? 240 : 80 });
+    }
   }
 
   function cancelReplyMode() {

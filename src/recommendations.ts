@@ -17,13 +17,13 @@ const STOP_WORDS = new Set([
 const BATCH_CHUNK_SIZE = 50;
 const MAX_TELEMETRY_EVENTS = 30;
 const MAX_DWELL_MS = 120000;
-const DEFAULT_PAGE_SIZE = 20;
+const DEFAULT_PAGE_SIZE = 18;
 const MAX_PAGE_SIZE = 40;
 const MAX_CACHE_ENTRIES = 400;
 const MAX_TELEMETRY_DEDUPE_ENTRIES = 4000;
 const TTL_TELEMETRY_DEDUPE_MS = 10 * 60 * 1000;
 const TELEMETRY_EVENT_ID_RE = /^[A-Za-z0-9_-]{6,48}$/;
-const TTL_PERSONAL_MS = 3 * 60 * 1000;
+const TTL_PERSONAL_MS = 5 * 60 * 1000;
 const TTL_POPULAR_MS = 7 * 60 * 1000;
 const TTL_TAGS_MS = 15 * 60 * 1000;
 const TTL_SIMILAR_MS = 15 * 60 * 1000;
@@ -189,7 +189,7 @@ function decodeCursor(rawCursor?: string | null): { offset: number; gen: string 
     const parsed = JSON.parse(atob(padded)) as { o?: unknown; g?: unknown };
     const o = Number(parsed?.o);
     const g = typeof parsed?.g === 'string' ? parsed.g.slice(0, 16) : '';
-    if (!Number.isInteger(o) || o < 0 || o > 1000) return null;
+    if (!Number.isInteger(o) || o < 0 || o > 5000) return null;
     return { offset: o, gen: g };
   } catch {
     return null;
@@ -420,16 +420,23 @@ export function extractTagsFromCaption(caption: string): string[] {
 
 export async function ensureTagsBackfilled(env: Env): Promise<void> {
   if (tagsBackfilledDone) return;
+  const edgeCached = await recCacheGet<boolean>('tags_backfilled:v1');
+  if (edgeCached) {
+    tagsBackfilledDone = true;
+    return;
+  }
   try {
     const existing = await env.DB.prepare('SELECT 1 FROM post_tags LIMIT 1').first();
     if (existing) {
       tagsBackfilledDone = true;
+      await recCacheSet('tags_backfilled:v1', true, 60 * 60 * 1000);
       return;
     }
 
     const posts = await env.DB.prepare("SELECT id, caption FROM posts WHERE caption != '' LIMIT 300").all<{ id: number; caption: string }>();
     if (!posts.results || posts.results.length === 0) {
       tagsBackfilledDone = true;
+      await recCacheSet('tags_backfilled:v1', true, 60 * 60 * 1000);
       return;
     }
 
@@ -444,6 +451,7 @@ export async function ensureTagsBackfilled(env: Env): Promise<void> {
     }
     await runBatchChunked(env, statements);
     tagsBackfilledDone = true;
+    await recCacheSet('tags_backfilled:v1', true, 60 * 60 * 1000);
   } catch { }
 }
 
@@ -559,6 +567,9 @@ interface RawCandidatePost {
   author_affinity: number;
   tag_score: number;
   collab_score: number;
+  liked_author_cnt?: number;
+  liked_tag_matches?: number;
+  music_like_match?: number;
   age_hours: number;
 }
 
@@ -582,28 +593,34 @@ function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCand
     const authorAffinity = Number(row.author_affinity) || 0;
     const tagScore = Number(row.tag_score) || 0;
     const collabScore = Number(row.collab_score) || 0;
+    const likedAuthorCnt = Math.min(20, Number(row.liked_author_cnt) || 0);
+    const likedTagMatches = Math.min(12, Number(row.liked_tag_matches) || 0);
+    const musicLikeMatch = Number(row.music_like_match) > 0 ? 1 : 0;
     const ageHours = Math.max(0, Number(row.age_hours) || 0);
     const isLiked = Boolean(row.is_liked);
     const isVerified = Number(row.is_verified) === 1;
 
     const bayesianRate = (likes + comments * 2.0 + 0.5) / (totalImpressions + 10.0);
-    const trendingGravity = 1.0 / (1.0 + Math.pow(ageHours / 18.0, 1.4));
-    const personalGravity = Math.max(0.18, 1.0 / (1.0 + Math.pow(ageHours / 72.0, 0.85)));
+    const trendingGravity = 1.0 / (1.0 + Math.pow(ageHours / 24.0, 1.25));
+    const personalGravity = Math.max(0.28, 1.0 / (1.0 + Math.pow(ageHours / 96.0, 0.75)));
     const verifiedTieBreaker = isVerified ? 1.05 : 1.0;
 
     let seenPenalty = 1.0;
     if (recentSkips > 0 && !isLiked && recentOpened === 0) {
-      seenPenalty = 0.06;
+      seenPenalty = 0.22;
     } else if (recentOpened > 0) {
-      seenPenalty = 0.10;
+      seenPenalty = 0.35;
     } else if (recentImpressions > 0) {
-      seenPenalty = 0.18;
+      seenPenalty = 0.45;
     }
 
     const quality = (likes * 3.0 + comments * 5.0) * 0.25 + bayesianRate * 30.0;
     const velocity = ((likes * 2.0 + comments * 4.0) / Math.pow(ageHours + 2.0, 1.15)) * 4.0;
-    const personalSignal = authorAffinity * 2.4 + tagScore * 2.2 + Math.min(collabScore, 40.0) * 1.8;
-    const hasPersonalSignal = viewerId > 0 && (Math.abs(authorAffinity) > 0.05 || Math.abs(tagScore) > 0.05 || collabScore > 0.05);
+    const likeInterest = likedAuthorCnt * 4.5 + likedTagMatches * 3.2 + musicLikeMatch * 4.0;
+    const personalSignal = likeInterest + authorAffinity * 3.0 + tagScore * 2.8 + Math.min(collabScore, 40.0) * 1.8;
+    const hasPersonalSignal =
+      viewerId > 0 &&
+      (likedAuthorCnt > 0 || likedTagMatches > 0 || musicLikeMatch > 0 || Math.abs(authorAffinity) > 0.05 || Math.abs(tagScore) > 0.05 || collabScore > 0.05);
 
     const personalScore = Math.max(0.01, (personalSignal + quality * 0.6 + 1.5)) * personalGravity * seenPenalty * verifiedTieBreaker;
     const trendingScore = (quality + velocity + 0.5) * trendingGravity * seenPenalty * verifiedTieBreaker;
@@ -673,8 +690,8 @@ function mixAndDiversify(
     return b.explorationScore - a.explorationScore;
   });
 
-  const personalTarget = hasUserHistory ? Math.round(limit * 0.6) : 0;
-  const trendingTarget = hasUserHistory ? Math.round(limit * 0.2) : Math.round(limit * 0.6);
+  const personalTarget = hasUserHistory ? Math.round(limit * 0.75) : 0;
+  const trendingTarget = hasUserHistory ? Math.round(limit * 0.15) : Math.round(limit * 0.6);
   const exploreTarget = Math.max(0, limit - personalTarget - trendingTarget);
 
   const usedPostIds = new Set<number>();
@@ -785,7 +802,7 @@ async function fetchScoredCandidates(
 
   const query = `
     WITH candidate_posts AS (
-      SELECT p.id, p.user_id, p.image_key, p.caption, p.created_at
+      SELECT p.id, p.user_id, p.image_key, p.caption, p.music_id, p.music_artist, p.created_at
       FROM posts p
       WHERE (p.reports_count IS NULL OR p.reports_count < 5)
         ${filterSql}
@@ -795,9 +812,33 @@ async function fetchScoredCandidates(
     viewer_recent_likes AS (
       SELECT post_id
       FROM likes
-      WHERE user_id = ?1 AND created_at >= NOW() - INTERVAL '30 days'
+      WHERE user_id = ?1 AND created_at >= NOW() - INTERVAL '90 days'
       ORDER BY created_at DESC
-      LIMIT 100
+      LIMIT 150
+    ),
+    viewer_liked_authors AS (
+      SELECT p.user_id AS author_id, COUNT(*)::int AS liked_author_cnt
+      FROM viewer_recent_likes vrl
+      JOIN posts p ON p.id = vrl.post_id
+      GROUP BY p.user_id
+    ),
+    viewer_liked_tags AS (
+      SELECT DISTINCT LOWER(pt.tag) AS tag_lc
+      FROM viewer_recent_likes vrl
+      JOIN post_tags pt ON pt.post_id = vrl.post_id
+    ),
+    viewer_liked_music AS (
+      SELECT DISTINCT p.music_id, LOWER(TRIM(COALESCE(p.music_artist, ''))) AS artist_lc
+      FROM viewer_recent_likes vrl
+      JOIN posts p ON p.id = vrl.post_id
+      WHERE p.music_id IS NOT NULL OR (p.music_artist IS NOT NULL AND p.music_artist != '')
+    ),
+    liked_tag_scores AS (
+      SELECT pt.post_id, COUNT(*)::int AS liked_tag_matches
+      FROM post_tags pt
+      JOIN candidate_posts cp ON cp.id = pt.post_id
+      JOIN viewer_liked_tags vlt ON vlt.tag_lc = LOWER(pt.tag)
+      GROUP BY pt.post_id
     ),
     viewer_recent_comments AS (
       SELECT DISTINCT post_id
@@ -895,6 +936,13 @@ async function fetchScoredCandidates(
            COALESCE(ua.affinity_score / (1.0 + GREATEST(0.0, EXTRACT(EPOCH FROM (NOW() - ua.updated_at)) / 86400.0) / 14.0), 0.0) AS author_affinity,
            COALESCE(ts.tag_score, 0.0) AS tag_score,
            COALESCE(cs.collab_score, 0.0) AS collab_score,
+           COALESCE(vla.liked_author_cnt, 0) AS liked_author_cnt,
+           COALESCE(lts.liked_tag_matches, 0) AS liked_tag_matches,
+           CASE WHEN EXISTS(
+             SELECT 1 FROM viewer_liked_music vlm
+             WHERE (cp.music_id IS NOT NULL AND vlm.music_id = cp.music_id)
+                OR (cp.music_artist IS NOT NULL AND cp.music_artist != '' AND vlm.artist_lc = LOWER(TRIM(cp.music_artist)))
+           ) THEN 1 ELSE 0 END AS music_like_match,
            GREATEST(0.0, EXTRACT(EPOCH FROM (NOW() - cp.created_at)) / 3600.0) AS age_hours
     FROM candidate_posts cp
     JOIN users u ON u.id = cp.user_id
@@ -903,6 +951,8 @@ async function fetchScoredCandidates(
     LEFT JOIN post_impressions pi ON pi.post_id = cp.id
     LEFT JOIN tag_scores ts ON ts.post_id = cp.id
     LEFT JOIN collab_scores cs ON cs.post_id = cp.id
+    LEFT JOIN viewer_liked_authors vla ON vla.author_id = cp.user_id
+    LEFT JOIN liked_tag_scores lts ON lts.post_id = cp.id
     LEFT JOIN user_interactions ui ON ui.user_id = ?1 AND ui.post_id = cp.id
     LEFT JOIN user_affinity ua ON ua.user_id = ?1 AND ua.author_id = cp.user_id
     WHERE COALESCE(ui.is_hidden, 0) = 0`;
@@ -1119,14 +1169,14 @@ export async function getPersonalizedExplore(
 
   try {
     if (cleanFilter === 'all') {
-      const cacheKey = `explore:v2:all:u:${viewerId}`;
+      const cacheKey = `explore:v3:all:u:${viewerId}`;
       let ranked = await recCacheGet<RankedListCacheValue>(cacheKey);
       if (!ranked) {
         const rawCandidates = await fetchScoredCandidates(env, viewerId, false);
         const scored = scoreCandidates(rawCandidates, viewerId);
-        const mixed = mixAndDiversify(scored, viewerId, 160, 2);
+        const mixed = mixAndDiversify(scored, viewerId, Math.max(scored.length, 300), 3);
         ranked = {
-          items: mixed.map((p, idx) => ({ id: Number(p.id), score: 160 - idx })),
+          items: mixed.map((p, idx) => ({ id: Number(p.id), score: mixed.length - idx })),
           gen: Date.now().toString(36),
         };
         await recCacheSet(cacheKey, ranked, TTL_PERSONAL_MS);
