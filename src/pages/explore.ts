@@ -113,7 +113,7 @@ export function explorePage(
             data-likes-count="${p.likes_count ?? 0}"
             data-comments-count="${p.comments_count ?? 0}"
             data-is-liked="${p.is_liked ? '1' : '0'}">
-            <img src="${postMediaUrl(p.image_key, 'thumb')}" alt="${escapeHtml(t.nav.explore)}" loading="${idx < 6 ? 'eager' : 'lazy'}" decoding="async"${idx < 3 ? ' fetchpriority="high"' : ''}>
+            <img src="${postMediaUrl(p.image_key, 'thumb')}" alt="${escapeHtml(t.nav.explore)}" loading="eager" decoding="async"${idx < 9 ? ' fetchpriority="high"' : ''}>
             ${Array.isArray(p.media) && p.media.length > 1 ? `<span class="grid-carousel-badge" aria-hidden="true">${CAROUSEL_BADGE_ICON}</span>` : ''}
             <div class="explore-item-likes-badge">
               <span class="explore-badge-part">${MINI_HEART_ICON} <span class="badge-count">${p.likes_count ?? 0}</span></span>
@@ -142,16 +142,16 @@ export function explorePage(
     const picsMediaHtml = mediaList
       ? `
         <div class="pg-carousel-track">
-          ${mediaList.map((m: { image_key: string }) => `
+          ${mediaList.map((m: { image_key: string }, mIdx: number) => `
             <div class="pg-carousel-slide pics-carousel-slide" data-full-src="${postMediaUrl(m.image_key, 'full')}">
-              <img class="pics-image" data-pics-src="${postMediaUrl(m.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" decoding="async">
+              <img class="pics-image"${mIdx === 0 ? ` src="${postMediaUrl(m.image_key, 'thumb')}"` : ''} data-pics-src="${postMediaUrl(m.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" decoding="async">
             </div>
           `).join('')}
         </div>
         <div class="pg-carousel-counter pics-carousel-counter">1/${mediaList.length}</div>
         <button type="button" class="pg-carousel-prev" aria-label="${escapeHtml(t.post.carouselPrev)}" style="display:none;">${CAROUSEL_PREV_ICON}</button>
         <button type="button" class="pg-carousel-next" aria-label="${escapeHtml(t.post.carouselNext)}">${CAROUSEL_NEXT_ICON}</button>`
-      : `<img class="pics-image" data-pics-src="${postMediaUrl(p.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" decoding="async">`;
+      : `<img class="pics-image" src="${postMediaUrl(p.image_key, 'thumb')}" data-pics-src="${postMediaUrl(p.image_key, 'full')}" style="--pics-ar:${picsAr.toFixed(4)}" alt="${escapeHtml(t.nav.explore)}" decoding="async">`;
     const picsDotsHtml = mediaList
       ? `<div class="pg-carousel-dots pics-carousel-dots">${mediaList.map((_: unknown, dIdx: number) => `<button type="button" class="pg-carousel-dot${dIdx === 0 ? ' active' : ''}" aria-label="${dIdx + 1}"></button>`).join('')}</div>`
       : '';
@@ -212,7 +212,9 @@ export function explorePage(
 
   <main id="exploreDefaultContent" class="explore-content">
     ${postsGridHtml}
-    <div id="exploreLoadSentinel" class="explore-load-sentinel" aria-hidden="true"></div>
+    <div id="exploreLoadSentinel" class="explore-load-sentinel" aria-live="polite">
+      <div id="exploreLoadSpinner" class="explore-load-spinner" aria-hidden="true"></div>
+    </div>
   </main>
 
   ${renderBottomNav('explore', t)}
@@ -654,23 +656,38 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     });
   }
 
+  function upgradePicsImg(im, highPriority) {
+    var nextSrc = im.getAttribute('data-pics-src');
+    if (!nextSrc) return;
+    im.removeAttribute('data-pics-src');
+    if (highPriority) im.setAttribute('fetchpriority', 'high');
+    var curSrc = im.getAttribute('src') || '';
+    if (!curSrc || curSrc === nextSrc) {
+      im.setAttribute('src', nextSrc);
+      return;
+    }
+    var pre = new Image();
+    pre.decoding = 'async';
+    pre.onload = function() {
+      im.setAttribute('src', nextSrc);
+    };
+    pre.onerror = function() {
+      im.setAttribute('src', nextSrc);
+    };
+    pre.src = nextSrc;
+  }
+
   function hydrateNearbyPicsMedia(centerSlide) {
     if (!picsFeed || !centerSlide) return;
     var slides = Array.prototype.slice.call(picsFeed.querySelectorAll('.pics-slide'));
     var idx = slides.indexOf(centerSlide);
     if (idx < 0) return;
     var fromIdx = Math.max(0, idx - 1);
-    var toIdx = Math.min(slides.length - 1, idx + 2);
+    var toIdx = Math.min(slides.length - 1, idx + 4);
     for (var si = fromIdx; si <= toIdx; si++) {
       var imgs = slides[si].querySelectorAll('img[data-pics-src]');
       for (var ii = 0; ii < imgs.length; ii++) {
-        var im = imgs[ii];
-        var nextSrc = im.getAttribute('data-pics-src');
-        if (nextSrc) {
-          if (si === idx) im.setAttribute('fetchpriority', 'high');
-          im.setAttribute('src', nextSrc);
-          im.removeAttribute('data-pics-src');
-        }
+        upgradePicsImg(imgs[ii], si === idx || si === idx + 1);
       }
     }
   }
@@ -1103,6 +1120,13 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
 
   function bindExploreInteractions() {
     document.querySelectorAll('#exploreGrid .post-item-btn').forEach(function(btn) {
+      btn.onpointerdown = function() {
+        var pid = this.dataset.postId;
+        if (picsFeed && pid) {
+          var targetSl = picsFeed.querySelector('.pics-slide[data-post-id="' + pid + '"]');
+          if (targetSl) hydrateNearbyPicsMedia(targetSl);
+        }
+      };
       btn.onclick = function() {
         var pid = this.dataset.postId;
         openPics(pid);
@@ -1326,7 +1350,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
 
       var isCarousel = Array.isArray(p.media) && p.media.length > 1;
       gridHtml += '<button class="explore-grid-item post-item-btn" type="button" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-index="' + idx + '" data-likes-count="' + likes + '" data-comments-count="' + comments + '" data-is-liked="' + liked + '">' +
-        '<img src="' + thumbUrl + '" alt="Explore" loading="' + (idx < 6 ? 'eager' : 'lazy') + '" decoding="async">' +
+        '<img src="' + thumbUrl + '" alt="Explore" loading="eager" decoding="async">' +
         (isCarousel ? '<span class="grid-carousel-badge" aria-hidden="true">' + ${safeJsonForScript(CAROUSEL_BADGE_ICON)} + '</span>' : '') +
         '<div class="explore-item-likes-badge">' +
           '<span class="explore-badge-part">' + ${safeJsonForScript(MINI_HEART_ICON)} + ' <span class="badge-count">' + likes + '</span></span>' +
@@ -1344,8 +1368,9 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
         var cDots = '';
         for (var ci = 0; ci < p.media.length; ci++) {
           var cmk = p.media[ci].image_key || '';
+          var cThumb = '/media/' + encodeURIComponent(cmk) + (cmk.slice(-5) === '.webp' ? '?v=thumb' : '');
           var cFull = '/media/' + encodeURIComponent(cmk) + (cmk.slice(-5) === '.webp' ? '?v=full' : '');
-          cSlides += '<div class="pg-carousel-slide pics-carousel-slide" data-full-src="' + cFull + '"><img class="pics-image" data-pics-src="' + cFull + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" decoding="async"></div>';
+          cSlides += '<div class="pg-carousel-slide pics-carousel-slide" data-full-src="' + cFull + '"><img class="pics-image"' + (ci === 0 ? ' src="' + cThumb + '"' : '') + ' data-pics-src="' + cFull + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" decoding="async"></div>';
           cDots += '<button type="button" class="pg-carousel-dot' + (ci === 0 ? ' active' : '') + '" aria-label="' + (ci + 1) + '"></button>';
         }
         picsMediaInner = '<div class="pg-carousel-track">' + cSlides + '</div>' +
@@ -1354,7 +1379,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
           '<button type="button" class="pg-carousel-next">' + ${safeJsonForScript(CAROUSEL_NEXT_ICON)} + '</button>';
         picsDotsStr = '<div class="pg-carousel-dots pics-carousel-dots">' + cDots + '</div>';
       } else {
-        picsMediaInner = '<img class="pics-image" data-pics-src="' + fullUrl + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" decoding="async">';
+        picsMediaInner = '<img class="pics-image" src="' + thumbUrl + '" data-pics-src="' + fullUrl + '" style="--pics-ar:' + picsAr.toFixed(4) + '" alt="Explore" decoding="async">';
       }
 
       slidesHtml += '<div class="pics-slide" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-post-img="' + fullUrl + '" data-post-username="' + escapeHtmlClient(p.username) + '" data-author-avatar="' + escapeHtmlClient(avKey) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-image-key="' + escapeHtmlClient(p.image_key || '') + '" data-img-w="' + pw + '" data-img-h="' + ph + '" data-caption="' + escapeHtmlClient((p.caption || '').slice(0, 200)) + '" data-music-id="' + escapeHtmlClient(p.music_id || '') + '" data-music-title="' + escapeHtmlClient(p.music_title || '') + '" data-music-artist="' + escapeHtmlClient(p.music_artist || '') + '" data-music-cover="' + escapeHtmlClient(p.music_cover || '') + '" data-music-start="' + (p.music_start !== null && p.music_start !== undefined ? String(p.music_start) : '') + '" data-music-end="' + (p.music_end !== null && p.music_end !== undefined ? String(p.music_end) : '') + '" data-index="' + idx + '">' +
@@ -1444,9 +1469,16 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     });
   }
 
+  function setExploreLoaderVisible(show) {
+    var sentinel = document.getElementById('exploreLoadSentinel');
+    if (!sentinel) return;
+    sentinel.classList.toggle('is-loading', Boolean(show));
+  }
+
   async function loadNextExplorePage() {
     if (exploreLoadingMore || !exploreHasMore || !exploreNextCursor) return;
     exploreLoadingMore = true;
+    setExploreLoaderVisible(true);
     var epochAtStart = exploreEpoch;
     try {
       var data = prefetchedExplore;
@@ -1468,10 +1500,11 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       exploreNextCursor = data.next_cursor || null;
       exploreHasMore = Boolean(data.has_more && exploreNextCursor);
       if (exploreHasMore) {
-        setTimeout(checkExploreScroll, 80);
+        setTimeout(checkExploreScroll, 60);
       }
     } finally {
       exploreLoadingMore = false;
+      setExploreLoaderVisible(false);
     }
   }
 
@@ -1479,11 +1512,14 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     if (!exploreHasMore) return;
     if (defaultContent && defaultContent.style.display === 'none') return;
     if (picsModal && picsModal.classList.contains('visible')) return;
-    var scrollBottom = (window.scrollY || document.documentElement.scrollTop || 0) + window.innerHeight;
+    var scrollYNow = window.scrollY || document.documentElement.scrollTop || 0;
+    var scrollBottom = scrollYNow + window.innerHeight;
     var docHeight = document.documentElement.scrollHeight || 0;
     var remaining = docHeight - scrollBottom;
-    if (remaining < 450) {
+    if (remaining < 520) {
       loadNextExplorePage();
+    } else if (scrollYNow > 120 && remaining < 1100) {
+      prefetchNextExplorePage();
     }
   }
 
@@ -1495,7 +1531,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     var slideH = picsFeed.clientHeight || window.innerHeight || 1;
     var currentSlide = Math.round(picsFeed.scrollTop / slideH);
     var totalSlides = picsFeed.querySelectorAll('.pics-slide').length;
-    if (totalSlides > 0 && currentSlide >= totalSlides - 3) {
+    if (totalSlides > 0 && currentSlide >= totalSlides - 5) {
       loadNextExplorePage();
     }
   }
@@ -1512,7 +1548,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
           break;
         }
       }
-    }, { rootMargin: '420px 0px' });
+    }, { rootMargin: '360px 0px' });
     exploreSentinelIo.observe(exploreSentinelEl);
     if (window.__pgRegisterCleanup) {
       window.__pgRegisterCleanup(function() {
@@ -1550,6 +1586,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     var newUrl = '/explore' + (currentExploreTag === 'all' ? '' : '?tag=' + encodeURIComponent(currentExploreTag));
     history.pushState(null, '', newUrl);
 
+    setExploreLoaderVisible(true);
     try {
       var data = await fetchExplorePage(currentExploreTag, null);
       if (epochAtStart !== exploreEpoch) return;
@@ -1562,6 +1599,11 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
         }
       }
     } catch(err) {}
+    finally {
+      if (epochAtStart === exploreEpoch) {
+        setExploreLoaderVisible(false);
+      }
+    }
   }
 
   document.querySelectorAll('.explore-tag-pill').forEach(function(pill) {

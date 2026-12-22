@@ -95,7 +95,7 @@ function getEdgeCache(): Cache | null {
 }
 
 function makeEdgeCacheUrl(key: string): string {
-  return `https://rec-cache.photogram.internal/${encodeURIComponent(key)}`;
+  return `https://photogramapp.com/__edge_cache/rec/${encodeURIComponent(key)}`;
 }
 
 async function recCacheGet<T>(key: string): Promise<T | null> {
@@ -601,28 +601,29 @@ function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCand
     const isVerified = Number(row.is_verified) === 1;
 
     const bayesianRate = (likes + comments * 2.0 + 0.5) / (totalImpressions + 10.0);
-    const trendingGravity = 1.0 / (1.0 + Math.pow(ageHours / 24.0, 1.25));
-    const personalGravity = Math.max(0.28, 1.0 / (1.0 + Math.pow(ageHours / 96.0, 0.75)));
+    const trendingGravity = Math.max(0.32, 1.0 / (1.0 + Math.pow(ageHours / 72.0, 0.85)));
+    const personalGravity = Math.max(0.42, 1.0 / (1.0 + Math.pow(ageHours / 168.0, 0.65)));
     const verifiedTieBreaker = isVerified ? 1.05 : 1.0;
 
     let seenPenalty = 1.0;
     if (recentSkips > 0 && !isLiked && recentOpened === 0) {
-      seenPenalty = 0.22;
-    } else if (recentOpened > 0) {
-      seenPenalty = 0.35;
-    } else if (recentImpressions > 0) {
       seenPenalty = 0.45;
+    } else if (isLiked) {
+      seenPenalty = 0.92;
+    } else if (recentOpened > 0 || recentImpressions > 0) {
+      seenPenalty = 0.78;
     }
 
-    const quality = (likes * 3.0 + comments * 5.0) * 0.25 + bayesianRate * 30.0;
-    const velocity = ((likes * 2.0 + comments * 4.0) / Math.pow(ageHours + 2.0, 1.15)) * 4.0;
-    const likeInterest = likedAuthorCnt * 4.5 + likedTagMatches * 3.2 + musicLikeMatch * 4.0;
-    const personalSignal = likeInterest + authorAffinity * 3.0 + tagScore * 2.8 + Math.min(collabScore, 40.0) * 1.8;
+    const popularityScore = likes * 1.4 + Math.log1p(likes) * 4.5 + comments * 1.8;
+    const quality = popularityScore + bayesianRate * 18.0;
+    const velocity = ((likes * 2.0 + comments * 4.0) / Math.pow(ageHours + 2.0, 1.05)) * 3.5;
+    const likeInterest = likedAuthorCnt * 5.0 + likedTagMatches * 3.8 + musicLikeMatch * 4.5;
+    const personalSignal = likeInterest + authorAffinity * 3.2 + tagScore * 3.0 + Math.min(collabScore, 40.0) * 2.2;
     const hasPersonalSignal =
       viewerId > 0 &&
       (likedAuthorCnt > 0 || likedTagMatches > 0 || musicLikeMatch > 0 || Math.abs(authorAffinity) > 0.05 || Math.abs(tagScore) > 0.05 || collabScore > 0.05);
 
-    const personalScore = Math.max(0.01, (personalSignal + quality * 0.6 + 1.5)) * personalGravity * seenPenalty * verifiedTieBreaker;
+    const personalScore = Math.max(0.01, (personalSignal + popularityScore * 0.85 + bayesianRate * 12.0 + 1.5)) * personalGravity * seenPenalty * verifiedTieBreaker;
     const trendingScore = (quality + velocity + 0.5) * trendingGravity * seenPenalty * verifiedTieBreaker;
     const isFreshExplore = ageHours < 48.0 && totalImpressions < 25;
     const explorationScore = isFreshExplore
@@ -691,7 +692,7 @@ function mixAndDiversify(
   });
 
   const personalTarget = hasUserHistory ? Math.round(limit * 0.75) : 0;
-  const trendingTarget = hasUserHistory ? Math.round(limit * 0.15) : Math.round(limit * 0.6);
+  const trendingTarget = hasUserHistory ? Math.round(limit * 0.20) : Math.round(limit * 0.75);
   const exploreTarget = Math.max(0, limit - personalTarget - trendingTarget);
 
   const usedPostIds = new Set<number>();
@@ -721,8 +722,8 @@ function mixAndDiversify(
   }
 
   const slotPattern: Array<'p' | 't' | 'e'> = hasUserHistory
-    ? ['p', 'p', 't', 'p', 'e']
-    : ['t', 'e', 't', 't', 'e'];
+    ? ['p', 'p', 'p', 't', 'p', 'p', 't', 'e']
+    : ['t', 't', 't', 'e'];
 
   const firstWave: RawCandidatePost[] = [];
   let pLeft = personalTarget;
@@ -1169,7 +1170,7 @@ export async function getPersonalizedExplore(
 
   try {
     if (cleanFilter === 'all') {
-      const cacheKey = `explore:v3:all:u:${viewerId}`;
+      const cacheKey = `explore:v4:all:u:${viewerId}`;
       let ranked = await recCacheGet<RankedListCacheValue>(cacheKey);
       if (!ranked) {
         const rawCandidates = await fetchScoredCandidates(env, viewerId, false);

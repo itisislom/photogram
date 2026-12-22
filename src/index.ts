@@ -921,7 +921,8 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const edgeCache = !isDmMedia
         ? (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default || null
         : null;
-      const edgeCacheUrl = `https://media-cache.photogram.internal/${encodeURIComponent(resolvedKey)}?dl=${isDownload ? '1' : '0'}`;
+      const edgeCacheOrigin = url.origin && url.origin !== 'null' ? url.origin : 'https://photogramapp.com';
+      const edgeCacheUrl = `${edgeCacheOrigin}/__edge_cache/media/${encodeURIComponent(resolvedKey)}?dl=${isDownload ? '1' : '0'}`;
 
       if (edgeCache && method === 'GET') {
         try {

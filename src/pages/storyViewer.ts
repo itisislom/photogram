@@ -115,6 +115,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var holdTimer = null;
   var holdActive = false;
   var suppressNextTap = false;
+  var pointerDownStartedOnTapZones = false;
+  var menuClosedAt = 0;
   var replyFocused = false;
   var replyBlurredAt = 0;
   var touchStartY = 0;
@@ -473,6 +475,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
 
   function closeMoreMenu() {
     if (!menuEl) return;
+    if (menuEl.classList.contains('visible')) {
+      menuClosedAt = Date.now();
+    }
     menuEl.classList.remove('visible');
     menuEl.setAttribute('aria-hidden', 'true');
     if (window.pgMenuLock) window.pgMenuLock.close(menuEl);
@@ -582,7 +587,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     }
   }
 
-  function showStoryAt(idx) {
+  function showStoryAt(idx, isRestart) {
     if (!stories.length) {
       closeViewer(false);
       return;
@@ -635,7 +640,14 @@ export function renderStoryViewerScript(t: Translations = ru): string {
             start: m.start,
             end: m.end
           },
-          { postId: 'story-' + String(item.id || activeIdx), startMuted: storyUserMuted, fadeOutSec: 0.3, fadeInSec: 0.65 }
+          {
+            postId: 'story-' + String(item.id || activeIdx),
+            startMuted: storyUserMuted,
+            forceRestart: true,
+            immediate: Boolean(isRestart),
+            fadeOutSec: isRestart ? 0 : 0.3,
+            fadeInSec: isRestart ? 0.16 : 0.65
+          }
         );
       }
       warmStoryMusic(stories, activeIdx);
@@ -676,6 +688,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     }
     holdActive = false;
     suppressNextTap = false;
+    pointerDownStartedOnTapZones = false;
     replyFocused = false;
     if (card) {
       card.style.transform = '';
@@ -708,6 +721,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     optsRef = opts || {};
     isOpen = true;
     suppressNextTap = false;
+    pointerDownStartedOnTapZones = false;
     modal.classList.add('visible');
     modal.setAttribute('aria-hidden', 'false');
     syncBodyLock();
@@ -838,6 +852,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         menuEl.setAttribute('aria-hidden', 'false');
         if (window.pgMenuLock) {
           window.pgMenuLock.open(menuEl, function() {
+            suppressNextTap = true;
+            pointerDownStartedOnTapZones = false;
             closeMoreMenu();
             if (isOpen) resumePlayback();
           }, { guardMs: 80 });
@@ -1047,6 +1063,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         || (Date.now() - replyBlurredAt < 280)
       );
       if (menuWasOpen || inputWasFocused) {
+        pointerDownStartedOnTapZones = false;
         suppressNextTap = true;
         if (menuWasOpen) closeMoreMenu();
         if (replyInput && document.activeElement === replyInput) {
@@ -1055,6 +1072,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         resumePlayback();
         return;
       }
+      pointerDownStartedOnTapZones = true;
       suppressNextTap = false;
       holdActive = false;
       holdTimer = setTimeout(function() {
@@ -1068,7 +1086,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         clearTimeout(holdTimer);
         holdTimer = null;
       }
-      if (suppressNextTap) {
+      var startedHere = pointerDownStartedOnTapZones;
+      pointerDownStartedOnTapZones = false;
+      if (!startedHere || suppressNextTap || (Date.now() - menuClosedAt < 320)) {
         suppressNextTap = false;
         return;
       }
@@ -1081,10 +1101,10 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       var rect = tapZones.getBoundingClientRect();
       var relX = (e.clientX - rect.left) / Math.max(1, rect.width);
       if (relX < 0.32) {
-        if (activeIdx > 0) showStoryAt(activeIdx - 1);
-        else showStoryAt(0);
+        if (activeIdx > 0) showStoryAt(activeIdx - 1, false);
+        else showStoryAt(0, true);
       } else {
-        if (activeIdx + 1 < stories.length) showStoryAt(activeIdx + 1);
+        if (activeIdx + 1 < stories.length) showStoryAt(activeIdx + 1, false);
         else closeViewer(false);
       }
     });
@@ -1094,6 +1114,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         clearTimeout(holdTimer);
         holdTimer = null;
       }
+      pointerDownStartedOnTapZones = false;
       suppressNextTap = false;
       if (holdActive) {
         holdActive = false;
@@ -1158,11 +1179,11 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         closeViewer(false);
       }
     } else if (e.key === 'ArrowRight') {
-      if (activeIdx + 1 < stories.length) showStoryAt(activeIdx + 1);
+      if (activeIdx + 1 < stories.length) showStoryAt(activeIdx + 1, false);
       else closeViewer(false);
     } else if (e.key === 'ArrowLeft') {
-      if (activeIdx > 0) showStoryAt(activeIdx - 1);
-      else showStoryAt(0);
+      if (activeIdx > 0) showStoryAt(activeIdx - 1, false);
+      else showStoryAt(0, true);
     }
   });
 

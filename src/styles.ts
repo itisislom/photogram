@@ -1727,19 +1727,23 @@ html[data-nav-kind="tab"] #appPageRoot .dm-shell {
   transition: none !important;
 }
 
-html[data-nav-kind="push"] #appPageRoot {
-  animation: pgNavPushIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+html[data-nav-kind="push"] #appPageRoot > .app-layout > :not(.bottom-nav):not(.modal-backdrop):not(.pics-modal):not(script):not(style),
+html[data-nav-kind="push"] #appPageRoot > :not(.app-layout):not(.bottom-nav):not(.modal-backdrop):not(.pics-modal):not(script):not(style) {
+  animation: pgNavPushIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both !important;
+  will-change: transform;
 }
 
-html[data-nav-kind="pop"] #appPageRoot {
-  animation: pgNavPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+html[data-nav-kind="pop"] #appPageRoot > .app-layout > :not(.bottom-nav):not(.modal-backdrop):not(.pics-modal):not(script):not(style),
+html[data-nav-kind="pop"] #appPageRoot > :not(.app-layout):not(.bottom-nav):not(.modal-backdrop):not(.pics-modal):not(script):not(style) {
+  animation: pgNavPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both !important;
+  will-change: transform;
 }
 
-html[data-nav-kind="push"] #appPageRoot .app-layout > *:not(.bottom-nav),
-html[data-nav-kind="pop"] #appPageRoot .app-layout > *:not(.bottom-nav) {
+html[data-nav-kind="push"] .bottom-nav,
+html[data-nav-kind="pop"] .bottom-nav,
+html[data-nav-kind="tab"] .bottom-nav {
   animation: none !important;
+  transform: none !important;
 }
 
 .modal-backdrop {
@@ -2580,8 +2584,37 @@ html[data-nav-kind="pop"] #appPageRoot .app-layout > *:not(.bottom-nav) {
 
 .explore-load-sentinel {
   width: 100%;
-  height: 1px;
+  min-height: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
   pointer-events: none;
+}
+
+.explore-load-sentinel.is-loading {
+  min-height: 64px;
+  padding: 16px 0 22px;
+}
+
+.explore-load-spinner {
+  display: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid var(--border-color);
+  border-top-color: var(--text-secondary);
+  animation: pgExploreSpin 0.72s linear infinite;
+}
+
+.explore-load-sentinel.is-loading .explore-load-spinner {
+  display: block;
+}
+
+@keyframes pgExploreSpin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .pics-action-count {

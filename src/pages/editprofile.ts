@@ -97,9 +97,8 @@ export function editProfilePage(
       ${esc(t.common.save)}
     </button>
   </form>
-
-  ${renderBottomNav(isAdminEditingOther ? 'feed' : 'profile', t)}
-</main>`;
+</main>
+${renderBottomNav(isAdminEditingOther ? 'feed' : 'profile', t)}`;
 
   const script = `
 (function() {

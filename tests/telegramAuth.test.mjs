@@ -1654,7 +1654,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261222-v88', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261222-v90', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1662,13 +1662,19 @@ try {
   assert.ok(
     stylesCssText.includes('html[data-nav-kind="tab"]')
       && stylesCssText.includes('pgNavPushIn')
+      && !stylesCssText.includes('html[data-nav-kind="push"] #appPageRoot {')
+      && !stylesCssText.includes('html[data-nav-kind="pop"] #appPageRoot {')
+      && stylesCssText.includes('html[data-nav-kind="push"] #appPageRoot > .app-layout > :not(.bottom-nav)')
+      && stylesCssText.includes('html[data-nav-kind="push"] .bottom-nav')
+      && stylesCssText.includes('.explore-load-spinner')
+      && stylesCssText.includes('pgExploreSpin')
       && stylesCssText.includes('dmThreadSlideIn')
       && stylesCssText.includes('.bottom-nav-item:active svg')
       && stylesCssText.includes('max-height: 18px')
       && stylesCssText.includes('.pics-like-count-btn')
       && stylesCssText.includes('.story-share-btn')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
-    '/app.css must include v88 navigation, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
+    '/app.css must include v90 navigation (sliding only content, never .bottom-nav), Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1682,7 +1688,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261222-v88"')
+    feedMusicHtml.includes('data-app-v="20261222-v90"')
       && feedMusicHtml.includes("p === '/messages'")
       && feedMusicHtml.includes('function isMainTabPath(')
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')
@@ -1708,14 +1714,20 @@ try {
   );
   assert.ok(
     exploreCrossfadeHtml.includes('id="exploreLoadSentinel"')
+      && exploreCrossfadeHtml.includes('id="exploreLoadSpinner"')
       && exploreCrossfadeHtml.includes('function hydrateNearbyPicsMedia(')
+      && exploreCrossfadeHtml.includes('function upgradePicsImg(')
+      && exploreCrossfadeHtml.includes('btn.onpointerdown = function()')
       && exploreCrossfadeHtml.includes('pics-like-count-btn')
       && exploreCrossfadeHtml.includes('data-pics-src=')
       && exploreCrossfadeHtml.includes('&limit=18')
       && feedMusicHtml.includes('id="storyViewerViewsBtn"')
       && !feedMusicHtml.includes('id="storyViewerViewsCount"')
+      && feedMusicHtml.includes('pointerDownStartedOnTapZones')
+      && feedMusicHtml.includes('forceRestart: true')
+      && feedMusicHtml.includes("e.type === 'pointerup'")
       && messagesNavHtml.includes('setCoverSrcSafe'),
-    'Explore must use lazy 18-post pagination + deferred Pics media + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
+    'Explore must use eager grid batch loading + circular infinite-scroll spinner + instant thumb-to-full Pics upgrade + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
   );
   console.log('27. Instant navigation, For You recs, lazy Explore/Pics, pgMenuLock, voice sync, story eye UI & safety modal removal PASSED');
 

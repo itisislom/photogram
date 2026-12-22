@@ -43,7 +43,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261222-v88';
+export const APP_STYLE_VERSION = '20261222-v90';
 
 let activeCspNonce = '';
 
@@ -5217,8 +5217,8 @@ ${trustedScriptOpen()}
 
     function dismissOutside(e, isPrimaryDown) {
       if (!active) {
-        if (Date.now() < suppressClickUntil && e.type === 'click') {
-          e.preventDefault();
+        if (Date.now() < suppressClickUntil && (e.type === 'click' || e.type === 'pointerup' || e.type === 'mouseup' || e.type === 'touchend')) {
+          if (e.cancelable) e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
         }
@@ -5231,7 +5231,7 @@ ${trustedScriptOpen()}
       if (isPrimaryDown && Date.now() - active.openedAt < active.guardMs) return;
       var cb = active.onClose;
       close(active.menuEl);
-      suppressClickUntil = Date.now() + 280;
+      suppressClickUntil = Date.now() + 360;
       if (typeof cb === 'function') {
         try { cb(); } catch (err) {}
       }
@@ -5239,7 +5239,7 @@ ${trustedScriptOpen()}
 
     function onPointerDown(e) { dismissOutside(e, true); }
     function onTouchStart(e) { dismissOutside(e, true); }
-    function onClick(e) { dismissOutside(e, false); }
+    function onReleaseOrClick(e) { dismissOutside(e, false); }
     function onContextMenu(e) { dismissOutside(e, true); }
     function onKeyDown(e) {
       if (!active || e.key !== 'Escape') return;
@@ -5259,8 +5259,11 @@ ${trustedScriptOpen()}
       window.addEventListener('wheel', onBlockScroll, { passive: false, capture: true });
       window.addEventListener('touchmove', onBlockScroll, { passive: false, capture: true });
       window.addEventListener('pointerdown', onPointerDown, true);
+      window.addEventListener('pointerup', onReleaseOrClick, true);
+      window.addEventListener('mouseup', onReleaseOrClick, true);
       window.addEventListener('touchstart', onTouchStart, { passive: false, capture: true });
-      window.addEventListener('click', onClick, true);
+      window.addEventListener('touchend', onReleaseOrClick, { passive: false, capture: true });
+      window.addEventListener('click', onReleaseOrClick, true);
       window.addEventListener('contextmenu', onContextMenu, true);
       window.addEventListener('keydown', onKeyDown, true);
     }
@@ -5535,11 +5538,11 @@ ${trustedScriptOpen()}
     var nav = document.querySelector('.bottom-nav');
     if (!nav) return;
     var activeHref = '';
-    if (pathname === '/feed') activeHref = '/feed';
+    if (pathname === '/feed' || pathname === '/notifications') activeHref = '/feed';
     else if (pathname === '/explore' || pathname === '/exploremusic' || pathname === '/exploretag' || pathname === '/hashtag') activeHref = '/explore';
     else if (pathname === '/publishpost') activeHref = '/publishpost';
-    else if (pathname === '/messages' || pathname.startsWith('/messages/')) activeHref = '/messages';
-    else if (pathname === '/profile' || pathname.startsWith('/u/') || pathname === '/settings' || pathname === '/activity') activeHref = '/profile';
+    else if (pathname === '/messages' || pathname.startsWith('/messages/') || pathname === '/requests' || pathname.startsWith('/requests/')) activeHref = '/messages';
+    else if (pathname === '/profile' || pathname.startsWith('/u/') || pathname === '/settings' || pathname === '/activity' || pathname === '/accountlist' || pathname === '/editprofile') activeHref = '/profile';
     if (!activeHref) return;
     nav.querySelectorAll('.bottom-nav-item').forEach(function(item) {
       var href = item.getAttribute('href') || '';
@@ -5613,18 +5616,26 @@ ${trustedScriptOpen()}
     lastSpaPath = parsed.finalPathname || window.location.pathname;
     lastSpaSearch = typeof parsed.finalSearch === 'string' ? parsed.finalSearch : window.location.search;
     applyNavKindAttr(navKind || 'tab');
-    var liveNav = root.querySelector('.app-layout > .bottom-nav');
+    var liveNav = root.querySelector('.bottom-nav');
     if (liveNav) {
       var tmpRoot = document.createElement('div');
       tmpRoot.innerHTML = parsed.html;
-      var nextNav = tmpRoot.querySelector('.app-layout > .bottom-nav');
+      var nextNav = tmpRoot.querySelector('.bottom-nav');
       if (nextNav && nextNav.parentNode) {
+        var nextActiveItem = nextNav.querySelector('.bottom-nav-item.active');
+        var nextActiveHref = nextActiveItem ? (nextActiveItem.getAttribute('href') || '') : '';
         nextNav.parentNode.replaceChild(liveNav, nextNav);
         var fragMount = document.createDocumentFragment();
         while (tmpRoot.firstChild) fragMount.appendChild(tmpRoot.firstChild);
         root.textContent = '';
         root.appendChild(fragMount);
-        updateBottomNavActive(lastSpaPath);
+        if (nextActiveHref) {
+          liveNav.querySelectorAll('.bottom-nav-item').forEach(function(item) {
+            item.classList.toggle('active', (item.getAttribute('href') || '') === nextActiveHref);
+          });
+        } else {
+          updateBottomNavActive(lastSpaPath);
+        }
       } else {
         root.innerHTML = parsed.html;
       }

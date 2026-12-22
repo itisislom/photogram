@@ -623,7 +623,12 @@ export async function handleItunesCover(
   }
 
   const edgeCache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default || null;
-  const cacheUrl = `https://media-cache.photogram.internal/itunes-cover/v2/${cleanId}`;
+  let coverOrigin = 'https://photogramapp.com';
+  try {
+    const reqOrigin = new URL(request.url).origin;
+    if (reqOrigin && reqOrigin !== 'null') coverOrigin = reqOrigin;
+  } catch {}
+  const cacheUrl = `${coverOrigin}/__edge_cache/itunes-cover/v2/${cleanId}`;
   if (edgeCache && request.method === 'GET') {
     try {
       const hit = await edgeCache.match(cacheUrl);
