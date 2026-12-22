@@ -1619,6 +1619,40 @@ try {
   assert.ok(!r2Store.has(createBobJson.story.imageKey), 'Pruned expired story R2 image must be deleted');
   console.log('25. Google Search Console file + Stories Phase 2 server API (create/R2/moderation/feed/rings/view/like/viewers IDOR/delete IDOR/TTL prune) PASSED');
 
+  const exploreCrossfadeRes = await worker.fetch(
+    new Request('https://photogramapp.com/explore', { headers: { Cookie: aliceSessionCookie } }),
+    envTg,
+  );
+  assert.equal(exploreCrossfadeRes.status, 200);
+  const exploreCrossfadeHtml = await exploreCrossfadeRes.text();
+  assertScriptsNonceAndSyntax(
+    exploreCrossfadeHtml,
+    exploreCrossfadeRes.headers.get('content-security-policy') || '',
+    '/explore (Pics dual-deck audio crossfade)',
+  );
+  assert.ok(
+    exploreCrossfadeHtml.includes('function fadeOutDeck(')
+      && exploreCrossfadeHtml.includes('var CROSSFADE_OUT_SEC = 0.42;')
+      && exploreCrossfadeHtml.includes('exponentialRampToValueAtTime')
+      && exploreCrossfadeHtml.includes('function prepareGesture(')
+      && exploreCrossfadeHtml.includes('function unlockIdleDecksSync(')
+      && exploreCrossfadeHtml.includes('isLoadingTrack')
+      && exploreCrossfadeHtml.includes('function warmNearbyPicsMusic(')
+      && exploreCrossfadeHtml.includes('curPid !== lastSyncedPicsPostId')
+      && exploreCrossfadeHtml.includes('fadeOutSec: 0.45'),
+    '/explore must wire dual-deck audio crossfade, silent-WAV gesture pre-unlock, loading race guard, and nearby iTunes pre-resolution',
+  );
+  const feedMusicHtml = await (
+    await worker.fetch(new Request('https://photogramapp.com/feed', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).text();
+  assert.ok(
+    feedMusicHtml.includes('function syncVisibleFeedMusic(')
+      && feedMusicHtml.includes('function warmStoryMusic(')
+      && feedMusicHtml.includes('window.pgPostMusic.prepareGesture'),
+    '/feed must render viewport-center feed music sync and story music pre-warming + gesture unlock',
+  );
+  console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
+
   console.log('\nALL TELEGRAM AUTH TESTS PASSED.');
 } finally {
   globalThis.fetch = originalFetch;

@@ -1074,53 +1074,119 @@ ${renderCommentsSheetScript(t)}
   }
 
   var feedMusicObs = null;
+  var feedMusicScrollTimer = null;
+  var feedMusicBound = false;
+
+  function isOverlayModalOpenOnFeed() {
+    return Boolean(document.querySelector('#viewPostModal.visible, #storyViewerModal.visible, #picsModal.visible'));
+  }
+
+  function warmNearbyFeedMusic(activeCard) {
+    if (!activeCard || !window.pgItunes || typeof window.pgItunes.resolve !== 'function') return;
+    var cards = Array.prototype.slice.call(feedContainer ? feedContainer.querySelectorAll('.feed-card[data-music-id]') : []);
+    var idx = cards.indexOf(activeCard);
+    if (idx === -1) return;
+    [-1, 1, 2].forEach(function(delta) {
+      var c = cards[idx + delta];
+      if (!c) return;
+      var mid = c.getAttribute('data-music-id') || '';
+      if (mid && /^[0-9]{1,18}$/.test(mid)) {
+        window.pgItunes.resolve(mid);
+      }
+    });
+  }
+
+  function syncVisibleFeedMusic() {
+    if (!feedContainer || !document.body.contains(feedContainer) || !window.pgPostMusic) return;
+    if (isOverlayModalOpenOnFeed()) return;
+    var cards = feedContainer.querySelectorAll('.feed-card[data-music-id]');
+    var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    var vCenter = vh / 2;
+    var bestCard = null;
+    var bestScore = -1;
+    var bestDist = Infinity;
+
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      var mId = card.getAttribute('data-music-id') || '';
+      if (!mId) continue;
+      var r = card.getBoundingClientRect();
+      if (r.height <= 0 || r.bottom <= 0 || r.top >= vh) continue;
+      var visibleTop = Math.max(0, r.top);
+      var visibleBottom = Math.min(vh, r.bottom);
+      var visibleH = Math.max(0, visibleBottom - visibleTop);
+      var ratio = visibleH / Math.max(1, Math.min(r.height, vh));
+      if (ratio < 0.35) continue;
+      var cCenter = r.top + r.height / 2;
+      var dist = Math.abs(cCenter - vCenter);
+      if (ratio > bestScore + 0.08 || (Math.abs(ratio - bestScore) <= 0.08 && dist < bestDist)) {
+        bestScore = ratio;
+        bestDist = dist;
+        bestCard = card;
+      }
+    }
+
+    if (bestCard) {
+      var pid = bestCard.getAttribute('data-post-id') || '';
+      var trackId = bestCard.getAttribute('data-music-id') || '';
+      warmNearbyFeedMusic(bestCard);
+      window.pgPostMusic.play(
+        {
+          id: trackId,
+          title: bestCard.getAttribute('data-music-title') || '',
+          artist: bestCard.getAttribute('data-music-artist') || '',
+          cover_hash: bestCard.getAttribute('data-music-cover') || '',
+          start: bestCard.getAttribute('data-music-start') || '',
+          end: bestCard.getAttribute('data-music-end') || ''
+        },
+        { postId: pid, fadeOutSec: 0.4, fadeInSec: 0.85 }
+      );
+    } else {
+      var curSt = window.pgPostMusic.getState ? window.pgPostMusic.getState() : null;
+      if (curSt && curSt.active) {
+        window.pgPostMusic.stop({ fadeOutSec: 0.35 });
+      }
+    }
+  }
+
+  function scheduleFeedMusicSync() {
+    if (feedMusicScrollTimer) clearTimeout(feedMusicScrollTimer);
+    feedMusicScrollTimer = setTimeout(function() {
+      feedMusicScrollTimer = null;
+      syncVisibleFeedMusic();
+    }, 90);
+  }
+
   function observeFeedMusicCards() {
-    if (!feedContainer || typeof IntersectionObserver === 'undefined' || !window.pgPostMusic) return;
-    if (!feedMusicObs) {
-      feedMusicObs = new IntersectionObserver(function(entries) {
+    if (!feedContainer || !window.pgPostMusic) return;
+    if (!feedMusicBound) {
+      feedMusicBound = true;
+      var onFeedMusicScroll = function() {
+        if (!document.body.contains(feedContainer)) {
+          window.removeEventListener('scroll', onFeedMusicScroll);
+          return;
+        }
+        scheduleFeedMusicSync();
+      };
+      window.addEventListener('scroll', onFeedMusicScroll, { passive: true });
+    }
+    if (typeof IntersectionObserver !== 'undefined' && !feedMusicObs) {
+      feedMusicObs = new IntersectionObserver(function() {
         if (!document.body.contains(feedContainer)) {
           feedMusicObs.disconnect();
           return;
         }
-        var bestCard = null;
-        var bestRatio = 0;
-        for (var i = 0; i < entries.length; i++) {
-          var ent = entries[i];
-          if (ent.isIntersecting && ent.intersectionRatio >= 0.65 && ent.intersectionRatio > bestRatio) {
-            bestRatio = ent.intersectionRatio;
-            bestCard = ent.target;
-          } else if (!ent.isIntersecting) {
-            var leftPid = ent.target.getAttribute('data-post-id') || '';
-            var curSt = window.pgPostMusic.getState();
-            if (curSt && curSt.active && curSt.postId === leftPid) {
-              window.pgPostMusic.stop();
-            }
-          }
-        }
-        if (bestCard) {
-          var pid = bestCard.getAttribute('data-post-id') || '';
-          var mId = bestCard.getAttribute('data-music-id') || '';
-          if (mId) {
-            window.pgPostMusic.play(
-              {
-                id: mId,
-                title: bestCard.getAttribute('data-music-title') || '',
-                artist: bestCard.getAttribute('data-music-artist') || '',
-                cover_hash: bestCard.getAttribute('data-music-cover') || '',
-                start: bestCard.getAttribute('data-music-start') || '',
-                end: bestCard.getAttribute('data-music-end') || ''
-              },
-              { postId: pid }
-            );
-          }
-        }
-      }, { threshold: [0, 0.65, 0.85] });
+        syncVisibleFeedMusic();
+      }, { threshold: [0, 0.25, 0.5, 0.75] });
     }
-    feedContainer.querySelectorAll('.feed-card[data-music-id]').forEach(function(card) {
-      if (card.dataset.musicObserved) return;
-      card.dataset.musicObserved = '1';
-      feedMusicObs.observe(card);
-    });
+    if (feedMusicObs) {
+      feedContainer.querySelectorAll('.feed-card[data-music-id]').forEach(function(card) {
+        if (card.dataset.musicObserved) return;
+        card.dataset.musicObserved = '1';
+        feedMusicObs.observe(card);
+      });
+    }
+    syncVisibleFeedMusic();
   }
   observeFeedMusicCards();
 

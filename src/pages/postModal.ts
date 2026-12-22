@@ -2030,6 +2030,9 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
   window.openPostModalById = async function(postId, openOpts) {
     var pid = parseInt(String(postId || '0'), 10);
     if (!pid || pid <= 0 || !viewModal) return false;
+    if (window.pgPostMusic && window.pgPostMusic.prepareGesture) {
+      try { window.pgPostMusic.prepareGesture(); } catch (ge) {}
+    }
     var mySeq = ++postModalFetchSeq;
     try {
       var res = await fetch('/api/posts/get?id=' + encodeURIComponent(String(pid)), {

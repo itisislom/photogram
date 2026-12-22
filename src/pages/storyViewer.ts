@@ -571,6 +571,20 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     likeBtn.setAttribute('aria-pressed', liked ? 'true' : 'false');
   }
 
+  function warmStoryMusic(list, idx) {
+    if (!Array.isArray(list) || !window.pgItunes || typeof window.pgItunes.resolve !== 'function') return;
+    var indices = [idx - 1, idx + 1, idx + 2];
+    for (var i = 0; i < indices.length; i++) {
+      var k = indices[i];
+      if (k < 0 || k >= list.length) continue;
+      var stItem = list[k];
+      var mObj = stItem && stItem.music ? stItem.music : null;
+      if (mObj && mObj.id && /^[0-9]{1,18}$/.test(String(mObj.id))) {
+        window.pgItunes.resolve(String(mObj.id));
+      }
+    }
+  }
+
   function showStoryAt(idx) {
     if (!stories.length) {
       closeViewer(false);
@@ -624,13 +638,15 @@ export function renderStoryViewerScript(t: Translations = ru): string {
             start: m.start,
             end: m.end
           },
-          { postId: 'story-' + String(item.id || activeIdx), startMuted: storyUserMuted }
+          { postId: 'story-' + String(item.id || activeIdx), startMuted: storyUserMuted, fadeOutSec: 0.3, fadeInSec: 0.65 }
         );
       }
+      warmStoryMusic(stories, activeIdx);
     } else {
       if (musicLink) musicLink.style.display = 'none';
       if (muteBtn) muteBtn.style.display = 'none';
       stopStoryMusic();
+      warmStoryMusic(stories, activeIdx);
     }
     var isOwn = isOwnStoryItem(item);
     if (deleteBtn) deleteBtn.style.display = isOwn ? 'flex' : 'none';
@@ -713,6 +729,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   };
 
   async function openStoriesForOwner(uid, uname, targetStoryId) {
+    if (window.pgPostMusic && window.pgPostMusic.prepareGesture) {
+      try { window.pgPostMusic.prepareGesture(); } catch (ge) {}
+    }
     var uidStr = uid ? String(uid) : '';
     var unameStr = uname ? String(uname).trim().toLowerCase() : '';
     var list = (uidStr && storyCache.byUserId[uidStr]) || (unameStr && storyCache.byUsername[unameStr]) || null;
@@ -1159,6 +1178,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (!uid && !uname) return;
     e.preventDefault();
     e.stopPropagation();
+    if (window.pgPostMusic && window.pgPostMusic.prepareGesture) {
+      try { window.pgPostMusic.prepareGesture(); } catch (ge) {}
+    }
     openStoriesForOwner(uid, uname);
   }, true);
 

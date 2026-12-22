@@ -400,6 +400,9 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
   var picsMarqueeRaf = null;
   var picsFeedMuted = false;
   var pendingGridScrollY = 0;
+  var lastSyncedPicsPostId = '';
+  var picsScrollRaf = null;
+  var picsMusicScrollTimer = null;
   var picsSoundCenterEl = document.getElementById('picsSoundCenterIndicator');
   var picsSoundCenterTimer = null;
   var PICS_SOUND_ON_SVG = ${safeJsonForScript(POST_SOUND_ON_ICON)};
@@ -499,16 +502,41 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     });
   }
 
+  function warmNearbyPicsMusic(sl) {
+    if (!sl || !window.pgItunes || typeof window.pgItunes.resolve !== 'function') return;
+    var candidates = [];
+    if (sl.previousElementSibling) candidates.push(sl.previousElementSibling);
+    if (sl.nextElementSibling) {
+      candidates.push(sl.nextElementSibling);
+      if (sl.nextElementSibling.nextElementSibling) candidates.push(sl.nextElementSibling.nextElementSibling);
+    }
+    for (var i = 0; i < candidates.length; i++) {
+      var c = candidates[i];
+      if (c && c.dataset && c.dataset.musicId && /^[0-9]{1,18}$/.test(c.dataset.musicId)) {
+        window.pgItunes.resolve(c.dataset.musicId);
+      }
+    }
+  }
+
   function syncActivePicsMusic(slideEl) {
     if (!window.pgPostMusic) return;
     var sl = slideEl || getActivePicsSlide();
     if (!sl || !picsModal || !picsModal.classList.contains('visible')) {
+      lastSyncedPicsPostId = '';
       stopPicsMarquees();
-      window.pgPostMusic.stop();
+      window.pgPostMusic.stop({ fadeOutSec: 0.35 });
       return;
     }
+    var pid = String(sl.dataset.postId || '');
     var mId = sl.dataset.musicId || '';
     var mTitle = sl.dataset.musicTitle || '';
+    var st = window.pgPostMusic.getState ? window.pgPostMusic.getState() : null;
+    if (pid && pid === lastSyncedPicsPostId) {
+      if (!mId || !mTitle) return;
+      if (st && st.active && st.playing && String(st.postId) === pid) return;
+    }
+    lastSyncedPicsPostId = pid;
+    warmNearbyPicsMusic(sl);
     if (mId && mTitle) {
       syncPicsMarqueeForSlide(sl);
       window.pgPostMusic.play(
@@ -520,16 +548,19 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
           start: sl.dataset.musicStart || '',
           end: sl.dataset.musicEnd || ''
         },
-        { postId: sl.dataset.postId || '', startMuted: picsFeedMuted }
+        { postId: pid, startMuted: picsFeedMuted, fadeOutSec: 0.45, fadeInSec: 0.9 }
       );
     } else {
       stopPicsMarquees();
-      window.pgPostMusic.stop();
+      window.pgPostMusic.stop({ fadeOutSec: 0.42 });
     }
   }
 
   function openPics(postId, opts) {
     if (!picsModal || !picsFeed) return;
+    if (window.pgPostMusic && window.pgPostMusic.prepareGesture) {
+      try { window.pgPostMusic.prepareGesture(); } catch (ge) {}
+    }
     var instantOpen = Boolean(opts && opts.instant);
     var attachOnly = Boolean(opts && opts.attachOverlay);
     picsFeedMuted = Boolean(opts && opts.startMuted);
@@ -576,9 +607,18 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
   function closePics(fromPop) {
     if (!picsModal) return;
     picsFeedMuted = false;
+    lastSyncedPicsPostId = '';
+    if (picsScrollRaf !== null) {
+      cancelAnimationFrame(picsScrollRaf);
+      picsScrollRaf = null;
+    }
+    if (picsMusicScrollTimer) {
+      clearTimeout(picsMusicScrollTimer);
+      picsMusicScrollTimer = null;
+    }
     if (picsSoundCenterEl) picsSoundCenterEl.classList.remove('is-pop');
     stopPicsMarquees();
-    if (window.pgPostMusic && window.pgPostMusic.stop) window.pgPostMusic.stop();
+    if (window.pgPostMusic && window.pgPostMusic.stop) window.pgPostMusic.stop({ fadeOutSec: 0.25 });
     if (window.flushActivePostDwell) window.flushActivePostDwell();
     if (fromPop) {
       picsModal.classList.add('pg-no-transition');
@@ -628,13 +668,24 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
 
   var picsMoreBtn = document.getElementById('picsMoreBtn');
   if (picsFeed) {
-    var picsMusicScrollTimer = null;
     picsFeed.addEventListener('scroll', function() {
       if (!picsModal || !picsModal.classList.contains('visible')) return;
+      if (picsScrollRaf === null) {
+        picsScrollRaf = requestAnimationFrame(function() {
+          picsScrollRaf = null;
+          if (!picsModal || !picsModal.classList.contains('visible')) return;
+          var curSl = getActivePicsSlide();
+          var curPid = curSl && curSl.dataset ? String(curSl.dataset.postId || '') : '';
+          if (curPid && curPid !== lastSyncedPicsPostId) {
+            syncActivePicsMusic(curSl);
+          }
+        });
+      }
       if (picsMusicScrollTimer) clearTimeout(picsMusicScrollTimer);
       picsMusicScrollTimer = setTimeout(function() {
+        picsMusicScrollTimer = null;
         syncActivePicsMusic();
-      }, 140);
+      }, 120);
     }, { passive: true });
     picsFeed.addEventListener('click', function(e) {
       var mBtn = e.target && e.target.closest ? e.target.closest('.post-music-sound-btn') : null;
@@ -1309,6 +1360,9 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     if (append) {
       if (gridHtml) gridEl.insertAdjacentHTML('beforeend', gridHtml);
       if (slidesHtml) feedEl.insertAdjacentHTML('beforeend', slidesHtml);
+      if (picsModal && picsModal.classList.contains('visible')) {
+        warmNearbyPicsMusic(getActivePicsSlide());
+      }
     } else {
       gridEl.innerHTML = gridHtml;
       feedEl.innerHTML = slidesHtml;

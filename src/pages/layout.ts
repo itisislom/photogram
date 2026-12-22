@@ -2218,7 +2218,13 @@ window.pgBindPlainEditable = function(el, opts) {
 (function initPostMusicPlayer() {
   var FADE_IN_SEC = 1.2;
   var FADE_OUT_SEC = 2.0;
+  var CROSSFADE_OUT_SEC = 0.42;
 
+  var decks = [
+    { audio: null, sourceNode: null, gainNode: null, fadeTimer: null, fallbackRaf: null, fadingOut: false, unlocked: false },
+    { audio: null, sourceNode: null, gainNode: null, fadeTimer: null, fallbackRaf: null, fadingOut: false, unlocked: false }
+  ];
+  var activeDeckIdx = 0;
   var audio = null;
   var audioCtx = null;
   var gainNode = null;
@@ -2230,10 +2236,12 @@ window.pgBindPlainEditable = function(el, opts) {
   var clipEnd = 0;
   var isMuted = false;
   var isPlaying = false;
+  var isLoadingTrack = false;
   var fadeOutStarted = false;
   var monitorTimer = null;
-  var fallbackRaf = null;
   var unlockBound = false;
+  var globalGestureBound = false;
+  var silentWavUrl = '';
   var listeners = [];
   var soundOnHtml = ${safeJsonForScript(POST_SOUND_ON_ICON)};
   var soundOffHtml = ${safeJsonForScript(POST_SOUND_OFF_ICON)};
@@ -2372,7 +2380,8 @@ window.pgBindPlainEditable = function(el, opts) {
               var oldId = blobOrder.shift();
               if (oldId && oldId !== cleanId && blobCache[oldId]) {
                 var oldUrl = blobCache[oldId];
-                if (!audio || audio.src !== oldUrl) {
+                var isUrlBusy = decks.some(function(dk) { return dk.audio && dk.audio.src === oldUrl; });
+                if (!isUrlBusy) {
                   try { URL.revokeObjectURL(oldUrl); } catch (re) {}
                   delete blobCache[oldId];
                 }
@@ -2439,57 +2448,73 @@ window.pgBindPlainEditable = function(el, opts) {
     });
   }
 
-  function ensureAudioGraph() {
-    if (!audio) {
-      audio = new Audio();
-      audio.preload = 'auto';
-      audio.crossOrigin = 'anonymous';
-      audio.addEventListener('loadedmetadata', function() {
-        if (!activeTrack || !audio) return;
+  function syncActiveRefs() {
+    var d = decks[activeDeckIdx];
+    audio = d.audio;
+    gainNode = d.gainNode;
+    sourceNode = d.sourceNode;
+  }
+
+  function initDeck(d) {
+    if (!d.audio) {
+      d.audio = new Audio();
+      d.audio.preload = 'auto';
+      d.audio.crossOrigin = 'anonymous';
+      d.audio.addEventListener('loadedmetadata', function() {
+        if (d.fadingOut || d !== decks[activeDeckIdx] || !activeTrack || !d.audio) return;
         if (clipStart > 0) {
-          var dur = Number(audio.duration);
+          var dur = Number(d.audio.duration);
           var safeStart = Number.isFinite(dur) && dur > 1 ? Math.min(Math.max(0, clipStart), Math.max(0, dur - 1)) : clipStart;
-          if (Math.abs((audio.currentTime || 0) - safeStart) > 0.25) {
-            try { audio.currentTime = safeStart; } catch (e) {}
+          if (Math.abs((d.audio.currentTime || 0) - safeStart) > 0.25) {
+            try { d.audio.currentTime = safeStart; } catch (e) {}
           }
         }
       });
-      audio.addEventListener('ended', function() {
+      d.audio.addEventListener('ended', function() {
+        if (d.fadingOut) {
+          stopDeckImmediate(d);
+          return;
+        }
+        if (d !== decks[activeDeckIdx]) return;
         if (!activeTrack) {
           isPlaying = false;
           fadeOutStarted = true;
-          cancelFallbackRamp();
-          setGainImmediate(0);
+          cancelDeckFallbackRamp(d);
+          setDeckGainImmediate(d, 0);
           clearMonitor();
           emitState();
           return;
         }
         fadeOutStarted = false;
-        cancelFallbackRamp();
-        try { audio.currentTime = clipStart > 0 ? clipStart : 0; } catch (e) {}
-        setGainImmediate(isMuted ? 0 : 0.0001);
-        audio.muted = isMuted;
-        var durE = Number(audio.duration);
+        cancelDeckFallbackRamp(d);
+        try { d.audio.currentTime = clipStart > 0 ? clipStart : 0; } catch (e) {}
+        setDeckGainImmediate(d, isMuted ? 0 : 0.0001);
+        d.audio.muted = isMuted;
+        var durE = Number(d.audio.duration);
         var effEndE = (clipEnd > clipStart + 1) ? (Number.isFinite(durE) ? Math.min(durE, clipEnd) : clipEnd) : (Number.isFinite(durE) ? durE : 30);
         var fadeInLenE = Math.min(FADE_IN_SEC, Math.max(0.3, (effEndE - clipStart) * 0.22));
         try {
-          var rp = audio.play();
+          var rp = d.audio.play();
           if (rp && typeof rp.then === 'function') {
             rp.then(function() {
-              if (!activeTrack) return;
+              if (d.fadingOut || d !== decks[activeDeckIdx] || !activeTrack) return;
+              d.unlocked = true;
               isPlaying = true;
               if (!isMuted) {
-                rampGain(0.0001, 1.0, fadeInLenE);
+                rampDeckGain(d, 0.0001, 1.0, fadeInLenE, false);
               }
               startMonitor();
               emitState();
             }).catch(function() {
-              isPlaying = false;
-              emitState();
+              if (d === decks[activeDeckIdx]) {
+                isPlaying = false;
+                emitState();
+              }
             });
           } else {
+            d.unlocked = true;
             isPlaying = true;
-            if (!isMuted) rampGain(0.0001, 1.0, fadeInLenE);
+            if (!isMuted) rampDeckGain(d, 0.0001, 1.0, fadeInLenE, false);
             startMonitor();
             emitState();
           }
@@ -2498,105 +2523,198 @@ window.pgBindPlainEditable = function(el, opts) {
           emitState();
         }
       });
-      audio.addEventListener('pause', function() {
-        if (!isMuted && !audio.ended) {
+      d.audio.addEventListener('pause', function() {
+        if (d.fadingOut || d !== decks[activeDeckIdx]) return;
+        if (!isMuted && !d.audio.ended) {
           isPlaying = false;
           emitState();
         }
       });
-      audio.addEventListener('play', function() {
+      d.audio.addEventListener('play', function() {
+        if (d.fadingOut || d !== decks[activeDeckIdx]) return;
+        d.unlocked = true;
         isPlaying = true;
         emitState();
       });
-      audio.addEventListener('error', function() {
+      d.audio.addEventListener('error', function() {
+        if (d.fadingOut) {
+          stopDeckImmediate(d);
+          return;
+        }
+        if (d !== decks[activeDeckIdx]) return;
+        isLoadingTrack = false;
         isPlaying = false;
         clearMonitor();
         emitState();
       });
     }
+    if (audioCtx && !d.sourceNode) {
+      try {
+        d.sourceNode = audioCtx.createMediaElementSource(d.audio);
+        d.gainNode = audioCtx.createGain();
+        d.gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+        d.sourceNode.connect(d.gainNode);
+        d.gainNode.connect(audioCtx.destination);
+      } catch (e) {
+        d.sourceNode = null;
+        d.gainNode = null;
+      }
+    }
+  }
+
+  function ensureAudioGraph() {
     if (!audioCtx) {
       var Ctx = window.AudioContext || window.webkitAudioContext;
       if (Ctx) {
         try {
           audioCtx = new Ctx();
-          sourceNode = audioCtx.createMediaElementSource(audio);
-          gainNode = audioCtx.createGain();
-          gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
-          sourceNode.connect(gainNode);
-          gainNode.connect(audioCtx.destination);
         } catch (e) {
           audioCtx = null;
-          gainNode = null;
-          sourceNode = null;
         }
       }
     }
+    for (var i = 0; i < decks.length; i++) {
+      initDeck(decks[i]);
+    }
+    syncActiveRefs();
     if (audioCtx && audioCtx.state === 'suspended') {
       try { audioCtx.resume(); } catch (e) {}
     }
   }
 
-  function cancelFallbackRamp() {
-    if (fallbackRaf) {
-      cancelAnimationFrame(fallbackRaf);
-      fallbackRaf = null;
+  function cancelDeckFallbackRamp(d) {
+    if (d && d.fallbackRaf) {
+      cancelAnimationFrame(d.fallbackRaf);
+      d.fallbackRaf = null;
     }
+  }
+
+  function cancelFallbackRamp() {
+    for (var i = 0; i < decks.length; i++) {
+      cancelDeckFallbackRamp(decks[i]);
+    }
+  }
+
+  function getDeckGain(d) {
+    if (!d) return 0;
+    if (d.gainNode && audioCtx) {
+      return Number(d.gainNode.gain.value || 0);
+    }
+    return d.audio ? Number(d.audio.volume || 0) : 0;
   }
 
   function getCurrentGain() {
-    if (gainNode && audioCtx) {
-      return Number(gainNode.gain.value || 0);
+    return getDeckGain(decks[activeDeckIdx]);
+  }
+
+  function setDeckGainImmediate(d, val) {
+    if (!d) return;
+    cancelDeckFallbackRamp(d);
+    var clamped = Math.max(0, Math.min(1, Number(val) || 0));
+    if (d.gainNode && audioCtx) {
+      var now = audioCtx.currentTime;
+      try {
+        d.gainNode.gain.cancelScheduledValues(now);
+        d.gainNode.gain.setValueAtTime(clamped, now);
+      } catch (e) {}
     }
-    return audio ? Number(audio.volume || 0) : 0;
+    if (d.audio) {
+      try {
+        if (!d.gainNode) d.audio.volume = clamped;
+        else d.audio.volume = 1;
+      } catch (e) {}
+    }
   }
 
   function setGainImmediate(val) {
-    cancelFallbackRamp();
-    var clamped = Math.max(0, Math.min(1, Number(val) || 0));
-    if (gainNode && audioCtx) {
-      var now = audioCtx.currentTime;
-      try {
-        gainNode.gain.cancelScheduledValues(now);
-        gainNode.gain.setValueAtTime(clamped, now);
-      } catch (e) {}
-    }
-    if (audio) {
-      try {
-        if (!gainNode) audio.volume = clamped;
-        else audio.volume = 1;
-      } catch (e) {}
-    }
+    setDeckGainImmediate(decks[activeDeckIdx], val);
   }
 
-  function rampGain(fromVal, toVal, durationSec) {
-    cancelFallbackRamp();
+  function rampDeckGain(d, fromVal, toVal, durationSec, isFadeOutRamp) {
+    if (!d) return;
+    cancelDeckFallbackRamp(d);
     var dur = Math.max(0.05, Number(durationSec) || 0.2);
-    if (gainNode && audioCtx) {
+    if (d.gainNode && audioCtx) {
       var now = audioCtx.currentTime;
+      var safeFrom = Math.max(0.0001, Math.min(1, Number(fromVal) || 0.0001));
+      var safeTo = Math.max(0.0001, Math.min(1, Number(toVal) || 0.0001));
       try {
-        gainNode.gain.cancelScheduledValues(now);
-        gainNode.gain.setValueAtTime(Math.max(0.0001, fromVal), now);
-        gainNode.gain.linearRampToValueAtTime(Math.max(0.0001, toVal), now + dur);
+        d.gainNode.gain.cancelScheduledValues(now);
+        d.gainNode.gain.setValueAtTime(safeFrom, now);
+        if (isFadeOutRamp) {
+          try {
+            d.gainNode.gain.exponentialRampToValueAtTime(safeTo, now + dur);
+          } catch (expErr) {
+            d.gainNode.gain.linearRampToValueAtTime(safeTo, now + dur);
+          }
+        } else {
+          d.gainNode.gain.linearRampToValueAtTime(safeTo, now + dur);
+        }
         if (toVal <= 0.0001) {
-          gainNode.gain.setValueAtTime(0, now + dur + 0.01);
+          d.gainNode.gain.setValueAtTime(0, now + dur + 0.01);
         }
         return;
       } catch (e) {}
     }
-    if (!audio) return;
+    if (!d.audio) return;
     var startTs = performance.now();
     var startV = Math.max(0, Math.min(1, fromVal));
     var endV = Math.max(0, Math.min(1, toVal));
     function step(ts) {
-      var p = Math.min(1, (ts - startTs) / (dur * 1000));
-      try { audio.volume = startV + (endV - startV) * p; } catch (e) {}
-      if (p < 1 && activeTrack && !isMuted) {
-        fallbackRaf = requestAnimationFrame(step);
+      var rawP = Math.min(1, (ts - startTs) / (dur * 1000));
+      var easedP = isFadeOutRamp ? (1 - Math.pow(1 - rawP, 1.8)) : rawP;
+      try { d.audio.volume = startV + (endV - startV) * easedP; } catch (e) {}
+      var canContinue = isFadeOutRamp ? d.fadingOut : (!d.fadingOut && d === decks[activeDeckIdx] && activeTrack && !isMuted);
+      if (rawP < 1 && canContinue) {
+        d.fallbackRaf = requestAnimationFrame(step);
       } else {
-        fallbackRaf = null;
+        d.fallbackRaf = null;
       }
     }
-    fallbackRaf = requestAnimationFrame(step);
+    d.fallbackRaf = requestAnimationFrame(step);
+  }
+
+  function rampGain(fromVal, toVal, durationSec) {
+    rampDeckGain(decks[activeDeckIdx], fromVal, toVal, durationSec, toVal <= 0.0001);
+  }
+
+  function clearDeckTimer(d) {
+    if (d && d.fadeTimer) {
+      clearTimeout(d.fadeTimer);
+      d.fadeTimer = null;
+    }
+  }
+
+  function stopDeckImmediate(d) {
+    if (!d) return;
+    clearDeckTimer(d);
+    cancelDeckFallbackRamp(d);
+    d.fadingOut = false;
+    setDeckGainImmediate(d, 0);
+    if (d.audio) {
+      try {
+        d.audio.pause();
+        d.audio.removeAttribute('src');
+        d.audio.load();
+      } catch (e) {}
+    }
+  }
+
+  function fadeOutDeck(d, durationSec) {
+    if (!d || !d.audio) return;
+    clearDeckTimer(d);
+    cancelDeckFallbackRamp(d);
+    var curG = getDeckGain(d);
+    if (d.audio.paused || d.audio.ended || d.audio.muted || curG <= 0.001) {
+      stopDeckImmediate(d);
+      return;
+    }
+    var dur = Math.max(0.08, Number(durationSec) || CROSSFADE_OUT_SEC);
+    d.fadingOut = true;
+    rampDeckGain(d, Math.max(0.001, curG), 0.0001, dur, true);
+    d.fadeTimer = setTimeout(function() {
+      stopDeckImmediate(d);
+    }, Math.round(dur * 1000) + 45);
   }
 
   function clearMonitor() {
@@ -2643,23 +2761,138 @@ window.pgBindPlainEditable = function(el, opts) {
     }, 60);
   }
 
+  function getSilentWavUrl() {
+    if (silentWavUrl) return silentWavUrl;
+    try {
+      var dataLen = 160;
+      var buf = new ArrayBuffer(44 + dataLen);
+      var dv = new DataView(buf);
+      function writeStr(off, str) {
+        for (var i = 0; i < str.length; i++) dv.setUint8(off + i, str.charCodeAt(i));
+      }
+      writeStr(0, 'RIFF');
+      dv.setUint32(4, 36 + dataLen, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      dv.setUint32(16, 16, true);
+      dv.setUint16(20, 1, true);
+      dv.setUint16(22, 1, true);
+      dv.setUint32(24, 8000, true);
+      dv.setUint32(28, 16000, true);
+      dv.setUint16(32, 2, true);
+      dv.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      dv.setUint32(40, dataLen, true);
+      silentWavUrl = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+    } catch (e) {}
+    return silentWavUrl;
+  }
+
+  function unlockIdleDecksSync() {
+    var wav = getSilentWavUrl();
+    if (!wav) return;
+    for (var i = 0; i < decks.length; i++) {
+      (function(d) {
+        if (!d || !d.audio || d.unlocked || d.fadingOut) return;
+        if (d === decks[activeDeckIdx] && activeTrack) return;
+        if (d.audio.getAttribute('src')) return;
+        try {
+          d.audio.src = wav;
+          d.audio.muted = true;
+          setDeckGainImmediate(d, 0);
+          var up = d.audio.play();
+          if (up && typeof up.then === 'function') {
+            up.then(function() {
+              d.unlocked = true;
+              if (!d.fadingOut && !(d === decks[activeDeckIdx] && activeTrack)) {
+                try {
+                  d.audio.pause();
+                  d.audio.removeAttribute('src');
+                  d.audio.load();
+                } catch (ce) {}
+              }
+            }).catch(function() {});
+          } else {
+            d.unlocked = true;
+          }
+        } catch (ue) {}
+      })(decks[i]);
+    }
+  }
+
+  function prepareGesture() {
+    ensureAudioGraph();
+    if (audioCtx && audioCtx.state === 'suspended') {
+      try { audioCtx.resume().catch(function() {}); } catch (e) {}
+    }
+    unlockIdleDecksSync();
+    if (activeTrack && audio && !isMuted && audio.paused && !isLoadingTrack && audio.getAttribute('src')) {
+      setGainImmediate(0.0001);
+      audio.muted = false;
+      try {
+        var rp = audio.play();
+        if (rp && typeof rp.then === 'function') {
+          rp.then(function() {
+            var actDk = decks[activeDeckIdx];
+            if (actDk) actDk.unlocked = true;
+            if (!activeTrack || isMuted) return;
+            unbindUnlock();
+            isPlaying = true;
+            rampGain(0.0001, 1.0, FADE_IN_SEC);
+            startMonitor();
+            emitState();
+          }).catch(function() {});
+        }
+      } catch (e) {}
+    }
+  }
+
+  function bindGlobalGesturePreUnlock() {
+    if (globalGestureBound) return;
+    globalGestureBound = true;
+    var onGesture = function() {
+      var needDeck = decks.some(function(dk) { return !dk.unlocked; });
+      var needCtx = Boolean(audioCtx && audioCtx.state === 'suspended');
+      var needRetry = Boolean(activeTrack && audio && !isMuted && audio.paused && !isLoadingTrack && audio.getAttribute('src'));
+      if (needDeck || needCtx || needRetry || !audioCtx) {
+        prepareGesture();
+      }
+    };
+    document.addEventListener('touchend', onGesture, true);
+    document.addEventListener('click', onGesture, true);
+    document.addEventListener('keydown', onGesture, true);
+  }
+  bindGlobalGesturePreUnlock();
+
   function unbindUnlock() {
     if (!unlockBound) return;
     unlockBound = false;
-    document.removeEventListener('pointerdown', onFirstGestureUnlock, true);
+    document.removeEventListener('touchend', onFirstGestureUnlock, true);
+    document.removeEventListener('click', onFirstGestureUnlock, true);
     document.removeEventListener('keydown', onFirstGestureUnlock, true);
   }
 
   function onFirstGestureUnlock() {
-    unbindUnlock();
-    if (!activeTrack || !audio || isMuted || !audio.paused) return;
+    if (!activeTrack || !audio || isMuted) {
+      unbindUnlock();
+      return;
+    }
     ensureAudioGraph();
+    if (audioCtx && audioCtx.state === 'suspended') {
+      try { audioCtx.resume().catch(function() {}); } catch (e) {}
+    }
+    unlockIdleDecksSync();
+    if (isLoadingTrack || !audio.getAttribute('src') || !audio.paused) return;
     setGainImmediate(0.0001);
     audio.muted = false;
     try {
       var p = audio.play();
       if (p && typeof p.then === 'function') {
         p.then(function() {
+          var actDk = decks[activeDeckIdx];
+          if (actDk) actDk.unlocked = true;
+          unbindUnlock();
+          if (!activeTrack || isMuted) return;
           isPlaying = true;
           rampGain(0.0001, 1.0, FADE_IN_SEC);
           startMonitor();
@@ -2672,7 +2905,8 @@ window.pgBindPlainEditable = function(el, opts) {
   function bindUnlockOnce() {
     if (unlockBound) return;
     unlockBound = true;
-    document.addEventListener('pointerdown', onFirstGestureUnlock, true);
+    document.addEventListener('touchend', onFirstGestureUnlock, true);
+    document.addEventListener('click', onFirstGestureUnlock, true);
     document.addEventListener('keydown', onFirstGestureUnlock, true);
   }
 
@@ -2688,6 +2922,9 @@ window.pgBindPlainEditable = function(el, opts) {
   function unmuteInstant() {
     if (!activeTrack || !audio) return;
     ensureAudioGraph();
+    if (audioCtx && audioCtx.state === 'suspended') {
+      try { audioCtx.resume().catch(function() {}); } catch (e) {}
+    }
     isMuted = false;
     audio.muted = false;
     if (audio.ended || (clipEnd > clipStart + 1 && (audio.currentTime || 0) >= clipEnd)) {
@@ -2700,10 +2937,14 @@ window.pgBindPlainEditable = function(el, opts) {
         var p = audio.play();
         if (p && typeof p.then === 'function') {
           p.then(function() {
+            var actDk = decks[activeDeckIdx];
+            if (actDk) actDk.unlocked = true;
             isPlaying = true;
             startMonitor();
             emitState();
-          }).catch(function() {});
+          }).catch(function(e) {
+            if (e && e.name === 'NotAllowedError') bindUnlockOnce();
+          });
         }
       } catch (e) {}
     } else {
@@ -2712,23 +2953,30 @@ window.pgBindPlainEditable = function(el, opts) {
     emitState();
   }
 
-  function stop() {
+  function stop(opts) {
     unbindUnlock();
     clearMonitor();
-    cancelFallbackRamp();
+    playSeq++;
+    isLoadingTrack = false;
     activeTrack = null;
     activePostId = '';
     clipStart = 0;
     clipEnd = 0;
     isPlaying = false;
     fadeOutStarted = false;
-    if (audio) {
-      setGainImmediate(0);
-      try {
-        audio.pause();
-        audio.removeAttribute('src');
-        audio.load();
-      } catch (e) {}
+    var immediate = Boolean(opts === true || (opts && opts.immediate));
+    var fadeDur = (opts && typeof opts === 'object' && typeof opts.fadeOutSec === 'number')
+      ? opts.fadeOutSec
+      : CROSSFADE_OUT_SEC;
+    if (immediate) {
+      for (var i = 0; i < decks.length; i++) {
+        stopDeckImmediate(decks[i]);
+      }
+    } else {
+      var d = decks[activeDeckIdx];
+      if (d && d.audio) {
+        fadeOutDeck(d, fadeDur);
+      }
     }
     emitState();
   }
@@ -2736,19 +2984,44 @@ window.pgBindPlainEditable = function(el, opts) {
   function play(track, opts) {
     opts = opts || {};
     if (!track || !track.id || !/^[0-9]{1,18}$/.test(String(track.id))) {
-      stop();
+      stop(opts);
       return;
     }
     var postId = opts.postId ? String(opts.postId) : String(track.id);
-    if (activeTrack && activeTrack.id === String(track.id) && activePostId === postId && audio && !audio.paused && !audio.ended) {
-      if (isMuted) unmuteInstant();
+    if (
+      activeTrack
+      && activeTrack.id === String(track.id)
+      && activePostId === postId
+      && !opts.forceRestart
+      && (isLoadingTrack || (audio && !audio.paused && !audio.ended))
+    ) {
+      var wantMuted = Boolean(opts.startMuted);
+      if (wantMuted && !isMuted) muteInstant();
+      else if (!wantMuted && isMuted) unmuteInstant();
       return;
     }
 
     unbindUnlock();
     clearMonitor();
-    cancelFallbackRamp();
     ensureAudioGraph();
+    if (audioCtx && audioCtx.state === 'suspended') {
+      try { audioCtx.resume().catch(function() {}); } catch (e) {}
+    }
+
+    var prevDeck = decks[activeDeckIdx];
+    var useCrossfade = !opts.immediate && Boolean(prevDeck && prevDeck.audio && !prevDeck.audio.paused && !prevDeck.audio.ended && !isMuted);
+    if (useCrossfade) {
+      var crossFadeOutDur = typeof opts.fadeOutSec === 'number' ? opts.fadeOutSec : CROSSFADE_OUT_SEC;
+      fadeOutDeck(prevDeck, crossFadeOutDur);
+      activeDeckIdx = 1 - activeDeckIdx;
+    } else {
+      for (var i = 0; i < decks.length; i++) {
+        stopDeckImmediate(decks[i]);
+      }
+    }
+    syncActiveRefs();
+    var targetDeck = decks[activeDeckIdx];
+    stopDeckImmediate(targetDeck);
 
     var rawS = track.start !== undefined && track.start !== null && track.start !== '' ? Number(track.start) : NaN;
     var rawE = track.end !== undefined && track.end !== null && track.end !== '' ? Number(track.end) : NaN;
@@ -2770,9 +3043,11 @@ window.pgBindPlainEditable = function(el, opts) {
     };
     activePostId = postId;
     isMuted = Boolean(opts.startMuted);
+    isLoadingTrack = true;
     fadeOutStarted = false;
     var initSpan = clipEnd > clipStart + 1 ? (clipEnd - clipStart) : 30;
-    var initFadeIn = Math.min(FADE_IN_SEC, Math.max(0.3, initSpan * 0.22));
+    var reqFadeIn = typeof opts.fadeInSec === 'number' ? opts.fadeInSec : FADE_IN_SEC;
+    var initFadeIn = Math.min(reqFadeIn, Math.max(0.3, initSpan * 0.22));
 
     var myPlaySeq = ++playSeq;
 
@@ -2794,69 +3069,109 @@ window.pgBindPlainEditable = function(el, opts) {
       } catch (e) {}
     }
 
-    function startAudioWithSrc(srcUrl, allowBlobRetry, rawPreviewUrl) {
-      if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
-      audio.src = srcUrl;
+    function startAudioWithSrc(srcUrl, allowBlobRetry, rawPreviewUrl, deckIndexToUse) {
+      var dIdx = typeof deckIndexToUse === 'number' ? deckIndexToUse : activeDeckIdx;
+      var dk = decks[dIdx];
+      var dkAudio = dk && dk.audio;
+      if (!dkAudio || myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+      dk.fadingOut = false;
+      clearDeckTimer(dk);
+      dkAudio.src = srcUrl;
       if (clipStart > 0) {
-        try { audio.currentTime = clipStart; } catch (e) {}
+        try { dkAudio.currentTime = clipStart; } catch (e) {}
       }
-      audio.muted = isMuted;
-      setGainImmediate(isMuted ? 0 : 0.0001);
+      dkAudio.muted = isMuted;
+      setDeckGainImmediate(dk, isMuted ? 0 : 0.0001);
 
       var onSrcError = function() {
-        audio.removeEventListener('error', onSrcError);
-        if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+        dkAudio.removeEventListener('error', onSrcError);
+        if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId || dIdx !== activeDeckIdx) return;
         if (allowBlobRetry && window.pgItunes) {
           window.pgItunes.getAudioBlobUrl(activeTrack.id, rawPreviewUrl || '').then(function(bUrl) {
-            if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
+            if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId || dIdx !== activeDeckIdx) return;
             if (bUrl) {
-              startAudioWithSrc(bUrl, false, '');
+              startAudioWithSrc(bUrl, false, '', dIdx);
             } else if (srcUrl.indexOf('/api/itunes/stream/') === -1) {
-              startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '');
+              startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '', dIdx);
             }
           });
         }
       };
       if (allowBlobRetry) {
-        audio.addEventListener('error', onSrcError, { once: true });
+        dkAudio.addEventListener('error', onSrcError, { once: true });
       }
 
       try {
-        var p = audio.play();
+        if (audioCtx && audioCtx.state === 'suspended') {
+          try { audioCtx.resume().catch(function() {}); } catch (re) {}
+        }
+        var p = dkAudio.play();
         if (p && typeof p.then === 'function') {
           p.then(function() {
-            audio.removeEventListener('error', onSrcError);
-            if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
-            if (clipStart > 0 && Math.abs((audio.currentTime || 0) - clipStart) > 0.35) {
-              try { audio.currentTime = clipStart; } catch (se) {}
+            dkAudio.removeEventListener('error', onSrcError);
+            dk.unlocked = true;
+            if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId || dIdx !== activeDeckIdx) {
+              if (dIdx !== activeDeckIdx && !dk.fadingOut) stopDeckImmediate(dk);
+              return;
+            }
+            isLoadingTrack = false;
+            if (clipStart > 0 && Math.abs((dkAudio.currentTime || 0) - clipStart) > 0.35) {
+              try { dkAudio.currentTime = clipStart; } catch (se) {}
             }
             isPlaying = true;
             if (!isMuted) {
-              rampGain(0.0001, 1.0, initFadeIn);
+              rampDeckGain(dk, 0.0001, 1.0, initFadeIn, false);
             }
             startMonitor();
             emitState();
           }).catch(function(playErr) {
-            if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
-            if (playErr && playErr.name === 'NotSupportedError' && allowBlobRetry && window.pgItunes) {
-              audio.removeEventListener('error', onSrcError);
+            if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId || dIdx !== activeDeckIdx) return;
+            var altIdx = 1 - dIdx;
+            if (playErr && playErr.name === 'NotAllowedError' && !dk.unlocked && decks[altIdx] && decks[altIdx].unlocked) {
+              dkAudio.removeEventListener('error', onSrcError);
+              stopDeckImmediate(decks[altIdx]);
+              activeDeckIdx = altIdx;
+              syncActiveRefs();
+              startAudioWithSrc(srcUrl, allowBlobRetry, rawPreviewUrl, altIdx);
+              return;
+            }
+            if (playErr && playErr.name === 'AbortError') {
+              isLoadingTrack = false;
+              return;
+            }
+            if (playErr && playErr.name !== 'NotAllowedError' && allowBlobRetry && window.pgItunes) {
+              dkAudio.removeEventListener('error', onSrcError);
               window.pgItunes.getAudioBlobUrl(activeTrack.id, rawPreviewUrl || '').then(function(bUrl) {
-                if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
-                if (bUrl) startAudioWithSrc(bUrl, false, '');
+                if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId || dIdx !== activeDeckIdx) return;
+                if (bUrl) {
+                  startAudioWithSrc(bUrl, false, '', dIdx);
+                } else if (srcUrl.indexOf('/api/itunes/stream/') === -1) {
+                  startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '', dIdx);
+                } else {
+                  isLoadingTrack = false;
+                  isPlaying = false;
+                  emitState();
+                }
               });
               return;
             }
+            isLoadingTrack = false;
             isPlaying = false;
-            bindUnlockOnce();
+            if (!playErr || playErr.name === 'NotAllowedError') {
+              bindUnlockOnce();
+            }
             emitState();
           });
         } else {
+          dk.unlocked = true;
+          isLoadingTrack = false;
           isPlaying = true;
-          if (!isMuted) rampGain(0.0001, 1.0, initFadeIn);
+          if (!isMuted) rampDeckGain(dk, 0.0001, 1.0, initFadeIn, false);
           startMonitor();
           emitState();
         }
       } catch (e) {
+        isLoadingTrack = false;
         isPlaying = false;
         bindUnlockOnce();
         emitState();
@@ -2867,18 +3182,18 @@ window.pgBindPlainEditable = function(el, opts) {
     var cachedInfo = window.pgItunes ? window.pgItunes.getCached(activeTrack.id) : null;
     var immediatePreview = knownPreview || (cachedInfo && cachedInfo.previewUrl ? cachedInfo.previewUrl : '');
     if (immediatePreview) {
-      startAudioWithSrc(immediatePreview, true, immediatePreview);
+      startAudioWithSrc(immediatePreview, true, immediatePreview, activeDeckIdx);
     } else if (window.pgItunes) {
       window.pgItunes.resolve(activeTrack.id).then(function(info) {
         if (myPlaySeq !== playSeq || !activeTrack || activePostId !== postId) return;
         if (info && info.previewUrl) {
-          startAudioWithSrc(info.previewUrl, true, info.previewUrl);
+          startAudioWithSrc(info.previewUrl, true, info.previewUrl, activeDeckIdx);
         } else {
-          startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '');
+          startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '', activeDeckIdx);
         }
       });
     } else {
-      startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '');
+      startAudioWithSrc('/api/itunes/stream/' + encodeURIComponent(activeTrack.id), false, '', activeDeckIdx);
     }
   }
 
@@ -2894,14 +3209,17 @@ window.pgBindPlainEditable = function(el, opts) {
 
   document.addEventListener('visibilitychange', function() {
     if (document.hidden && activeTrack) {
-      stop();
+      stop({ immediate: true });
     }
   });
-  window.addEventListener('pagehide', stop);
+  window.addEventListener('pagehide', function() {
+    stop({ immediate: true });
+  });
 
   window.pgPostMusic = {
     play: play,
     stop: stop,
+    prepareGesture: prepareGesture,
     muteInstant: muteInstant,
     unmuteInstant: unmuteInstant,
     toggleMute: function() {
@@ -4107,7 +4425,7 @@ ${renderShareSheetScript(0, t)}
             if (window.pgPostMusic && window.pgPostMusic.getState) {
               var st = window.pgPostMusic.getState();
               if (st && String(st.postId) === String(pid) && window.pgPostMusic.stop) {
-                window.pgPostMusic.stop();
+                window.pgPostMusic.stop({ immediate: true });
               }
             }
             var feedCard = document.querySelector('.feed-card[data-post-id="' + pid + '"]');
@@ -4880,7 +5198,7 @@ ${trustedScriptOpen()}
 
   function closeAllOverlaysImmediate() {
     if (window.pgPostMusic && window.pgPostMusic.stop) {
-      window.pgPostMusic.stop();
+      window.pgPostMusic.stop({ immediate: true });
     }
     if (window.__pgStopChooseMusicPreview) {
       try { window.__pgStopChooseMusicPreview(); } catch (e) {}
