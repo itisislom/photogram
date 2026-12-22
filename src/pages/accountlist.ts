@@ -127,12 +127,12 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
   var sheet = document.getElementById('accountSwitcherSheet');
   var panel = document.getElementById('accountSwitcherPanel');
   var header = document.getElementById('accountSwitcherHeader');
+  var grabber = document.getElementById('accountSwitcherGrabber');
   var closeBtn = document.getElementById('accountSwitcherCloseBtn');
   if (!sheet || !panel) return;
 
   var isBusy = false;
   var isDragging = false;
-  var movedBeyondTap = false;
   var dragStartY = 0;
   var currentY = 0;
   var lastY = 0;
@@ -142,7 +142,9 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
   var closeTimer = null;
 
   function canDrag() {
-    return window.innerWidth <= 600 && sheet.classList.contains('visible');
+    if (!panel || !sheet || !sheet.classList.contains('visible')) return false;
+    if (!grabber) return false;
+    return window.getComputedStyle(grabber).display !== 'none';
   }
 
   function closeSheet(fromDrag, fromPop) {
@@ -207,7 +209,6 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
       resetTimer = null;
     }
     isDragging = true;
-    movedBeyondTap = false;
     dragStartY = clientY - currentY;
     lastY = clientY;
     lastTime = performance.now();
@@ -220,7 +221,6 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
     if (!isDragging || !panel) return;
     var dy = clientY - dragStartY;
     if (dy < 0) dy = 0;
-    if (dy > 8) movedBeyondTap = true;
     var now = performance.now();
     var dt = now - lastTime;
     if (dt > 0) velocityY = (clientY - lastY) / dt;
@@ -239,14 +239,6 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
     var panelHeight = panel.offsetHeight || 320;
     var closeThreshold = Math.min(panelHeight * 0.25, 110);
     sheet.style.transition = '';
-    if (!movedBeyondTap) {
-      sheet.style.opacity = '';
-      panel.style.transition = '';
-      panel.style.transform = '';
-      currentY = 0;
-      closeSheet(false, false);
-      return;
-    }
     if (currentY > closeThreshold || (currentY > 36 && velocityY > 0.5)) {
       panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.24s ease';
       void panel.offsetHeight;
@@ -288,20 +280,23 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
     header.addEventListener('mousedown', function(e) {
       if (e.button !== 0) return;
       if (e.target && e.target.closest && e.target.closest('.comments-sheet-close-btn')) return;
-      if (!canDrag()) {
-        closeSheet(false, false);
-        return;
-      }
+      if (!canDrag()) return;
       e.preventDefault();
       startDrag(e.clientY);
     });
 
-    window.addEventListener('mousemove', function(e) {
+    var onWinMouseMove = function(e) {
       if (!isDragging) return;
       moveDrag(e.clientY);
-    });
-
+    };
+    window.addEventListener('mousemove', onWinMouseMove);
     window.addEventListener('mouseup', endDrag);
+    if (window.__pgRegisterCleanup) {
+      window.__pgRegisterCleanup(function() {
+        window.removeEventListener('mousemove', onWinMouseMove);
+        window.removeEventListener('mouseup', endDrag);
+      });
+    }
   }
 
   if (closeBtn) {
