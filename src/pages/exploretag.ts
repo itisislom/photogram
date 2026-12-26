@@ -72,7 +72,7 @@ export function exploreTagPage(
       if (window.history.length > 1) {
         try { window.history.back(); return; } catch (e) {}
       }
-      if (window.spaNavigate) window.spaNavigate('/explore');
+      if (window.pgNavBack) window.pgNavBack('/explore');
       else window.location.href = '/explore';
     });
   }
@@ -177,7 +177,7 @@ ${renderPostModalScript({ currentUserId: Number(_currentUser?.id || 0), intercep
       if (window.history.length > 1) {
         try { window.history.back(); return; } catch (e) {}
       }
-      if (window.spaNavigate) window.spaNavigate('/explore');
+      if (window.pgNavBack) window.pgNavBack('/explore');
       else window.location.href = '/explore';
     });
   }

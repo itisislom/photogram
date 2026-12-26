@@ -1,3 +1,4 @@
+import { renderIosEmojiScript } from './emoji';
 import { Translations, ru, renderLangScript, getSitePreviewMeta } from '../languages';
 import { SeoPageOptions, renderSeoHeadTags } from '../seo';
 import { renderLikeListHtml, renderLikeListScript } from './likelist';
@@ -43,7 +44,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261226-v95';
+export const APP_STYLE_VERSION = '20261226-v96';
 
 let activeCspNonce = '';
 
@@ -2235,6 +2236,7 @@ window.pgBindPlainEditable = function(el, opts) {
   var clipStart = 0;
   var clipEnd = 0;
   var isMuted = false;
+  var isHeld = false;
   var isPlaying = false;
   var isLoadingTrack = false;
   var fadeOutStarted = false;
@@ -2826,7 +2828,7 @@ window.pgBindPlainEditable = function(el, opts) {
       try { audioCtx.resume().catch(function() {}); } catch (e) {}
     }
     unlockIdleDecksSync();
-    if (activeTrack && audio && !isMuted && audio.paused && !isLoadingTrack && audio.getAttribute('src')) {
+    if (activeTrack && audio && !isMuted && !isHeld && audio.paused && !isLoadingTrack && audio.getAttribute('src')) {
       setGainImmediate(0.0001);
       audio.muted = false;
       try {
@@ -2853,7 +2855,7 @@ window.pgBindPlainEditable = function(el, opts) {
     var onGesture = function() {
       var needDeck = decks.some(function(dk) { return !dk.unlocked; });
       var needCtx = Boolean(audioCtx && audioCtx.state === 'suspended');
-      var needRetry = Boolean(activeTrack && audio && !isMuted && audio.paused && !isLoadingTrack && audio.getAttribute('src'));
+      var needRetry = Boolean(activeTrack && audio && !isMuted && !isHeld && audio.paused && !isLoadingTrack && audio.getAttribute('src'));
       if (needDeck || needCtx || needRetry || !audioCtx) {
         prepareGesture();
       }
@@ -2919,8 +2921,70 @@ window.pgBindPlainEditable = function(el, opts) {
     emitState();
   }
 
+  function hold() {
+    if (!activeTrack || isHeld) return;
+    isHeld = true;
+    unbindUnlock();
+    clearMonitor();
+    setGainImmediate(0);
+    if (audio && !audio.paused) {
+      try { audio.pause(); } catch (e) {}
+    }
+    isPlaying = false;
+    emitState();
+  }
+
+  function release() {
+    if (!activeTrack || !isHeld) return;
+    isHeld = false;
+    if (!audio || !audio.getAttribute('src')) {
+      emitState();
+      return;
+    }
+    ensureAudioGraph();
+    if (audioCtx && audioCtx.state === 'suspended') {
+      try { audioCtx.resume().catch(function() {}); } catch (e) {}
+    }
+    var mySeq = playSeq;
+    fadeOutStarted = false;
+    audio.muted = isMuted;
+    if (audio.ended || (clipEnd > clipStart + 1 && (audio.currentTime || 0) >= clipEnd)) {
+      try { audio.currentTime = clipStart; } catch (e) {}
+    }
+    var onResumed = function() {
+      if (mySeq !== playSeq || !activeTrack) return;
+      if (isHeld) {
+        try { audio.pause(); } catch (e) {}
+        return;
+      }
+      var actDk = decks[activeDeckIdx];
+      if (actDk) actDk.unlocked = true;
+      isLoadingTrack = false;
+      isPlaying = true;
+      if (!isMuted) rampGain(0.0001, 1.0, 0.18);
+      startMonitor();
+      emitState();
+    };
+    try {
+      var p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(onResumed).catch(function(e) {
+          if (e && e.name === 'NotAllowedError' && mySeq === playSeq && !isHeld) bindUnlockOnce();
+        });
+      } else {
+        onResumed();
+      }
+    } catch (e) {}
+  }
+
   function unmuteInstant() {
     if (!activeTrack || !audio) return;
+    if (isHeld) {
+      isMuted = false;
+      audio.muted = false;
+      emitState();
+      return;
+    }
     ensureAudioGraph();
     if (audioCtx && audioCtx.state === 'suspended') {
       try { audioCtx.resume().catch(function() {}); } catch (e) {}
@@ -2957,6 +3021,7 @@ window.pgBindPlainEditable = function(el, opts) {
     unbindUnlock();
     clearMonitor();
     playSeq++;
+    isHeld = false;
     isLoadingTrack = false;
     activeTrack = null;
     activePostId = '';
@@ -3043,6 +3108,7 @@ window.pgBindPlainEditable = function(el, opts) {
     };
     activePostId = postId;
     isMuted = Boolean(opts.startMuted);
+    isHeld = false;
     isLoadingTrack = true;
     fadeOutStarted = false;
     var initSpan = clipEnd > clipStart + 1 ? (clipEnd - clipStart) : 30;
@@ -3082,6 +3148,10 @@ window.pgBindPlainEditable = function(el, opts) {
       }
       dkAudio.muted = isMuted;
       setDeckGainImmediate(dk, isMuted ? 0 : 0.0001);
+      if (isHeld) {
+        isLoadingTrack = false;
+        return;
+      }
 
       var onSrcError = function() {
         dkAudio.removeEventListener('error', onSrcError);
@@ -3115,6 +3185,10 @@ window.pgBindPlainEditable = function(el, opts) {
               return;
             }
             isLoadingTrack = false;
+            if (isHeld) {
+              try { dkAudio.pause(); } catch (he) {}
+              return;
+            }
             if (clipStart > 0 && Math.abs((dkAudio.currentTime || 0) - clipStart) > 0.35) {
               try { dkAudio.currentTime = clipStart; } catch (se) {}
             }
@@ -3222,6 +3296,8 @@ window.pgBindPlainEditable = function(el, opts) {
     prepareGesture: prepareGesture,
     muteInstant: muteInstant,
     unmuteInstant: unmuteInstant,
+    hold: hold,
+    release: release,
     toggleMute: function() {
       if (!activeTrack) return;
       if (isMuted || !isPlaying) unmuteInstant();
@@ -3236,6 +3312,8 @@ window.pgBindPlainEditable = function(el, opts) {
         clipEnd: clipEnd,
         muted: isMuted,
         playing: isPlaying,
+        held: isHeld,
+        currentTime: audio ? Number(audio.currentTime || 0) : 0,
         gain: getCurrentGain()
       };
     },
@@ -5023,6 +5101,8 @@ ${trustedScriptOpen()}
 ${trustedScriptOpen('type="text/plain" id="appPageScript" data-initial-page-script="true" data-page-script="true"')}(function(){var s=document.getElementById('appMainStyles');if(!s||s.getAttribute('data-app-v')!=='${APP_STYLE_VERSION}'){var k='pg_css_reload_${APP_STYLE_VERSION}';try{if(sessionStorage.getItem(k)!=='1'){sessionStorage.setItem(k,'1');window.location.reload();return;}}catch(e){window.location.reload();return;}}})();
 ${script || ''}</script>
 
+${trustedScriptOpen()}${renderIosEmojiScript()}</script>
+
 ${trustedScriptOpen()}
 (function() {
   var pgScriptNonce = (document.currentScript && document.currentScript.nonce) ? document.currentScript.nonce : '';
@@ -5048,6 +5128,88 @@ ${trustedScriptOpen()}
   var STALE_REVALIDATE_MS = 12000;
   var navAnimTimer = null;
   var bgRevalidateCooldown = new Map();
+
+  var origPushState = history.pushState.bind(history);
+  var origReplaceState = history.replaceState.bind(history);
+  var navState0 = (history.state && typeof history.state === 'object') ? history.state : {};
+  var navIdx = Number.isInteger(navState0.pgNavIdx) ? navState0.pgNavIdx : 0;
+  var navKindHere = typeof navState0.pgNavKind === 'string' ? navState0.pgNavKind : 'tab';
+  var navUrls = {};
+  var ownProfilePath = '';
+
+  function currentNavUrl() {
+    return window.location.pathname + window.location.search;
+  }
+
+  function stampNavState(state, idx, kind) {
+    return Object.assign({}, (state && typeof state === 'object') ? state : {}, { pgNavIdx: idx, pgNavKind: kind });
+  }
+
+  history.pushState = function(state, title, url) {
+    var kind = (state && typeof state === 'object' && typeof state.pgNavKind === 'string') ? state.pgNavKind : 'tab';
+    origPushState(stampNavState(state, navIdx + 1, kind), title, url);
+    navIdx++;
+    navKindHere = kind;
+    navUrls[navIdx] = currentNavUrl();
+    delete navUrls[navIdx + 1];
+  };
+
+  history.replaceState = function(state, title, url) {
+    origReplaceState(stampNavState(state, navIdx, navKindHere), title, url);
+    navUrls[navIdx] = currentNavUrl();
+  };
+
+  try {
+    history.replaceState(history.state, '', currentNavUrl() + window.location.hash);
+  } catch (e) {}
+
+  function invertNavKind(kind) {
+    return kind === 'push' ? 'pop' : (kind === 'pop' ? 'push' : 'tab');
+  }
+
+  function trackPopEntry() {
+    var st = (history.state && typeof history.state === 'object') ? history.state : {};
+    var known = Number.isInteger(st.pgNavIdx);
+    var nextIdx = known ? st.pgNavIdx : Math.max(0, navIdx - 1);
+    var nextKind = typeof st.pgNavKind === 'string' ? st.pgNavKind : 'tab';
+    var kind = nextIdx > navIdx ? nextKind : invertNavKind(navKindHere);
+    navIdx = nextIdx;
+    navKindHere = nextKind;
+    navUrls[navIdx] = currentNavUrl();
+    return kind;
+  }
+
+  function normalizeNavUrl(href) {
+    try {
+      var u = new URL(href, window.location.href);
+      if (u.origin !== window.location.origin) return '';
+      var path = u.pathname;
+      if (path === '/profile' && ownProfilePath) path = ownProfilePath;
+      return path.toLowerCase() + u.search;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  window.__pgIsPrevEntry = function(href) {
+    var prev = navUrls[navIdx - 1];
+    return Boolean(prev && normalizeNavUrl(prev) === normalizeNavUrl(href));
+  };
+
+  window.pgNavBack = function(href) {
+    if (window.__pgIsPrevEntry(href)) {
+      history.back();
+      return;
+    }
+    return spaNavigate(href, true, false, null, 'pop');
+  };
+
+  window.__pgSlideView = function(el, kind) {
+    if (!el || (kind !== 'push' && kind !== 'pop')) return;
+    el.classList.remove('pg-view-push', 'pg-view-pop');
+    void el.offsetWidth;
+    el.classList.add(kind === 'push' ? 'pg-view-push' : 'pg-view-pop');
+  };
 
   if ('scrollRestoration' in history) {
     try { history.scrollRestoration = 'manual'; } catch (e) {}
@@ -5426,7 +5588,32 @@ ${trustedScriptOpen()}
   }
 
   function isMainTabPath(p) {
-    return p === '/feed' || p === '/explore' || p === '/messages' || p === '/profile';
+    return p === '/feed' || p === '/explore' || p === '/messages' || p === '/profile' || Boolean(ownProfilePath && String(p).toLowerCase() === ownProfilePath.toLowerCase());
+  }
+
+  function rememberOwnProfile(path, activeHref) {
+    if (activeHref === '/profile' && /^\\/u\\/[^\\/]+$/.test(path)) ownProfilePath = path;
+  }
+
+  function resolveNavKind(fromPath, toPath) {
+    if (isMainTabPath(toPath)) return isMainTabPath(fromPath) ? 'tab' : 'pop';
+    return 'push';
+  }
+
+  function settleNavAnim() {
+    var docEl = document.documentElement;
+    var kind = docEl.getAttribute('data-nav-kind');
+    if (kind !== 'push' && kind !== 'pop') return;
+    requestAnimationFrame(function() {
+      requestAnimationFrame(function() {
+        if (docEl.getAttribute('data-nav-kind') !== kind) return;
+        if (navAnimTimer) clearTimeout(navAnimTimer);
+        navAnimTimer = setTimeout(function() {
+          navAnimTimer = null;
+          docEl.setAttribute('data-nav-kind', 'tab');
+        }, 260);
+      });
+    });
   }
 
   function applyNavKindAttr(kind) {
@@ -5445,7 +5632,7 @@ ${trustedScriptOpen()}
         if (docEl.getAttribute('data-nav-kind') === kind) {
           docEl.setAttribute('data-nav-kind', 'tab');
         }
-      }, 260);
+      }, 1500);
     } else {
       docEl.setAttribute('data-nav-kind', 'tab');
     }
@@ -5607,15 +5794,20 @@ ${trustedScriptOpen()}
     if (!root) return false;
     closeAllOverlaysImmediate();
     document.title = parsed.title || document.title;
+    var parsedActive = /<a[^>]*class="[^"]*bottom-nav-item[^"]*\\bactive\\b[^"]*"[^>]*>/.exec(parsed.html || '');
+    var parsedActiveHref = parsedActive ? (/href="([^"]*)"/.exec(parsedActive[0]) || [])[1] : '';
+    var nextPath = parsed.finalPathname || window.location.pathname;
+    rememberOwnProfile(nextPath, parsedActiveHref);
+    navKind = navKind || resolveNavKind(String(navUrls[navIdx] || lastSpaPath).split('?')[0], nextPath);
     if (pushHistory) {
-      history.pushState({ spa: true, pgNavKey: makeNavKey() }, '', parsed.finalUrl);
+      history.pushState({ spa: true, pgNavKey: makeNavKey(), pgNavKind: navKind }, '', parsed.finalUrl);
       window.__pgPrevSpaUrl = prevSpaUrl || '';
     } else {
       window.__pgPrevSpaUrl = '';
     }
     lastSpaPath = parsed.finalPathname || window.location.pathname;
     lastSpaSearch = typeof parsed.finalSearch === 'string' ? parsed.finalSearch : window.location.search;
-    applyNavKindAttr(navKind || 'tab');
+    applyNavKindAttr(navKind);
     var liveNav = root.querySelector('.bottom-nav');
     if (liveNav) {
       var tmpRoot = document.createElement('div');
@@ -5663,6 +5855,7 @@ ${trustedScriptOpen()}
     }
     window.__pgPendingRestore = null;
     window.__pgRestoreHandled = false;
+    settleNavAnim();
 
     if (window.syncThemeButtons) window.syncThemeButtons();
     if (window.syncLangButtons) window.syncLangButtons();
@@ -5696,7 +5889,6 @@ ${trustedScriptOpen()}
 
     var mySeq = ++navSeq;
     var prevSpaUrl = window.location.pathname + window.location.search;
-    var resolvedNavKind = navKindOverride || (isMainTabPath(targetUrl.pathname) ? 'tab' : 'push');
     if (pushHistory) {
       captureCurrentNavSnapshot();
     }
@@ -5733,7 +5925,7 @@ ${trustedScriptOpen()}
       if (cached) {
         if (mySeq !== navSeq) return;
         revalidateCacheEntryInBg(targetUrl, reqKey, cached);
-        commitParsedPage(cached, pushHistory, prevSpaUrl, restoreSnap || null, resolvedNavKind);
+        commitParsedPage(cached, pushHistory, prevSpaUrl, restoreSnap || null, navKindOverride);
         return;
       }
     }
@@ -5753,7 +5945,7 @@ ${trustedScriptOpen()}
         window.location.href = (result && result.redirect) || targetUrl.href;
         return;
       }
-      if (!commitParsedPage(result.parsed, pushHistory, prevSpaUrl, restoreSnap || null, resolvedNavKind)) {
+      if (!commitParsedPage(result.parsed, pushHistory, prevSpaUrl, restoreSnap || null, navKindOverride)) {
         window.location.href = targetUrl.href;
       }
     } catch (err) {
@@ -5998,15 +6190,21 @@ ${trustedScriptOpen()}
         if (window.scrollY > 40) {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         } else {
-          spaNavigate(url.href, false, true);
+          spaNavigate(url.href, false, true, null, 'tab');
         }
       }
+      return;
+    }
+    if (link.matches('[class*="back-btn"], [class*="back-link"]')) {
+      window.pgNavBack(url.href);
       return;
     }
     spaNavigate(url.href, true, false);
   });
 
-  origWinAdd('popstate', function() {
+  origWinAdd('popstate', function(ev) {
+    var popKind = trackPopEntry();
+    if (ev && ev.hasUAVisualTransition) popKind = 'tab';
     if (ignorePopCount > 0) {
       ignorePopCount--;
       return;
@@ -6030,7 +6228,6 @@ ${trustedScriptOpen()}
     }
     var popKey = (history.state && typeof history.state === 'object' && typeof history.state.pgNavKey === 'string') ? history.state.pgNavKey : '';
     var popSnap = popKey ? (navSnapshots.get(popKey) || null) : null;
-    var popKind = (isMainTabPath(window.location.pathname) && isMainTabPath(lastSpaPath)) ? 'tab' : 'pop';
     overlayStack = [];
     closeAllOverlaysImmediate();
     spaNavigate(window.location.href, false, false, popSnap, popKind);
@@ -6044,6 +6241,9 @@ ${trustedScriptOpen()}
       closeAllOverlaysImmediate();
     }
   });
+
+  var initialNavActive = document.querySelector('.bottom-nav-item.active');
+  rememberOwnProfile(window.location.pathname, initialNavActive ? (initialNavActive.getAttribute('href') || '') : '');
 
   var initialScript = document.querySelector('script[data-initial-page-script="true"]');
   if (initialScript) {

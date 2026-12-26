@@ -19,6 +19,7 @@ export interface Env {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_BOT_USERNAME?: string;
   PASSWORD_PEPPER?: string;
+  IOS_EMOJI?: string;
 }
 
 export interface User {

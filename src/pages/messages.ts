@@ -7636,7 +7636,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     var isMobileSlide = window.innerWidth <= 768 && dmShellEl && dmShellEl.classList.contains('has-active-chat');
     if (pushHist) {
       try {
-        history.pushState({ spa: true, dmInPlace: true }, '', '/messages');
+        history.pushState({ spa: true, dmInPlace: true, pgNavKind: 'pop' }, '', '/messages');
       } catch (e) {}
     }
     if (convListEl) {
@@ -7761,7 +7761,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     var nextPath = '/messages/' + encodeURIComponent(partner.username);
     if (pushHist) {
       try {
-        history.pushState({ spa: true, dmInPlace: true }, '', nextPath);
+        history.pushState({ spa: true, dmInPlace: true, pgNavKind: 'push' }, '', nextPath);
       } catch (e) {}
     }
 
@@ -8031,7 +8031,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
-      closeConversationToList(true);
+      if (window.__pgIsPrevEntry && window.__pgIsPrevEntry('/messages')) window.history.back();
+      else closeConversationToList(true);
     });
   }
 

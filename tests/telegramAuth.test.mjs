@@ -1703,7 +1703,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261226-v95', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261226-v96', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1711,6 +1711,7 @@ try {
   assert.ok(
     stylesCssText.includes('html[data-nav-kind="tab"]')
       && stylesCssText.includes('pgNavPushIn')
+      && /\.pg-view-pop \{[^}]*pgNavPopIn[^}]*!important/.test(stylesCssText)
       && !stylesCssText.includes('html[data-nav-kind="push"] #appPageRoot {')
       && !stylesCssText.includes('html[data-nav-kind="pop"] #appPageRoot {')
       && stylesCssText.includes('html[data-nav-kind="push"] #appPageRoot > .app-layout > :not(.bottom-nav)')
@@ -1729,7 +1730,7 @@ try {
       && stylesCssText.includes('.story-share-btn')
       && stylesCssText.includes('z-index: 22200;')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
-    '/app.css must include v95 navigation, hover-only Explore badge without image scale, story age/iTunes source styles, Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
+    '/app.css must include v96 navigation, hover-only Explore badge without image scale, story age/iTunes source styles, Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1743,7 +1744,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261226-v95"')
+    feedMusicHtml.includes('data-app-v="20261226-v96"')
       && feedMusicHtml.includes("p === '/messages'")
       && feedMusicHtml.includes('function isMainTabPath(')
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')

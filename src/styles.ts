@@ -56,7 +56,7 @@ html {
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
   background: var(--bg-primary);
   color: var(--text-primary);
   line-height: 1.5;
@@ -1707,7 +1707,7 @@ body {
 
 @keyframes pgNavPopIn {
   from {
-    transform: translate3d(-8%, 0, 0);
+    transform: translate3d(-14%, 0, 0);
   }
   to {
     transform: translate3d(0, 0, 0);
@@ -1737,6 +1737,29 @@ html[data-nav-kind="pop"] #appPageRoot > .app-layout > :not(.bottom-nav):not(.mo
 html[data-nav-kind="pop"] #appPageRoot > :not(.app-layout):not(.bottom-nav):not(.publishmenu-screen):not(.publishstories-screen):not(.modal-backdrop):not(.pics-modal):not(script):not(style) {
   animation: pgNavPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both !important;
   will-change: transform;
+}
+
+.pg-emoji.is-ready {
+  display: inline-block;
+  width: 1.22em;
+  height: 1.22em;
+  line-height: 1.22em;
+  overflow: hidden;
+  vertical-align: -0.24em;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+}
+
+.pg-view-push {
+  animation: pgNavPushIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.pg-view-pop {
+  animation: pgNavPopIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
 html[data-nav-kind="push"] .bottom-nav,

@@ -147,8 +147,8 @@ ${renderBottomNav(isAdminEditingOther ? 'feed' : 'profile', t)}`;
     backBtn.addEventListener('click', function(e) {
       e.preventDefault();
       var href = this.getAttribute('href') || ('/u/' + encodeURIComponent(${safeJsonForScript(user.username)}));
-      if (window.spaNavigate) {
-        window.spaNavigate(href);
+      if (window.pgNavBack) {
+        window.pgNavBack(href);
       } else {
         window.location.href = href;
       }

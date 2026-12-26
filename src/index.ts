@@ -1,3 +1,4 @@
+import { handleIosEmoji } from './functions/emoji';
 import { Env, User } from './types';
 import { getStyles } from './styles';
 import { handleLogin, handleRegister, handleLogout, handleChangePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
@@ -1061,6 +1062,10 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
     if (pathname.startsWith('/api/itunes/stream/') && method === 'GET') {
       const trackId = pathname.slice('/api/itunes/stream/'.length).replace(/\/+$/, '');
       return handleItunesStream(request, env, trackId);
+    }
+
+    if (pathname.startsWith('/emoji/ios/') && method === 'GET') {
+      return handleIosEmoji(env, pathname.slice('/emoji/ios/'.length), url.origin, ctx);
     }
 
     if (pathname.startsWith('/api/itunes/cover/') && method === 'GET') {

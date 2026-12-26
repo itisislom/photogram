@@ -24,6 +24,9 @@ const MAX_TELEMETRY_DEDUPE_ENTRIES = 4000;
 const TTL_TELEMETRY_DEDUPE_MS = 10 * 60 * 1000;
 const TELEMETRY_EVENT_ID_RE = /^[A-Za-z0-9_-]{6,48}$/;
 const TTL_PERSONAL_MS = 5 * 60 * 1000;
+const FEED_CACHE_PREFIX = 'feed:v3:u:';
+const EXPLORE_CACHE_PREFIX = 'explore:v5:all:u:';
+const RECUSERS_CACHE_PREFIX = 'recusers:v2:u:';
 const TTL_POPULAR_MS = 7 * 60 * 1000;
 const TTL_TAGS_MS = 15 * 60 * 1000;
 const TTL_SIMILAR_MS = 15 * 60 * 1000;
@@ -155,12 +158,12 @@ export async function invalidateRecommendationCaches(opts?: { userId?: number; p
   const keysToDrop: string[] = [];
   if (opts?.userId && opts.userId > 0) {
     const uid = opts.userId;
-    keysToDrop.push(`feed:v2:u:${uid}`, `explore:v2:all:u:${uid}`, `recusers:u:${uid}`);
+    keysToDrop.push(`${FEED_CACHE_PREFIX}${uid}`, `${EXPLORE_CACHE_PREFIX}${uid}`, `${RECUSERS_CACHE_PREFIX}${uid}`);
   }
   if (opts?.postChanged) {
     keysToDrop.push('explore:v2:popular', 'explore:tags:10');
     for (const k of memCache.keys()) {
-      if (k.startsWith('explore:v2:tag:') || k.startsWith('feed:v2:u:') || k.startsWith('explore:v2:all:u:')) {
+      if (k.startsWith('explore:v2:tag:') || k.startsWith(FEED_CACHE_PREFIX) || k.startsWith(EXPLORE_CACHE_PREFIX)) {
         keysToDrop.push(k);
       }
     }
@@ -561,6 +564,7 @@ interface RawCandidatePost {
   comments_count: number;
   is_liked: boolean | number;
   total_impressions: number;
+  held_views?: number;
   recent_impressions: number;
   recent_opened: number;
   recent_skips: number;
@@ -582,7 +586,26 @@ interface ScoredCandidate {
   isFreshExplore: boolean;
 }
 
-function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCandidate[] {
+export function compressSignal(value: number, knee: number = 12): number {
+  return value > 0 ? knee * Math.log1p(value / knee) : value;
+}
+
+export function engagementMultiplier(heldViews: number, totalViews: number): number {
+  const views = Math.max(0, totalViews);
+  const held = Math.max(0, Math.min(views, heldViews));
+  return 0.7 + 0.6 * ((held + 4) / (views + 8));
+}
+
+export function repeatPenalty(opts: { liked: boolean; opened: number; impressions: number; skips: number }): number {
+  if (opts.liked) return 0.55;
+  if (opts.skips > 0 && opts.opened === 0) return Math.max(0.2, 0.45 * Math.pow(0.8, opts.skips - 1));
+  if (opts.opened > 0 || opts.impressions > 0) {
+    return Math.max(0.4, 0.78 * Math.pow(0.9, Math.max(0, opts.impressions - 1)));
+  }
+  return 1;
+}
+
+export function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCandidate[] {
   return rows.map(row => {
     const likes = Number(row.likes_count) || 0;
     const comments = Number(row.comments_count) || 0;
@@ -590,8 +613,9 @@ function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCand
     const recentImpressions = Number(row.recent_impressions) || 0;
     const recentOpened = Number(row.recent_opened) || 0;
     const recentSkips = Number(row.recent_skips) || 0;
-    const authorAffinity = Number(row.author_affinity) || 0;
-    const tagScore = Number(row.tag_score) || 0;
+    const authorAffinity = compressSignal(Number(row.author_affinity) || 0);
+    const tagScore = compressSignal(Number(row.tag_score) || 0);
+    const engagement = engagementMultiplier(Number(row.held_views) || 0, totalImpressions);
     const collabScore = Number(row.collab_score) || 0;
     const likedAuthorCnt = Math.min(20, Number(row.liked_author_cnt) || 0);
     const likedTagMatches = Math.min(12, Number(row.liked_tag_matches) || 0);
@@ -605,14 +629,7 @@ function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCand
     const personalGravity = Math.max(0.42, 1.0 / (1.0 + Math.pow(ageHours / 168.0, 0.65)));
     const verifiedTieBreaker = isVerified ? 1.05 : 1.0;
 
-    let seenPenalty = 1.0;
-    if (recentSkips > 0 && !isLiked && recentOpened === 0) {
-      seenPenalty = 0.45;
-    } else if (isLiked) {
-      seenPenalty = 0.92;
-    } else if (recentOpened > 0 || recentImpressions > 0) {
-      seenPenalty = 0.78;
-    }
+    const seenPenalty = repeatPenalty({ liked: isLiked, opened: recentOpened, impressions: recentImpressions, skips: recentSkips });
 
     const popularityScore = likes * 1.4 + Math.log1p(likes) * 4.5 + comments * 1.8;
     const quality = popularityScore + bayesianRate * 18.0;
@@ -623,11 +640,11 @@ function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCand
       viewerId > 0 &&
       (likedAuthorCnt > 0 || likedTagMatches > 0 || musicLikeMatch > 0 || Math.abs(authorAffinity) > 0.05 || Math.abs(tagScore) > 0.05 || collabScore > 0.05);
 
-    const personalScore = Math.max(0.01, (personalSignal + popularityScore * 0.85 + bayesianRate * 12.0 + 1.5)) * personalGravity * seenPenalty * verifiedTieBreaker;
-    const trendingScore = (quality + velocity + 0.5) * trendingGravity * seenPenalty * verifiedTieBreaker;
+    const personalScore = Math.max(0.01, (personalSignal + popularityScore * 0.85 + bayesianRate * 12.0 + 1.5)) * personalGravity * seenPenalty * engagement * verifiedTieBreaker;
+    const trendingScore = (quality + velocity + 0.5) * trendingGravity * seenPenalty * engagement * verifiedTieBreaker;
     const isFreshExplore = ageHours < 48.0 && totalImpressions < 25;
     const explorationScore = isFreshExplore
-      ? ((25.0 / (totalImpressions + 3.0)) + bayesianRate * 12.0 + (48.0 - ageHours) * 0.15) * seenPenalty * verifiedTieBreaker
+      ? ((25.0 / (totalImpressions + 3.0)) + bayesianRate * 12.0 + (48.0 - ageHours) * 0.15) * seenPenalty * engagement * verifiedTieBreaker
       : ((1.0 / (totalImpressions + 5.0)) * (recentImpressions === 0 ? 3.5 : 0.4) + bayesianRate * 4.0) * seenPenalty * verifiedTieBreaker;
 
     return {
@@ -641,7 +658,7 @@ function scoreCandidates(rows: RawCandidatePost[], viewerId: number): ScoredCand
   });
 }
 
-function interleaveNoConsecutiveAuthors<T extends { user_id: number }>(items: T[]): T[] {
+export function interleaveNoConsecutiveAuthors<T extends { user_id: number }>(items: T[]): T[] {
   if (items.length <= 2) return items;
   const remaining = items.slice();
   const result: T[] = [];
@@ -911,10 +928,11 @@ async function fetchScoredCandidates(
       GROUP BY c.post_id
     ),
     post_impressions AS (
-      SELECT ui.post_id, COUNT(*)::int AS total_impressions
+      SELECT ui.post_id, COUNT(*)::int AS total_impressions,
+             SUM(CASE WHEN ui.dwell_ms >= 3000 OR ui.opened > 0 THEN 1 ELSE 0 END)::int AS held_views
       FROM user_interactions ui
       JOIN candidate_posts cp ON cp.id = ui.post_id
-      WHERE ui.impressions > 0
+      WHERE ui.impressions > 0 AND ui.user_id != cp.user_id
       GROUP BY ui.post_id
     ),
     tag_scores AS (
@@ -931,6 +949,7 @@ async function fetchScoredCandidates(
            COALESCE(pc.comments_count, 0) AS comments_count,
            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = cp.id AND l.user_id = ?1) AS is_liked,
            COALESCE(pi.total_impressions, 0) AS total_impressions,
+           COALESCE(pi.held_views, 0) AS held_views,
            COALESCE(CASE WHEN ui.last_seen_at >= NOW() - INTERVAL '14 days' THEN ui.impressions ELSE 0 END, 0) AS recent_impressions,
            COALESCE(CASE WHEN ui.last_seen_at >= NOW() - INTERVAL '14 days' THEN ui.opened ELSE 0 END, 0) AS recent_opened,
            COALESCE(CASE WHEN ui.last_seen_at >= NOW() - INTERVAL '14 days' THEN ui.skips ELSE 0 END, 0) AS recent_skips,
@@ -1031,7 +1050,7 @@ async function sliceRankedWithArchive(
 }
 
 async function computeFeedRankedIds(env: Env, viewerId: number): Promise<FeedRankCacheValue> {
-  const cacheKey = `feed:v2:u:${viewerId}`;
+  const cacheKey = `${FEED_CACHE_PREFIX}${viewerId}`;
   const cached = await recCacheGet<FeedRankCacheValue>(cacheKey);
   if (cached) return cached;
 
@@ -1048,10 +1067,10 @@ async function computeFeedRankedIds(env: Env, viewerId: number): Promise<FeedRan
          ORDER BY p.created_at DESC
          LIMIT 200
        )
-       SELECT cf.id,
+       SELECT cf.id, cf.user_id,
               COALESCE(CASE WHEN ui.last_seen_at >= NOW() - INTERVAL '14 days' THEN ui.impressions ELSE 0 END, 0) AS recent_impressions,
               (
-                COALESCE(ua.affinity_score / (1.0 + GREATEST(0.0, EXTRACT(EPOCH FROM (NOW() - ua.updated_at)) / 86400.0) / 14.0), 0.0) * 1.6 +
+                LEAST(25.0, COALESCE(ua.affinity_score / (1.0 + GREATEST(0.0, EXTRACT(EPOCH FROM (NOW() - ua.updated_at)) / 86400.0) / 14.0), 0.0)) * 1.6 +
                 (CASE WHEN COALESCE(CASE WHEN ui.last_seen_at >= NOW() - INTERVAL '14 days' THEN ui.impressions ELSE 0 END, 0) = 0 THEN 22.0 ELSE 0.0 END) +
                 (CASE WHEN u.is_verified = 1 THEN 0.15 ELSE 0.0 END) -
                 (GREATEST(0.0, EXTRACT(EPOCH FROM (NOW() - cf.created_at)) / 3600.0) * 0.75)
@@ -1066,11 +1085,16 @@ async function computeFeedRankedIds(env: Env, viewerId: number): Promise<FeedRan
          sort_rank DESC,
          cf.created_at DESC
        LIMIT 80`
-    ).bind(viewerId).all<{ id: number; recent_impressions: number }>();
+    ).bind(viewerId).all<{ id: number; user_id: number; recent_impressions: number }>();
 
     if (followedRows.results) {
-      unseenFollowedCount = followedRows.results.filter(p => Number(p.recent_impressions) === 0).length;
-      followedIds = followedRows.results.map(p => Number(p.id)).filter(id => id > 0);
+      const rows = followedRows.results.map(p => ({ id: Number(p.id), user_id: Number(p.user_id), seen: Number(p.recent_impressions) > 0 }));
+      const unseen = rows.filter(p => !p.seen);
+      unseenFollowedCount = unseen.length;
+      followedIds = [
+        ...interleaveNoConsecutiveAuthors(unseen),
+        ...interleaveNoConsecutiveAuthors(rows.filter(p => p.seen)),
+      ].map(p => p.id).filter(id => id > 0);
     }
   } catch { }
 
@@ -1170,7 +1194,7 @@ export async function getPersonalizedExplore(
 
   try {
     if (cleanFilter === 'all') {
-      const cacheKey = `explore:v4:all:u:${viewerId}`;
+      const cacheKey = `${EXPLORE_CACHE_PREFIX}${viewerId}`;
       let ranked = await recCacheGet<RankedListCacheValue>(cacheKey);
       if (!ranked) {
         const rawCandidates = await fetchScoredCandidates(env, viewerId, false);
@@ -1532,7 +1556,7 @@ export async function getRelatedPosts(env: Env, postId: number, viewerId: number
 export async function getRecommendedUsers(env: Env, viewerId: number, limit: number = 8): Promise<ExploreUser[]> {
   try {
     const safeLimit = Math.max(1, Math.min(20, Number(limit) || 8));
-    const cacheKey = `recusers:u:${viewerId}`;
+    const cacheKey = `${RECUSERS_CACHE_PREFIX}${viewerId}`;
     let rankedIds = await recCacheGet<number[]>(cacheKey);
     if (!rankedIds) {
       const rows = await env.DB.prepare(
@@ -1563,6 +1587,16 @@ export async function getRecommendedUsers(env: Env, viewerId: number, limit: num
            WHERE created_at >= NOW() - INTERVAL '72 hours'
            GROUP BY user_id
          ),
+         follows_me AS (
+           SELECT follower_id AS uid FROM follows WHERE following_id = ?1
+         ),
+         recent_chats AS (
+           SELECT CASE WHEN user1_id = ?1 THEN user2_id ELSE user1_id END AS uid
+           FROM conversations
+           WHERE (user1_id = ?1 OR user2_id = ?1)
+             AND request_status = 'accepted' AND last_message_id IS NOT NULL
+             AND last_message_at >= NOW() - INTERVAL '60 days'
+         ),
          candidate_users AS (
            SELECT u.id,
                   (
@@ -1570,7 +1604,10 @@ export async function getRecommendedUsers(env: Env, viewerId: number, limit: num
                     COALESCE(ua.affinity_score / (1.0 + GREATEST(0.0, EXTRACT(EPOCH FROM (NOW() - ua.updated_at)) / 86400.0) / 14.0), 0.0) * 3.0 +
                     COALESCE(atm.tag_match, 0.0) * 1.5 +
                     COALESCE(fc.cnt, 0) * 0.4 +
-                    COALESCE(rp.cnt, 0) * 3.0 +
+                    LEAST(COALESCE(rp.cnt, 0), 4) * 3.0 +
+                    (CASE WHEN fm.uid IS NOT NULL THEN 9.0 ELSE 0.0 END) +
+                    (CASE WHEN rc.uid IS NOT NULL THEN 7.0 ELSE 0.0 END) -
+                    (CASE WHEN COALESCE(u.avatar_key, '') = '' AND NOT EXISTS(SELECT 1 FROM posts ep WHERE ep.user_id = u.id) THEN 8.0 ELSE 0.0 END) +
                     (CASE WHEN u.is_verified = 1 THEN 0.15 ELSE 0.0 END)
                   ) AS rec_score
            FROM users u
@@ -1578,6 +1615,8 @@ export async function getRecommendedUsers(env: Env, viewerId: number, limit: num
            LEFT JOIN author_tag_match atm ON atm.uid = u.id
            LEFT JOIN follower_counts fc ON fc.uid = u.id
            LEFT JOIN recent_posts rp ON rp.uid = u.id
+           LEFT JOIN follows_me fm ON fm.uid = u.id
+           LEFT JOIN recent_chats rc ON rc.uid = u.id
            LEFT JOIN user_affinity ua ON ua.user_id = ?1 AND ua.author_id = u.id
            WHERE u.id != ?1
              AND NOT EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ?1 AND f.following_id = u.id)

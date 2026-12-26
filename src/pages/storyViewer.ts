@@ -600,8 +600,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     elapsedMs += Math.max(0, performance.now() - startedAt);
     stopTicker();
     var item = stories[activeIdx];
-    if (item && item.music && item.music.id && window.pgPostMusic && window.pgPostMusic.muteInstant) {
-      try { window.pgPostMusic.muteInstant(); } catch (e) {}
+    if (item && item.music && item.music.id && window.pgPostMusic && window.pgPostMusic.hold) {
+      try { window.pgPostMusic.hold(); } catch (e) {}
     }
   }
 
@@ -611,8 +611,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     startedAt = performance.now();
     rafId = requestAnimationFrame(tick);
     var item = stories[activeIdx];
-    if (item && item.music && item.music.id && !storyUserMuted && window.pgPostMusic && window.pgPostMusic.unmuteInstant) {
-      try { window.pgPostMusic.unmuteInstant(); } catch (e) {}
+    if (item && item.music && item.music.id && window.pgPostMusic && window.pgPostMusic.release) {
+      try { window.pgPostMusic.release(); } catch (e) {}
     }
   }
 
