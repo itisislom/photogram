@@ -65,7 +65,7 @@ export function renderLikeListScript(t: Translations = ru): string {
 
   function syncBodyScroll() {
     var selfOpen = Boolean(sheet && sheet.classList.contains('visible'));
-    var hasOpen = selfOpen || Boolean(document.querySelector('.modal-backdrop.visible, .comments-sheet-backdrop.visible, .share-sheet-backdrop.visible'));
+    var hasOpen = selfOpen || Boolean(document.querySelector('.modal-backdrop.visible, .pics-modal.visible, .comments-sheet-backdrop.visible, .share-sheet-backdrop.visible, .story-viewer-backdrop.visible'));
     document.body.style.overflow = hasOpen ? 'hidden' : '';
     document.documentElement.style.overflow = selfOpen ? 'hidden' : '';
     document.documentElement.style.overscrollBehavior = selfOpen ? 'none' : '';
@@ -334,6 +334,7 @@ export function renderLikeListScript(t: Translations = ru): string {
 
   window.closeLikeList = function(fromSwipe, fromPop) {
     if (!sheet) return;
+    if (!fromPop && !sheet.classList.contains('visible')) return;
     isDragging = false;
     dragCurrentY = 0;
     dragMaxMoved = 0;
@@ -362,10 +363,12 @@ export function renderLikeListScript(t: Translations = ru): string {
     }
     sheet.style.transition = '';
     sheet.style.opacity = '';
-    sheet.style.backgroundColor = '';
-    if (fromSwipe !== true && panel) {
-      panel.style.transition = '';
-      panel.style.transform = '';
+    if (fromSwipe !== true) {
+      sheet.style.backgroundColor = '';
+      if (panel) {
+        panel.style.transition = '';
+        panel.style.transform = '';
+      }
     }
     sheet.classList.remove('visible');
     sheet.setAttribute('aria-hidden', 'true');

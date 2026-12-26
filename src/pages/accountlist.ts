@@ -150,6 +150,8 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
   function closeSheet(fromDrag, fromPop) {
     if (!sheet || sheet.style.display === 'none') return;
     isDragging = false;
+    sheet.style.transition = '';
+    sheet.style.opacity = '';
     sheet.classList.remove('visible');
     sheet.setAttribute('aria-hidden', 'true');
     if (closeTimer) clearTimeout(closeTimer);
@@ -165,7 +167,7 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
         document.body.style.overflow = '';
       }
       closeTimer = null;
-    }, fromDrag ? 280 : 260);
+    }, 320);
     if (!fromPop && window.__pgPopOverlay) {
       window.__pgPopOverlay('account-switcher');
     }

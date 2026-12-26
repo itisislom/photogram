@@ -2575,6 +2575,7 @@ html[data-nav-kind="tab"] .bottom-nav {
 .pics-action-btn svg {
   width: 28px;
   height: 28px;
+  stroke-width: 1.714;
   filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6));
   transition: fill 0.15s ease, stroke 0.15s ease;
 }

@@ -221,7 +221,7 @@ export function renderStoryViewerListScript(t: Translations = ru): string {
           }
         }
         resetTimer = null;
-      }, 280);
+      }, 320);
     }
     sheet.setAttribute('aria-hidden', 'true');
     if (!document.querySelector('.modal-backdrop.visible, .pics-modal.visible, .comments-sheet-backdrop.visible, .story-viewer-backdrop.visible')) {
