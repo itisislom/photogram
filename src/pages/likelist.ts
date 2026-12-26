@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { esc, safeJsonForScript } from './layout';
@@ -227,10 +228,7 @@ export function renderLikeListScript(t: Translations = ru): string {
     isLoadingMore = true;
     if (!append) {
       while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
-      var ld = document.createElement('div');
-      ld.className = 'likelist-state-msg';
-      ld.textContent = cfg.loading;
-      bodyEl.appendChild(ld);
+      bodyEl.innerHTML = ${safeJsonForScript(renderSkeleton('users', 7))};
     }
     try {
       var endpoint = target.commentId

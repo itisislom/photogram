@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { escapeHtml, safeJsonForScript } from './layout';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
@@ -186,10 +187,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     if (!listEl) return;
     listEl.textContent = '';
     if (isLoadingList) {
-      var ld = document.createElement('div');
-      ld.className = 'share-sheet-empty';
-      ld.textContent = i18n.loading;
-      listEl.appendChild(ld);
+      listEl.innerHTML = ${safeJsonForScript(renderSkeleton('users', 7))};
       return;
     }
     if (!conversations.length) {

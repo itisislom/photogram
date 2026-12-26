@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { User } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, EYE_OPEN_ICON, EYE_CLOSED_ICON } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
@@ -1506,7 +1507,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     while (devicesModalBody.firstChild) devicesModalBody.removeChild(devicesModalBody.firstChild);
     var loadingP = document.createElement('div');
     loadingP.className = 'pg-device-note';
-    loadingP.textContent = secI18n.loading;
+    loadingP.innerHTML = ${safeJsonForScript(renderSkeleton('notes', 3))};
     devicesModalBody.appendChild(loadingP);
     if (devicesRecoverWrap) devicesRecoverWrap.style.display = 'none';
 
@@ -1878,7 +1879,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     while (backupStatusSummary.firstChild) backupStatusSummary.removeChild(backupStatusSummary.firstChild);
     var loadingDiv = document.createElement('div');
     loadingDiv.className = 'pg-device-note';
-    loadingDiv.textContent = secI18n.loading;
+    loadingDiv.innerHTML = ${safeJsonForScript(renderSkeleton('notes', 2))};
     backupStatusSummary.appendChild(loadingDiv);
 
     try {
@@ -2222,7 +2223,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
       while (transferPendingList.firstChild) transferPendingList.removeChild(transferPendingList.firstChild);
       var loadEl = document.createElement('div');
       loadEl.className = 'pg-device-note';
-      loadEl.textContent = secI18n.loading;
+      loadEl.innerHTML = ${safeJsonForScript(renderSkeleton('notes', 2))};
       transferPendingList.appendChild(loadEl);
 
       try {

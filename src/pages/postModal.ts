@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { escapeHtml, safeJsonForScript, MORE_DOTS_ICON, POST_SOUND_ON_ICON, POST_MUSIC_MINI_ICON } from './layout';
 import { CLOSE_ICON } from './nav';
 import { SEND_COMMENT_ICON, COMMENT_HEART_ICON, REPLY_CHEVRON_ICON, REPLY_ARROW_ICON, PIN_COMMENT_ICON, DELETE_COMMENT_ICON, AUTHOR_HEART_MINI_ICON } from './commentsModal';
@@ -80,7 +81,7 @@ export function renderPostModalHtml(t: Translations = ru, hasCurrentUser: boolea
             <span>${escapeHtml(t.comments.title)} (<span id="viewPostCommentsCount">0</span>)</span>
           </div>
           <div class="post-comments-list" id="viewPostCommentsList">
-            <div class="comment-loading" id="viewPostCommentsLoading">${escapeHtml(t.comments.loading)}</div>
+            ${renderSkeleton('comments', 3)}
           </div>
         </div>
 
@@ -755,8 +756,8 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     } else {
       viewCommentsList.innerHTML = '';
       loadingTimer = setTimeout(function() {
-        viewCommentsList.innerHTML = '<div class="comment-loading">' + escapeHtmlClient(i18n.loading) + '</div>';
-      }, 300);
+        viewCommentsList.innerHTML = ${safeJsonForScript(renderSkeleton('comments', 3))};
+      }, 120);
     }
 
     try {

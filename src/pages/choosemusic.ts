@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { esc, safeJsonForScript } from './layout';
@@ -888,7 +889,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     }
     abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var mySeq = ++reqSeq;
-    renderStatus(cfg.loading);
+    listEl.innerHTML = ${safeJsonForScript(renderSkeleton('tracks', 9))};
     try {
       var endpoint = cleanQ
         ? '/api/itunes/search?q=' + encodeURIComponent(cleanQ)

@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { getClientDateFormat, getCompactCountUnits } from '../languages';
@@ -31,7 +32,7 @@ export function renderCommentsSheetHtml(t: Translations = ru): string {
       </button>
     </div>
     <div class="comments-sheet-body" id="appCommentsSheetList">
-      <div class="comment-loading">${t.comments.loading}</div>
+      ${renderSkeleton('comments', 6)}
     </div>
     <div class="comments-reply-bar" id="appCommentsReplyBar" style="display:none;">
       <span class="comments-reply-bar-icon">${REPLY_ARROW_ICON}</span>
@@ -574,7 +575,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
 
   async function loadComments(postId) {
     if (!list) return;
-    list.innerHTML = '<div class="comment-loading">' + escapeHtmlClient(i18n.loading) + '</div>';
+    list.innerHTML = ${safeJsonForScript(renderSkeleton('comments', 6))};
 
     try {
       var res = await fetch('/api/posts/comments?post_id=' + encodeURIComponent(postId));

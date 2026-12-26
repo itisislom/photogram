@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { ConversationItem, DirectMessage, MessageReaction, User } from '../types';
 import { ALLOWED_DM_REACTIONS } from '../messages';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, POST_MUSIC_MINI_ICON } from './layout';
@@ -6519,6 +6520,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         if (sidebarTabsBar) sidebarTabsBar.style.display = 'none';
         convListEl.style.display = 'none';
         searchResults.style.display = 'flex';
+        if (!searchResults.firstChild) searchResults.innerHTML = ${safeJsonForScript(renderSkeleton('users', 5))};
         clearTimeout(searchTimer);
         searchTimer = setTimeout(async function() {
           if (searchAbort) searchAbort.abort();
@@ -7763,8 +7765,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         loadingTimer = setTimeout(function() {
           if (mySeq !== dmSwitchSeq || !listEl || listEl.firstChild) return;
           var ld = document.createElement('div');
-          ld.className = 'dm-no-msgs dm-thread-loading';
-          ld.textContent = state.e2eeInitializing || '';
+          ld.className = 'dm-thread-loading';
+          ld.innerHTML = ${safeJsonForScript(renderSkeleton('chat', 7))};
           listEl.appendChild(ld);
         }, 120);
       }

@@ -1703,7 +1703,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261226-v100', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261226-v101', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1716,15 +1716,15 @@ try {
       && stylesCssText.includes('@media (hover: hover)')
       && stylesCssText.includes('.story-viewer-time')
       && stylesCssText.includes('.story-viewer-music-source')
-      && stylesCssText.includes('.explore-load-spinner')
-      && stylesCssText.includes('pgExploreSpin')
+      && stylesCssText.includes('.explore-load-skeleton')
+      && !stylesCssText.includes('pgExploreSpin')
       && stylesCssText.includes('.bottom-nav-item:active svg')
       && stylesCssText.includes('max-height: 18px')
       && stylesCssText.includes('.pics-like-count-btn')
       && stylesCssText.includes('.story-share-btn')
       && stylesCssText.includes('z-index: 22200;')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
-    '/app.css must include v99 instant navigation without slides, blurred photo background, hover-only Explore badge without image scale, story age/iTunes source styles, Explore circular spinner, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
+    '/app.css must include v101 instant navigation without slides, blurred photo background, hover-only Explore badge without image scale, story age/iTunes source styles, Explore skeleton tiles, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1738,7 +1738,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261226-v100"')
+    feedMusicHtml.includes('data-app-v="20261226-v101"')
       && feedMusicHtml.includes("p === '/messages'")
       && !/resolveNavKind|isMainTabPath|__pgSlideView/.test(feedMusicHtml)
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')
@@ -1763,7 +1763,7 @@ try {
   );
   assert.ok(
     exploreCrossfadeHtml.includes('id="exploreLoadSentinel"')
-      && exploreCrossfadeHtml.includes('id="exploreLoadSpinner"')
+      && exploreCrossfadeHtml.includes('id="exploreLoadSkeleton"')
       && exploreCrossfadeHtml.includes('function hydrateNearbyPicsMedia(')
       && exploreCrossfadeHtml.includes('function upgradePicsImg(')
       && exploreCrossfadeHtml.includes('btn.onpointerdown = function()')
@@ -1777,7 +1777,16 @@ try {
       && feedMusicHtml.includes('stopStoryMusic(true)')
       && feedMusicHtml.includes("e.type === 'pointerup'")
       && messagesNavHtml.includes('setCoverSrcSafe'),
-    'Explore must use eager grid batch loading + circular infinite-scroll spinner + instant thumb-to-full Pics upgrade + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
+    'Explore must use eager grid batch loading + infinite-scroll skeleton tiles + instant thumb-to-full Pics upgrade + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
+  );
+  assert.ok(
+    exploreCrossfadeHtml.includes('window.pgGlide = (function()')
+      && exploreCrossfadeHtml.includes('function glideToPicsSlide(')
+      && !exploreCrossfadeHtml.includes("scrollTo({ left: idx * w, behavior: 'smooth' })")
+      && feedMusicHtml.includes('function setFeedSkeleton(')
+      && /\.pg-carousel-track \{[^}]*touch-action: pan-y;/.test(stylesCssText)
+      && stylesCssText.includes('.pg-bone::after'),
+    'Carousels, suggested accounts and Pics must glide without native smooth scrolling, and loading states must use skeletons',
   );
   console.log('27. Instant navigation, For You recs, lazy Explore/Pics, pgMenuLock, voice sync, story eye UI & safety modal removal PASSED');
 

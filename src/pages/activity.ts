@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { User } from '../types';
 import { ActivitySection, ActivitySummary } from '../activity';
 import { layout, escapeHtml, safeJsonForScript } from './layout';
@@ -801,11 +802,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       currentOffset = 0;
       hasMore = false;
       if (listRoot) {
-        listRoot.textContent = '';
-        var loader = document.createElement('div');
-        loader.className = 'activity-loading';
-        loader.textContent = i18n.loading;
-        listRoot.appendChild(loader);
+        listRoot.innerHTML = ${safeJsonForScript(renderSkeleton('activity', 7))};
       }
       if (loadMoreWrap) loadMoreWrap.hidden = true;
     }

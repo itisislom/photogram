@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { User } from '../types';
 import { ExploreMusicPostItem } from '../posts';
 import { Translations } from '../languages/types';
@@ -118,7 +119,7 @@ export function exploreTagPage(
 
     <section class="exploremusic-grid-section">
       ${gridHtml}
-      <div class="exploremusic-loader" id="exploreTagLoader" style="display:${data.hasMore ? 'flex' : 'none'};">${escapeHtml(et.loadingMore)}</div>
+      <div class="exploremusic-loader" id="exploreTagLoader" style="display:${data.hasMore ? 'flex' : 'none'};">${renderSkeleton('grid', 3)}</div>
     </section>
   </main>
 

@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { FeedPost, User } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav } from './nav';
@@ -280,6 +281,7 @@ export function feedPage(
       ${whoToFollowHtml}
       ${suggestedPosts.map((p, idx) => renderFeedPostCard(p, t, true, isAdmin, currentUser.id, canAdminEdit, followedPosts.length === 0 && idx < 2)).join('')}
       <div id="feedLoadSentinel" style="height: 1px;"></div>
+      <div id="feedLoadSkeleton" hidden>${renderSkeleton('post', 1)}</div>
     </div>`
     : `
     <div class="feed-container" id="feedContainer">
@@ -917,6 +919,7 @@ ${renderCommentsSheetScript(t)}
       el.removeAttribute('data-music-observed');
     });
     feedSentinel = document.getElementById('feedLoadSentinel');
+    setFeedSkeleton(false);
     feedNextCursor = pendingFeedSnap.nextCursor || null;
     feedHasMore = Boolean(pendingFeedSnap.hasMore && feedNextCursor);
   }
@@ -987,6 +990,11 @@ ${renderCommentsSheetScript(t)}
     if (window.initTelemetryObserver) window.initTelemetryObserver();
   }
 
+  function setFeedSkeleton(on) {
+    var el = document.getElementById('feedLoadSkeleton');
+    if (el) el.hidden = !on;
+  }
+
   async function loadNextFeedPage() {
     if (feedLoading || !feedHasMore || !feedNextCursor) return;
     feedLoading = true;
@@ -994,10 +1002,12 @@ ${renderCommentsSheetScript(t)}
       var data = prefetchedFeed;
       prefetchedFeed = null;
       if (!data && prefetchFeedPromise) {
+        setFeedSkeleton(true);
         data = await prefetchFeedPromise;
         prefetchedFeed = null;
       }
       if (!data) {
+        setFeedSkeleton(true);
         data = await fetchFeedPage(feedNextCursor);
       }
       if (!data || !Array.isArray(data.posts)) {
@@ -1012,6 +1022,7 @@ ${renderCommentsSheetScript(t)}
         prefetchNextFeedPage();
       }
     } finally {
+      setFeedSkeleton(false);
       feedLoading = false;
     }
   }
@@ -1026,11 +1037,6 @@ ${renderCommentsSheetScript(t)}
     }
     if (remaining < 700) {
       loadNextFeedPage();
-    }
-    if (window.pgSyncMusicMarquee) {
-      requestAnimationFrame(function() {
-        window.pgSyncMusicMarquee(scope);
-      });
     }
   }
 

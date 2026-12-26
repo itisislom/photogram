@@ -1,4 +1,5 @@
 import { renderIosEmojiScript } from './emoji';
+import { renderMotionScript } from './motion';
 import { Translations, ru, renderLangScript, getSitePreviewMeta } from '../languages';
 import { SeoPageOptions, renderSeoHeadTags } from '../seo';
 import { renderLikeListHtml, renderLikeListScript } from './likelist';
@@ -44,7 +45,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261226-v100';
+export const APP_STYLE_VERSION = '20261226-v101';
 
 let activeCspNonce = '';
 
@@ -676,15 +677,15 @@ window.pgSyncMusicMarquee = function(scopeEl) {
   for (var i = 0; i < boxes.length; i++) {
     var box = boxes[i];
     var track = box.querySelector('.post-header-music-track');
+    var boxW = box.clientWidth || 0;
+    var txtW = track ? (track.scrollWidth || 0) : 0;
+    var overflow = txtW - boxW;
+    var dist = boxW > 20 && overflow > 2 ? Math.ceil(overflow + 8) : 0;
+    if (dist && box.classList.contains('is-marquee') && box.style.getPropertyValue('--pg-marquee-dist') === '-' + dist + 'px') continue;
     box.classList.remove('is-marquee');
     box.style.removeProperty('--pg-marquee-dist');
     box.style.removeProperty('--pg-marquee-dur');
-    if (!track) continue;
-    var boxW = box.clientWidth || 0;
-    var txtW = track.scrollWidth || 0;
-    var overflow = txtW - boxW;
-    if (boxW > 20 && overflow > 2) {
-      var dist = Math.ceil(overflow + 8);
+    if (dist) {
       var scrollSec = Math.max(3.6, Math.min(14, dist / 26));
       var totalSec = Math.round((scrollSec / 0.48) * 10) / 10;
       box.style.setProperty('--pg-marquee-dist', '-' + dist + 'px');
@@ -693,6 +694,7 @@ window.pgSyncMusicMarquee = function(scopeEl) {
     }
   }
 };
+${renderMotionScript()}
 window.pgAmbient = (function() {
   var HOSTS = '.pics-image-wrap, .post-view-image-wrap, .feed-card-image-wrap';
   var IMAGES = '.pics-image, .post-view-image, .feed-card-img';
@@ -909,18 +911,17 @@ window.pgBindCarousel = function(wrap, opts) {
     if (window.pgAmbient) window.pgAmbient.refresh(wrap);
   }
 
-  function goTo(idx, instant) {
+  function goTo(idx, instant, velocity) {
     if (total <= 1) return;
     idx = Math.max(0, Math.min(total - 1, idx));
     var w = track.clientWidth || wrap.clientWidth || 1;
     if (instant) {
+      window.pgGlide.stop(track);
       track.scrollLeft = idx * w;
-    } else if (typeof track.scrollTo === 'function') {
-      track.scrollTo({ left: idx * w, behavior: 'smooth' });
     } else {
-      track.scrollLeft = idx * w;
+      window.pgGlide(track, 'x', idx * w, { velocity: velocity || 0 });
     }
-    syncUi(idx);
+    if (idx !== currentIdx) syncUi(idx);
   }
 
   if (!track.__pgCarouselBound) {
@@ -929,6 +930,7 @@ window.pgBindCarousel = function(wrap, opts) {
       if (rafId) return;
       rafId = window.requestAnimationFrame(function() {
         rafId = 0;
+        if (track.__pgGlide) return;
         var w = track.clientWidth || wrap.clientWidth || 1;
         var nextIdx = Math.round(track.scrollLeft / w);
         if (nextIdx !== currentIdx) syncUi(nextIdx);
@@ -941,18 +943,113 @@ window.pgBindCarousel = function(wrap, opts) {
     var dragStartY = 0;
     var dragStartLeft = 0;
     var dragLastX = 0;
-    var dragStartTs = 0;
+    var dragBaseIdx = 0;
+    var dragOriginX = 0;
+    var dragPoints = [];
+    var lastTouchTs = -1000;
+
+    function beginDrag(x, y) {
+      if (track.__pgGlide) {
+        track.classList.add('is-dragging');
+        window.pgGlide.stop(track);
+      }
+      dragDown = true;
+      dragLocked = false;
+      dragOriginX = x;
+      dragStartX = x;
+      dragStartY = y;
+      dragLastX = x;
+      dragBaseIdx = currentIdx;
+      dragStartLeft = track.scrollLeft;
+      dragPoints = [{ x: x, ts: performance.now() }];
+    }
+
+    function moveDrag(x) {
+      var w = track.clientWidth || wrap.clientWidth || 1;
+      var now = performance.now();
+      dragLastX = x;
+      dragPoints.push({ x: x, ts: now });
+      while (dragPoints.length > 2 && now - dragPoints[0].ts > 90) dragPoints.shift();
+      track.scrollLeft = Math.max((dragBaseIdx - 1) * w, Math.min((dragBaseIdx + 1) * w, dragStartLeft - (x - dragStartX)));
+    }
+
+    function lockDrag() {
+      dragLocked = true;
+      track.classList.add('is-dragging');
+    }
+
+    function releaseDrag() {
+      if (!dragDown) return;
+      var wasLocked = dragLocked;
+      dragDown = false;
+      dragLocked = false;
+      if (!wasLocked) {
+        realign();
+        track.classList.remove('is-dragging');
+        return;
+      }
+      var first = dragPoints[0];
+      var last = dragPoints[dragPoints.length - 1];
+      var idle = performance.now() - last.ts > 90;
+      var velocity = idle || last.ts - first.ts < 4 ? 0 : (last.x - first.x) / (last.ts - first.ts);
+      var dx = dragLastX - dragOriginX;
+      var w = track.clientWidth || wrap.clientWidth || 1;
+      var threshold = Math.min(60, w * 0.18);
+      var targetIdx = dragBaseIdx;
+      if (velocity < 0.3 && (dx < -threshold || (dx < -18 && velocity < -0.3))) targetIdx = dragBaseIdx + 1;
+      else if (velocity > -0.3 && (dx > threshold || (dx > 18 && velocity > 0.3))) targetIdx = dragBaseIdx - 1;
+      goTo(targetIdx, false, -velocity);
+      track.classList.remove('is-dragging');
+    }
+
+    function realign() {
+      var w = track.clientWidth || wrap.clientWidth || 1;
+      if (Math.abs(track.scrollLeft - currentIdx * w) > 1) goTo(currentIdx, false);
+    }
+
+    track.addEventListener('touchstart', function(e) {
+      if (total <= 1) return;
+      if (e.touches.length !== 1) {
+        releaseDrag();
+        return;
+      }
+      lastTouchTs = performance.now();
+      beginDrag(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+
+    track.addEventListener('touchmove', function(e) {
+      if (!dragDown) return;
+      if (e.touches.length !== 1) {
+        releaseDrag();
+        return;
+      }
+      var x = e.touches[0].clientX;
+      if (!dragLocked) {
+        var dx = Math.abs(x - dragStartX);
+        var dy = Math.abs(e.touches[0].clientY - dragStartY);
+        if (dy > 8 && dy > dx) {
+          releaseDrag();
+          return;
+        }
+        if (dx <= 8) return;
+        dragStartX = x;
+        lockDrag();
+      }
+      if (e.cancelable) e.preventDefault();
+      moveDrag(x);
+    }, { passive: false });
+
+    track.addEventListener('touchend', function() {
+      lastTouchTs = performance.now();
+      releaseDrag();
+    }, { passive: true });
+    track.addEventListener('touchcancel', releaseDrag, { passive: true });
 
     track.addEventListener('mousedown', function(e) {
       if (e.button !== 0 || total <= 1) return;
       if (e.target && e.target.closest && e.target.closest('.pg-carousel-prev, .pg-carousel-next, .pg-carousel-dots, .post-music-bar, .post-music-sound-btn')) return;
-      dragDown = true;
-      dragLocked = false;
-      dragStartX = e.clientX;
-      dragStartY = e.clientY;
-      dragLastX = e.clientX;
-      dragStartLeft = track.scrollLeft;
-      dragStartTs = performance.now();
+      if (performance.now() - lastTouchTs < 800) return;
+      beginDrag(e.clientX, e.clientY);
     });
 
     var onWinMove = function(e) {
@@ -961,49 +1058,23 @@ window.pgBindCarousel = function(wrap, opts) {
       var dy = e.clientY - dragStartY;
       if (!dragLocked) {
         if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) {
-          dragDown = false;
+          releaseDrag();
           return;
         }
-        if (Math.abs(dx) > 6) {
-          dragLocked = true;
-          track.classList.add('is-dragging');
-        } else {
-          return;
-        }
+        if (Math.abs(dx) <= 6) return;
+        lockDrag();
       }
       if (e.cancelable) e.preventDefault();
-      dragLastX = e.clientX;
-      track.scrollLeft = dragStartLeft - dx;
+      moveDrag(e.clientX);
     };
 
-    function finishMouseDrag() {
-      if (!dragDown) return;
-      dragDown = false;
-      if (!dragLocked) return;
-      dragLocked = false;
-      track.classList.remove('is-dragging');
-      var dx = dragLastX - dragStartX;
-      var dt = Math.max(1, performance.now() - dragStartTs);
-      var velocity = dx / dt;
-      var w = track.clientWidth || wrap.clientWidth || 1;
-      var baseIdx = Math.round(dragStartLeft / w);
-      var targetIdx = baseIdx;
-      var threshold = Math.min(60, w * 0.18);
-      if (dx < -threshold || (dx < -18 && velocity < -0.3)) {
-        targetIdx = Math.min(total - 1, baseIdx + 1);
-      } else if (dx > threshold || (dx > 18 && velocity > 0.3)) {
-        targetIdx = Math.max(0, baseIdx - 1);
-      }
-      goTo(targetIdx, false);
-    }
-
     window.addEventListener('mousemove', onWinMove, { passive: false });
-    window.addEventListener('mouseup', finishMouseDrag);
-    window.addEventListener('blur', finishMouseDrag);
+    window.addEventListener('mouseup', releaseDrag);
+    window.addEventListener('blur', releaseDrag);
     wrap.__pgCarouselCleanup = function() {
       window.removeEventListener('mousemove', onWinMove);
-      window.removeEventListener('mouseup', finishMouseDrag);
-      window.removeEventListener('blur', finishMouseDrag);
+      window.removeEventListener('mouseup', releaseDrag);
+      window.removeEventListener('blur', releaseDrag);
     };
   }
 
@@ -4927,6 +4998,8 @@ ${trustedScriptOpen()}
   var momentumRaf = null;
   var dragThreshold = 6;
   var savedSnap = '';
+  var snapsX = false;
+  var caughtGlide = false;
 
   function stopMomentum() {
     if (momentumRaf) {
@@ -4980,6 +5053,13 @@ ${trustedScriptOpen()}
     var h = findScrollable(e.target, 'x');
     var v = findScrollable(e.target, 'y');
     scrollTarget = { h: h, v: v };
+    caughtGlide = Boolean(h && h.__pgGlide);
+    if (caughtGlide) {
+      savedSnap = h.__pgGlide.snap;
+      snapsX = true;
+      window.pgGlide.stop(h);
+      h.style.scrollSnapType = 'none';
+    }
   }, { passive: true });
 
   window.addEventListener('mousemove', function(e) {
@@ -4994,8 +5074,9 @@ ${trustedScriptOpen()}
         isDragging = true;
         hasDragged = true;
         document.body.classList.add('is-mouse-dragging');
-        if (scrollTarget && scrollTarget.h) {
+        if (scrollTarget && scrollTarget.h && !caughtGlide) {
           savedSnap = scrollTarget.h.style.scrollSnapType || '';
+          snapsX = window.getComputedStyle(scrollTarget.h).scrollSnapType.indexOf('x') === 0;
           scrollTarget.h.style.scrollSnapType = 'none';
         }
       } else {
@@ -5039,6 +5120,7 @@ ${trustedScriptOpen()}
   function endDrag() {
     if (!isDown) return;
     isDown = false;
+    if (!isDragging && caughtGlide) window.pgGlide.settle(scrollTarget.h, 0, savedSnap);
 
     if (isDragging) {
       document.body.classList.remove('is-mouse-dragging');
@@ -5061,7 +5143,14 @@ ${trustedScriptOpen()}
       var vEl = scrollTarget ? scrollTarget.v : null;
       var useH = hEl && (Math.abs(vx) >= Math.abs(vy) || !vEl);
 
-      var curVx = vx * 16;
+      if (hEl && snapsX) {
+        window.pgGlide.settle(hEl, useH ? -vx : 0, savedSnap);
+        hEl = null;
+        if (useH) vy = 0;
+        useH = false;
+      }
+
+      var curVx = useH ? vx * 16 : 0;
       var curVy = vy * 16;
 
       if (Math.abs(curVx) > 2 || Math.abs(curVy) > 2) {
@@ -6038,6 +6127,20 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
     return true;
   }
 
+  function setNavWaiting(on) {
+    var bar = document.getElementById('pgNavWait');
+    if (!on) {
+      if (bar) bar.remove();
+      return;
+    }
+    if (bar) return;
+    bar = document.createElement('div');
+    bar.id = 'pgNavWait';
+    bar.className = 'pg-nav-wait';
+    bar.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(bar);
+  }
+
   async function spaNavigate(targetHref, pushHistory, forceFresh, restoreSnap) {
     if (typeof window.__pgStopCameraStream === 'function') {
       try { window.__pgStopCameraStream(); } catch (ce) {}
@@ -6089,6 +6192,7 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
 
     updateBottomNavActive(targetUrl.pathname);
 
+    setNavWaiting(false);
     var reqKey = cacheKeyFor(targetUrl);
     if (!forceFresh && isCacheableUrl(targetUrl)) {
       var cached = getFreshCacheEntry(reqKey);
@@ -6100,6 +6204,12 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
       }
     }
 
+    var waited = false;
+    var waitTimer = setTimeout(function() {
+      if (mySeq !== navSeq) return;
+      waited = true;
+      setNavWaiting(true);
+    }, 180);
     try {
       var result = null;
       var inflight = !forceFresh ? inflightPrefetch.get(reqKey) : null;
@@ -6117,11 +6227,16 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
       }
       if (!commitParsedPage(result.parsed, pushHistory, prevSpaUrl, restoreSnap || null)) {
         window.location.href = targetUrl.href;
+      } else if (waited) {
+        window.pgSoftIn(document.querySelector('#appPageRoot main'), 220);
       }
     } catch (err) {
       if (mySeq !== navSeq) return;
       if (err && err.name === 'AbortError') return;
       window.location.href = targetUrl.href;
+    } finally {
+      clearTimeout(waitTimer);
+      if (mySeq === navSeq) setNavWaiting(false);
     }
   }
 
@@ -6358,7 +6473,7 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
     if (isSameLoc) {
       if (link.closest('.bottom-nav')) {
         if (window.scrollY > 40) {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          window.pgGlide(document.scrollingElement || document.documentElement, 'y', 0);
         } else {
           spaNavigate(url.href, false, true, null);
         }
