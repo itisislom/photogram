@@ -1272,14 +1272,22 @@ ${renderCommentsSheetScript(t)}
           user: g.user,
           stories: g.stories,
           allSeen: allSeen,
-          latestTs: latestTs
+          latestTs: latestTs,
+          rank: Number(g.rankScore || 0)
         });
       }
 
       entries.sort(function(a, b) {
         if (a.allSeen !== b.allSeen) return a.allSeen ? 1 : -1;
+        if (a.rank !== b.rank) return b.rank - a.rank;
         return b.latestTs - a.latestTs;
       });
+
+      function queueFor(allSeen) {
+        return entries.filter(function(en) { return en.allSeen === allSeen; }).map(function(en) {
+          return { uid: String(en.user.id), uname: String(en.user.username || '') };
+        });
+      }
 
       followedTray.textContent = '';
       for (var ei = 0; ei < entries.length; ei++) {
@@ -1326,13 +1334,13 @@ ${renderCommentsSheetScript(t)}
         itemEl.appendChild(ringEl);
         itemEl.appendChild(lblEl);
 
-        (function(targetUid, targetUname) {
+        (function(targetUid, targetUname, targetSeen) {
           btnEl.addEventListener('click', function() {
             if (window.pgStories && typeof window.pgStories.openForUser === 'function') {
-              window.pgStories.openForUser(String(targetUid), targetUname);
+              window.pgStories.openForUser(String(targetUid), targetUname, null, queueFor(targetSeen));
             }
           });
-        })(fuItem.id, uname);
+        })(fuItem.id, uname, ent.allSeen);
 
         followedTray.appendChild(itemEl);
       }

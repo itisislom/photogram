@@ -4,6 +4,7 @@ import { moderatePostImages } from './functions/moderation';
 import { isValidItunesTrackId } from './functions/itunes';
 import { detectLanguage } from './languages';
 import { createNotification, removeNotification } from './notifications';
+import { adjustAffinity } from './recommendations';
 import {
   acquireCooldownAtomic,
   checkContentLength,
@@ -22,6 +23,9 @@ const STORY_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_STORIES_PER_USER = 30;
 const MIN_STORY_ASPECT = 0.45;
 const MAX_STORY_ASPECT = 1.95;
+const STORY_LIKE_AFFINITY = 3;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 export interface SerializedStoryMusic {
   id: string;
@@ -71,6 +75,13 @@ export interface FollowedStoryGroup {
   stories: SerializedStoryItem[];
   allSeen: boolean;
   latestCreatedAt: number;
+  rankScore: number;
+}
+
+export interface StoryAuthorSignals {
+  affinity: number;
+  lastChatAt: number;
+  followsBack: boolean;
 }
 
 interface StoryDbRow {
@@ -315,6 +326,78 @@ async function hydrateStoriesForRows(
   });
 }
 
+export function scoreStoryAuthor(signals: StoryAuthorSignals, latestCreatedAt: number, nowMs: number): number {
+  const affinity = signals.affinity > 0
+    ? 4 * Math.min(1, Math.log1p(signals.affinity) / Math.log1p(50))
+    : Math.max(-1.5, signals.affinity * 0.3);
+  const chat = signals.lastChatAt > 0
+    ? 3 * Math.exp(-Math.max(0, nowMs - signals.lastChatAt) / (7 * DAY_MS))
+    : 0;
+  const freshness = 2.5 * Math.exp(-Math.max(0, nowMs - latestCreatedAt) / (8 * HOUR_MS));
+  return Math.round((affinity + chat + (signals.followsBack ? 1.2 : 0) + freshness) * 1000) / 1000;
+}
+
+async function loadStoryAuthorSignals(
+  env: Env,
+  viewerId: number,
+  authorIds: number[],
+  nowMs: number,
+): Promise<Map<number, StoryAuthorSignals>> {
+  const out = new Map<number, StoryAuthorSignals>();
+  for (const id of authorIds) out.set(id, { affinity: 0, lastChatAt: 0, followsBack: false });
+  if (authorIds.length === 0) return out;
+  const ph = authorIds.map((_, idx) => `?${idx + 2}`).join(', ');
+
+  await Promise.all([
+    env.DB.prepare(
+      `SELECT author_id, affinity_score, updated_at FROM user_affinity WHERE user_id = ?1 AND author_id IN (${ph})`,
+    )
+      .bind(viewerId, ...authorIds)
+      .all<{ author_id: number; affinity_score: number; updated_at: string }>()
+      .then((res) => {
+        for (const r of res.results || []) {
+          const entry = out.get(Number(r.author_id));
+          const raw = Number(r.affinity_score);
+          if (!entry || !Number.isFinite(raw)) continue;
+          const ageDays = Math.max(0, nowMs - (parseDbTimestampMs(r.updated_at) || nowMs)) / DAY_MS;
+          entry.affinity = raw / (1 + ageDays / 14);
+        }
+      })
+      .catch(() => {}),
+    env.DB.prepare(
+      `SELECT follower_id FROM follows WHERE following_id = ?1 AND follower_id IN (${ph})`,
+    )
+      .bind(viewerId, ...authorIds)
+      .all<{ follower_id: number }>()
+      .then((res) => {
+        for (const r of res.results || []) {
+          const entry = out.get(Number(r.follower_id));
+          if (entry) entry.followsBack = true;
+        }
+      })
+      .catch(() => {}),
+    env.DB.prepare(
+      `SELECT user2_id AS partner_id, last_message_at FROM conversations
+       WHERE user1_id = ?1 AND user2_id IN (${ph})
+         AND request_status = 'accepted' AND user1_hidden = 0 AND last_message_id IS NOT NULL
+       UNION ALL
+       SELECT user1_id AS partner_id, last_message_at FROM conversations
+       WHERE user2_id = ?1 AND user1_id IN (${ph})
+         AND request_status = 'accepted' AND user2_hidden = 0 AND last_message_id IS NOT NULL`,
+    )
+      .bind(viewerId, ...authorIds)
+      .all<{ partner_id: number; last_message_at: string }>()
+      .then((res) => {
+        for (const r of res.results || []) {
+          const entry = out.get(Number(r.partner_id));
+          if (entry) entry.lastChatAt = Math.max(entry.lastChatAt, parseDbTimestampMs(r.last_message_at));
+        }
+      })
+      .catch(() => {}),
+  ]);
+  return out;
+}
+
 export async function getStoriesFeedForUser(
   env: Env,
   currentUserId: number,
@@ -322,7 +405,8 @@ export async function getStoriesFeedForUser(
   ownStories: SerializedStoryItem[];
   followedGroups: FollowedStoryGroup[];
 }> {
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   const rowsRes = await env.DB.prepare(
     `SELECT s.id, s.user_id, s.image_key,
             s.music_id, s.music_title, s.music_artist, s.music_cover, s.music_start, s.music_end,
@@ -336,13 +420,13 @@ export async function getStoriesFeedForUser(
          s.user_id = ?2
          OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ?2 AND f.following_id = s.user_id)
        )
-     ORDER BY s.created_at ASC, s.id ASC
+     ORDER BY s.created_at DESC, s.id DESC
      LIMIT 400`,
   )
     .bind(nowIso, currentUserId)
     .all<StoryDbRow>();
 
-  const hydrated = await hydrateStoriesForRows(env, rowsRes.results || [], currentUserId);
+  const hydrated = await hydrateStoriesForRows(env, (rowsRes.results || []).slice().reverse(), currentUserId);
   const ownStories: SerializedStoryItem[] = [];
   const byAuthor = new Map<number, SerializedStoryItem[]>();
 
@@ -355,6 +439,7 @@ export async function getStoriesFeedForUser(
     }
   }
 
+  const signals = await loadStoryAuthorSignals(env, currentUserId, Array.from(byAuthor.keys()), nowMs);
   const followedGroups: FollowedStoryGroup[] = [];
   for (const [uid, list] of byAuthor) {
     if (!list.length) continue;
@@ -376,11 +461,13 @@ export async function getStoriesFeedForUser(
       stories: list,
       allSeen,
       latestCreatedAt: latest,
+      rankScore: scoreStoryAuthor(signals.get(uid)!, latest, nowMs),
     });
   }
 
   followedGroups.sort((a, b) => {
     if (a.allSeen !== b.allSeen) return a.allSeen ? 1 : -1;
+    if (a.rankScore !== b.rankScore) return b.rankScore - a.rankScore;
     return b.latestCreatedAt - a.latestCreatedAt;
   });
 
@@ -782,6 +869,7 @@ export async function handleToggleStoryLike(request: Request, env: Env): Promise
     });
     liked = true;
   }
+  await adjustAffinity(env, Number(currentUser.id), Number(story.user_id), liked ? STORY_LIKE_AFFINITY : -STORY_LIKE_AFFINITY);
 
   return jsonResponse({ success: true, liked });
 }

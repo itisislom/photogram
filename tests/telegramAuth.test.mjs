@@ -1516,6 +1516,54 @@ try {
   assert.equal(aliceFeedAfterFollow.followedGroups.length, 1, 'Followed user stories must sync across devices via server feed');
   assert.equal(aliceFeedAfterFollow.followedGroups[0].user.id, bobUserId);
 
+  const aliceTray = async () => (await (
+    await worker.fetch(new Request('https://photogramapp.com/api/stories/feed', { headers: { Cookie: aliceSessionCookie } }), envTg)
+  ).json()).followedGroups;
+  sqlite.prepare("INSERT INTO users (username, email, password_hash, display_name) VALUES ('rank_carol', 'rank_carol@example.com', 'x', 'Carol')").run();
+  const carolId = Number(sqlite.prepare("SELECT id FROM users WHERE username = 'rank_carol'").get().id);
+  sqlite.prepare('INSERT INTO follows (follower_id, following_id) VALUES (?, ?)').run(aliceId, carolId);
+  const addCarolStory = (createdMs) => sqlite.prepare('INSERT INTO stories (user_id, image_key, created_at, expires_at) VALUES (?, ?, ?, ?)')
+    .run(carolId, `stories/${carolId}_rank.png`, new Date(createdMs).toISOString(), new Date(createdMs + 86400000).toISOString());
+  sqlite.prepare('DELETE FROM follows WHERE follower_id = ? AND following_id = ?').run(bobUserId, aliceId);
+  sqlite.prepare('DELETE FROM user_affinity WHERE user_id = ?').run(aliceId);
+  sqlite.prepare('UPDATE stories SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 3 * 3600000).toISOString(), Number(createBobJson.story.id));
+  addCarolStory(Date.now());
+  const conv = [Math.min(aliceId, bobUserId), Math.max(aliceId, bobUserId)];
+  const convBefore = sqlite.prepare('SELECT last_message_at, last_message_id, request_status FROM conversations WHERE user1_id = ? AND user2_id = ?').get(...conv);
+  if (convBefore) sqlite.prepare('UPDATE conversations SET last_message_id = NULL WHERE user1_id = ? AND user2_id = ?').run(...conv);
+  const trayIds = async () => (await aliceTray()).map((g) => g.user.id);
+  assert.deepEqual(await trayIds(), [carolId, bobUserId], 'Without closeness signals the fresher story goes first');
+
+  sqlite.prepare('INSERT INTO user_affinity (user_id, author_id, affinity_score, updated_at) VALUES (?, ?, 40, ?)').run(aliceId, bobUserId, new Date().toISOString());
+  assert.deepEqual(await trayIds(), [bobUserId, carolId], 'A close author must outrank a fresher story from a distant one');
+  sqlite.prepare("UPDATE user_affinity SET updated_at = ? WHERE user_id = ? AND author_id = ?").run(new Date(Date.now() - 3000 * 86400000).toISOString(), aliceId, bobUserId);
+  assert.deepEqual(await trayIds(), [carolId, bobUserId], 'Old closeness must fade with time');
+
+  sqlite.prepare("INSERT INTO conversations (user1_id, user2_id, last_message_id, last_message_at) VALUES (?, ?, 1, ?) ON CONFLICT (user1_id, user2_id) DO UPDATE SET last_message_id = 1, last_message_at = excluded.last_message_at, request_status = 'accepted'")
+    .run(...conv, new Date().toISOString());
+  assert.deepEqual(await trayIds(), [bobUserId, carolId], 'A recent chat partner must outrank a fresher story from a distant account');
+  if (convBefore) {
+    sqlite.prepare('UPDATE conversations SET last_message_id = ?, last_message_at = ?, request_status = ? WHERE user1_id = ? AND user2_id = ?')
+      .run(convBefore.last_message_id, convBefore.last_message_at, convBefore.request_status, ...conv);
+  } else {
+    sqlite.prepare('DELETE FROM conversations WHERE user1_id = ? AND user2_id = ?').run(...conv);
+  }
+
+  sqlite.prepare('UPDATE user_affinity SET affinity_score = 100, updated_at = ? WHERE user_id = ? AND author_id = ?').run(new Date().toISOString(), aliceId, bobUserId);
+  sqlite.prepare('INSERT INTO story_views (story_id, viewer_id) VALUES (?, ?)').run(Number(createBobJson.story.id), aliceId);
+  assert.deepEqual(await trayIds(), [carolId, bobUserId], 'Unseen stories must always stay ahead of seen ones');
+  sqlite.prepare('DELETE FROM story_views WHERE story_id = ? AND viewer_id = ?').run(Number(createBobJson.story.id), aliceId);
+  sqlite.prepare('DELETE FROM user_affinity WHERE user_id = ? AND author_id = ?').run(aliceId, bobUserId);
+
+  for (let i = 0; i < 405; i++) addCarolStory(Date.now() - 10 * 3600000 - i * 1000);
+  const bigTray = await aliceTray();
+  assert.ok(bigTray.some((g) => g.user.id === bobUserId), 'Newest stories must survive the 400-row cap');
+  const carolStories = bigTray.find((g) => g.user.id === carolId).stories;
+  assert.ok(carolStories.every((st, i) => i === 0 || carolStories[i - 1].createdAt <= st.createdAt), 'Stories of one author must play oldest first');
+  sqlite.prepare('DELETE FROM stories WHERE user_id = ?').run(carolId);
+  sqlite.prepare('DELETE FROM follows WHERE following_id = ?').run(carolId);
+  sqlite.prepare('DELETE FROM users WHERE id = ?').run(carolId);
+
   const ringsRes = await (
     await worker.fetch(
       new Request(`https://photogramapp.com/api/stories/rings?user_ids=${aliceId},${bobUserId}`, {
@@ -1655,7 +1703,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261226-v94', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261226-v95', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1681,7 +1729,7 @@ try {
       && stylesCssText.includes('.story-share-btn')
       && stylesCssText.includes('z-index: 22200;')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
-    '/app.css must include v94 navigation, hover-only Explore badge without image scale, story age/iTunes source styles, Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
+    '/app.css must include v95 navigation, hover-only Explore badge without image scale, story age/iTunes source styles, Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1695,7 +1743,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261226-v94"')
+    feedMusicHtml.includes('data-app-v="20261226-v95"')
       && feedMusicHtml.includes("p === '/messages'")
       && feedMusicHtml.includes('function isMainTabPath(')
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')

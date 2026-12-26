@@ -13192,6 +13192,29 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
   -webkit-user-select: none;
 }
 
+@keyframes storyAuthorNext {
+  from { transform: translate3d(38%, 0, 0); opacity: 0.4; }
+}
+
+@keyframes storyAuthorPrev {
+  from { transform: translate3d(-38%, 0, 0); opacity: 0.4; }
+}
+
+.story-viewer-card.is-author-next {
+  animation: storyAuthorNext 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.story-viewer-card.is-author-prev {
+  animation: storyAuthorPrev 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story-viewer-card.is-author-next,
+  .story-viewer-card.is-author-prev {
+    animation: none;
+  }
+}
+
 html[data-theme="dark"] .story-viewer-card {
   background: #1C1C1C;
   color: #FFFFFF;

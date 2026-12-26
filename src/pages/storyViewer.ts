@@ -132,6 +132,11 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var touchStartX = 0;
   var swipingDown = false;
   var swipeDy = 0;
+  var swipingSide = false;
+  var swipeDx = 0;
+  var authorQueue = [];
+  var queuePos = -1;
+  var QUEUE_REFRESH_MS = 60000;
 
   var storyCache = { byUserId: {}, byUsername: {}, ownStories: [], followedGroups: [], fetchedAt: 0 };
   var ringCache = { byUserId: {}, byUsername: {} };
@@ -564,11 +569,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (stories[activeIdx]) syncStoryTimeLabel(stories[activeIdx]);
     if (cur >= STORY_DURATION) {
       stopTicker();
-      if (activeIdx + 1 < stories.length) {
-        showStoryAt(activeIdx + 1);
-      } else {
-        closeViewer(false);
-      }
+      goNext();
       return;
     }
     rafId = requestAnimationFrame(tick);
@@ -632,6 +633,73 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       if (mObj && mObj.id && /^[0-9]{1,18}$/.test(String(mObj.id))) {
         window.pgItunes.resolve(String(mObj.id));
       }
+    }
+  }
+
+  function cachedOwnerStories(entry) {
+    var list = entry ? (storyCache.byUserId[String(entry.uid)] || []) : [];
+    var now = Date.now();
+    return list.filter(function(it) { return isStoryActive(it, now); });
+  }
+
+  function findQueueStep(dir) {
+    if (queuePos < 0) return null;
+    for (var i = queuePos + dir; i >= 0 && i < authorQueue.length; i += dir) {
+      var list = cachedOwnerStories(authorQueue[i]);
+      if (list.length) return { pos: i, list: list };
+    }
+    return null;
+  }
+
+  function moveAuthor(dir) {
+    var step = findQueueStep(dir);
+    if (!step) return false;
+    queuePos = step.pos;
+    stories = step.list;
+    optsRef = ownerViewerOpts(Number(stories[0].authorId || 0));
+    if (replyInput) replyInput.value = '';
+    if (card) {
+      card.style.transform = '';
+      card.style.opacity = '';
+      card.classList.remove('is-author-next', 'is-author-prev');
+      void card.offsetWidth;
+      card.classList.add(dir > 0 ? 'is-author-next' : 'is-author-prev');
+    }
+    showStoryAt(findFirstUnseenIndex(stories));
+    return true;
+  }
+
+  function goNext() {
+    if (activeIdx + 1 < stories.length) showStoryAt(activeIdx + 1, false);
+    else if (!moveAuthor(1)) closeViewer(false);
+  }
+
+  function goPrev() {
+    if (activeIdx > 0) showStoryAt(activeIdx - 1, false);
+    else if (!moveAuthor(-1)) showStoryAt(0, true);
+  }
+
+  function preloadStoryImage(item) {
+    var src = item && (item.dataUrl || item.imageUrl || (item.imageKey ? ('/media/' + encodeURIComponent(item.imageKey)) : ''));
+    if (src) { new Image().src = src; }
+  }
+
+  function warmUpcoming() {
+    if (activeIdx + 1 < stories.length) {
+      preloadStoryImage(stories[activeIdx + 1]);
+      return;
+    }
+    var step = findQueueStep(1);
+    if (!step) return;
+    var entry = authorQueue[step.pos];
+    var preloadFirst = function() {
+      var list = cachedOwnerStories(entry);
+      if (list.length) preloadStoryImage(list[findFirstUnseenIndex(list)]);
+    };
+    if (Date.now() - Number(checkedRingAt.uid[String(entry.uid)] || 0) > QUEUE_REFRESH_MS) {
+      fetchOwnerStories(String(entry.uid), String(entry.uname || '').toLowerCase()).then(preloadFirst);
+    } else {
+      preloadFirst();
     }
   }
 
@@ -719,6 +787,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     var likedByCurrent = Boolean(item.liked);
     syncLikeBtn(likedByCurrent);
     renderProgressSegments();
+    warmUpcoming();
     stopTicker();
     elapsedMs = 0;
     paused = false;
@@ -740,9 +809,13 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     suppressNextTap = false;
     pointerDownStartedOnTapZones = false;
     replyFocused = false;
+    swipingSide = false;
+    authorQueue = [];
+    queuePos = -1;
     if (card) {
       card.style.transform = '';
       card.style.opacity = '';
+      card.classList.remove('is-author-next', 'is-author-prev');
     }
     if (modal) {
       if (fromPop) {
@@ -770,6 +843,11 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     stopStoryMusic(true);
     stories = list.slice();
     optsRef = opts || {};
+    authorQueue = Array.isArray(optsRef.queue) ? optsRef.queue.slice() : [];
+    queuePos = -1;
+    for (var qi = 0; qi < authorQueue.length; qi++) {
+      if (String(authorQueue[qi].uid) === String(stories[0].authorId || '')) { queuePos = qi; break; }
+    }
     isOpen = true;
     suppressNextTap = false;
     pointerDownStartedOnTapZones = false;
@@ -789,7 +867,40 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     closeViewer(false);
   };
 
-  async function openStoriesForOwner(uid, uname, targetStoryId) {
+  async function fetchOwnerStories(uidStr, unameStr) {
+    var qs = [];
+    if (uidStr && /^[0-9]+$/.test(uidStr)) qs.push('user_id=' + encodeURIComponent(uidStr));
+    if (unameStr) qs.push('username=' + encodeURIComponent(unameStr));
+    if (!qs.length) return null;
+    try {
+      var res = await fetch('/api/stories/user?' + qs.join('&'), {
+        method: 'GET',
+        credentials: 'same-origin'
+      });
+      if (!res.ok) return null;
+      var d = await res.json().catch(function() { return null; });
+      if (!d || !d.success || !Array.isArray(d.stories)) return null;
+      storeUserStoriesInCache(Number(d.userId || uidStr || 0), unameStr, d.stories);
+      return d.stories;
+    } catch (fe) {
+      return null;
+    }
+  }
+
+  function ownerViewerOpts(ownerId) {
+    return {
+      onDelete: function(_deletedId, remaining) {
+        saveStoriesForUser(ownerId, remaining).then(function() {
+          applyRingsToRoot(document, true);
+          if (typeof window.__pgOnOwnStoriesChanged === 'function') {
+            try { window.__pgOnOwnStoriesChanged(ownerId, remaining); } catch (ce) {}
+          }
+        });
+      }
+    };
+  }
+
+  async function openStoriesForOwner(uid, uname, targetStoryId, queue) {
     if (window.pgPostMusic && window.pgPostMusic.prepareGesture) {
       try { window.pgPostMusic.prepareGesture(); } catch (ge) {}
     }
@@ -799,25 +910,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     var stale = !storyCache.fetchedAt || (Date.now() - storyCache.fetchedAt) > 5000;
     var missingTarget = Boolean(targetStoryId && (!list || !list.some(function(it) { return String(it.id) === String(targetStoryId); })));
     if (!list || !list.length || stale || missingTarget) {
-      var qs = [];
-      if (uidStr && /^[0-9]+$/.test(uidStr)) qs.push('user_id=' + encodeURIComponent(uidStr));
-      if (unameStr) qs.push('username=' + encodeURIComponent(unameStr));
-      if (qs.length > 0) {
-        try {
-          var res = await fetch('/api/stories/user?' + qs.join('&'), {
-            method: 'GET',
-            credentials: 'same-origin'
-          });
-          if (res.ok) {
-            var d = await res.json().catch(function() { return null; });
-            if (d && d.success && Array.isArray(d.stories)) {
-              var resolvedId = Number(d.userId || uidStr || 0);
-              storeUserStoriesInCache(resolvedId, unameStr, d.stories);
-              list = d.stories;
-            }
-          }
-        } catch (fe) {}
-      }
+      list = (await fetchOwnerStories(uidStr, unameStr)) || list;
       if (!list || !list.length) {
         await loadAllActiveStoriesMap(false);
         list = (uidStr && storyCache.byUserId[uidStr]) || (unameStr && storyCache.byUsername[unameStr]) || null;
@@ -834,16 +927,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         }
       }
     }
-    return window.openStoryViewer(list, startAt, {
-      onDelete: function(_deletedId, remaining) {
-        saveStoriesForUser(ownerId, remaining).then(function() {
-          applyRingsToRoot(document, true);
-          if (typeof window.__pgOnOwnStoriesChanged === 'function') {
-            try { window.__pgOnOwnStoriesChanged(ownerId, remaining); } catch (ce) {}
-          }
-        });
-      }
-    });
+    var viewerOpts = ownerViewerOpts(ownerId);
+    viewerOpts.queue = queue;
+    return window.openStoryViewer(list, startAt, viewerOpts);
   }
 
   window.pgStories = {
@@ -854,8 +940,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     isAllSeen: areAllStoriesSeen,
     firstUnseenIndex: findFirstUnseenIndex,
     markSeen: markStorySeen,
-    openForUser: function(uid, uname, targetStoryId) {
-      return openStoriesForOwner(uid, uname, targetStoryId);
+    openForUser: function(uid, uname, targetStoryId, queue) {
+      return openStoriesForOwner(uid, uname, targetStoryId, queue);
     }
   };
 
@@ -1148,16 +1234,11 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         resumePlayback();
         return;
       }
-      if (swipingDown) return;
+      if (swipingDown || swipingSide) return;
       var rect = tapZones.getBoundingClientRect();
       var relX = (e.clientX - rect.left) / Math.max(1, rect.width);
-      if (relX < 0.32) {
-        if (activeIdx > 0) showStoryAt(activeIdx - 1, false);
-        else showStoryAt(0, true);
-      } else {
-        if (activeIdx + 1 < stories.length) showStoryAt(activeIdx + 1, false);
-        else closeViewer(false);
-      }
+      if (relX < 0.32) goPrev();
+      else goNext();
     });
 
     tapZones.addEventListener('pointercancel', function() {
@@ -1182,12 +1263,27 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       touchStartY = e.touches[0].clientY;
       swipingDown = false;
       swipeDy = 0;
+      swipingSide = false;
+      swipeDx = 0;
     }, { passive: true });
 
     card.addEventListener('touchmove', function(e) {
       if (!e.touches || e.touches.length !== 1) return;
       var dy = e.touches[0].clientY - touchStartY;
-      var dx = Math.abs(e.touches[0].clientX - touchStartX);
+      var rawDx = e.touches[0].clientX - touchStartX;
+      var dx = Math.abs(rawDx);
+      if (!swipingDown && !swipingSide && queuePos >= 0 && authorQueue.length > 1 && dx > 16 && dx > Math.abs(dy) * 1.4) {
+        swipingSide = true;
+        if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+        card.classList.remove('is-author-next', 'is-author-prev');
+        pausePlayback();
+      }
+      if (swipingSide) {
+        swipeDx = rawDx;
+        var canMove = rawDx < 0 || Boolean(findQueueStep(-1));
+        card.style.transform = 'translate3d(' + Math.round(rawDx * (canMove ? 1 : 0.25)) + 'px, 0, 0)';
+        return;
+      }
       if (!swipingDown && dy > 16 && dy > dx * 1.4) {
         swipingDown = true;
         if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
@@ -1200,7 +1296,31 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       }
     }, { passive: true });
 
+    var endSideSwipe = function(commit) {
+      swipingSide = false;
+      var dir = swipeDx < 0 ? 1 : -1;
+      var far = Math.abs(swipeDx) > 60;
+      swipeDx = 0;
+      card.style.transform = '';
+      if (commit && far) {
+        if (moveAuthor(dir)) return;
+        if (dir > 0) {
+          closeViewer(false);
+          return;
+        }
+      }
+      resumePlayback();
+    };
+
+    card.addEventListener('touchcancel', function() {
+      if (swipingSide) endSideSwipe(false);
+    }, { passive: true });
+
     card.addEventListener('touchend', function() {
+      if (swipingSide) {
+        endSideSwipe(true);
+        return;
+      }
       if (!swipingDown) return;
       swipingDown = false;
       if (swipeDy > 95) {
@@ -1230,11 +1350,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         closeViewer(false);
       }
     } else if (e.key === 'ArrowRight') {
-      if (activeIdx + 1 < stories.length) showStoryAt(activeIdx + 1, false);
-      else closeViewer(false);
+      goNext();
     } else if (e.key === 'ArrowLeft') {
-      if (activeIdx > 0) showStoryAt(activeIdx - 1, false);
-      else showStoryAt(0, true);
+      goPrev();
     }
   });
 
