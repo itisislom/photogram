@@ -667,15 +667,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       im.setAttribute('src', nextSrc);
       return;
     }
-    var pre = new Image();
-    pre.decoding = 'async';
-    pre.onload = function() {
-      im.setAttribute('src', nextSrc);
-    };
-    pre.onerror = function() {
-      im.setAttribute('src', nextSrc);
-    };
-    pre.src = nextSrc;
+    window.pgSwapImage(im, nextSrc);
   }
 
   function hydrateNearbyPicsMedia(centerSlide) {

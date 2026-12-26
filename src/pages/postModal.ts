@@ -55,7 +55,7 @@ export function renderPostModalHtml(t: Translations = ru, hasCurrentUser: boolea
       </div>
       <div class="post-view-scroll-body">
         <div class="post-view-image-wrap" id="viewPostImageWrap">
-          <img id="viewPostImg" class="post-view-image" src="" alt="${escapeHtml(t.profile.postsTab)}">
+          <img id="viewPostImg" class="post-view-image is-pending" decoding="sync" alt="${escapeHtml(t.profile.postsTab)}">
           <div class="pg-carousel-host" id="viewPostCarouselHost" style="display:none;"></div>
           <div class="post-like-burst" id="likeBurstIcon">
             ${HEART_BURST_ICON}
@@ -258,8 +258,12 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     }
     if (viewAuthorAvatar) {
       viewAuthorAvatar.setAttribute('data-story-username', String(username || ''));
+      var curAvatarImg = viewAuthorAvatar.querySelector('img');
       if (avatarKey) {
-        viewAuthorAvatar.innerHTML = '<img src="/media/' + encodeURIComponent(avatarKey) + '" alt="' + escapeHtmlClient(username) + '">';
+        var nextAvatarSrc = '/media/' + encodeURIComponent(avatarKey);
+        if (!curAvatarImg || curAvatarImg.getAttribute('src') !== nextAvatarSrc) {
+          viewAuthorAvatar.innerHTML = '<img src="' + nextAvatarSrc + '" alt="' + escapeHtmlClient(username) + '" decoding="sync">';
+        }
       } else {
         var init = (username || '?').charAt(0).toUpperCase();
         viewAuthorAvatar.innerHTML = '<span>' + escapeHtmlClient(init) + '</span>';
@@ -644,7 +648,7 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     var gifUrl = window.pgParseGifComment ? window.pgParseGifComment(c.content) : null;
     var bodyHtml = gifUrl
       ? '<div><a href="/u/' + encodeURIComponent(c.username) + '" class="comment-author-name">' + escapeHtmlClient(c.username) + badge + '</a></div>' +
-        '<div class="comment-gif-wrap"><img class="comment-gif-img" src="' + escapeHtmlClient(gifUrl) + '" alt="GIF" loading="lazy" decoding="async"></div>'
+        '<div class="comment-gif-wrap">' + window.pgGifHtml(gifUrl, 'comment-gif-img', { lazyPoster: true }) + '</div>'
       : '<div>' +
           '<a href="/u/' + encodeURIComponent(c.username) + '" class="comment-author-name">' + escapeHtmlClient(c.username) + badge + '</a>' +
           '<span class="comment-text">' + renderMentions(c.content) + '</span>' +
@@ -740,13 +744,26 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     viewCommentsList.innerHTML = html;
   }
 
-  async function loadComments(postId) {
+  var commentsLoadSeq = 0;
+
+  async function loadComments(postId, expectedCount) {
     if (!viewCommentsList) return;
-    viewCommentsList.innerHTML = '<div class="comment-loading">' + escapeHtmlClient(i18n.loading) + '</div>';
+    var loadSeq = ++commentsLoadSeq;
+    var loadingTimer = null;
+    if (expectedCount === 0) {
+      renderCommentsList([]);
+    } else {
+      viewCommentsList.innerHTML = '';
+      loadingTimer = setTimeout(function() {
+        viewCommentsList.innerHTML = '<div class="comment-loading">' + escapeHtmlClient(i18n.loading) + '</div>';
+      }, 300);
+    }
 
     try {
       var res = await fetch('/api/posts/comments?post_id=' + encodeURIComponent(postId));
       var data = await res.json();
+      clearTimeout(loadingTimer);
+      if (loadSeq !== commentsLoadSeq) return;
       if (res.ok && data.success) {
         currentPostAuthor = data.post_author || null;
         renderCommentsList(data.comments || []);
@@ -789,6 +806,8 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
         viewCommentsList.innerHTML = '<div class="comment-empty-text">' + escapeHtmlClient(i18n.networkError) + '</div>';
       }
     } catch (err) {
+      clearTimeout(loadingTimer);
+      if (loadSeq !== commentsLoadSeq) return;
       viewCommentsList.innerHTML = '<div class="comment-empty-text">' + escapeHtmlClient(i18n.networkError) + '</div>';
     }
   }
@@ -1000,12 +1019,41 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     }
   }
 
-  if (viewImg) {
-    viewImg.addEventListener('load', function() {
-      if (viewImg.naturalWidth > 0 && viewImg.naturalHeight > 0) {
-        applyViewPostAspect(viewImg.naturalWidth, viewImg.naturalHeight);
-      }
-    });
+  var viewPhotoSeq = 0;
+
+  function readyPreviewSrc(btn) {
+    var im = btn && typeof btn.querySelector === 'function' ? btn.querySelector('img') : null;
+    return im && im.complete && im.naturalWidth > 0 ? { src: im.currentSrc || im.src, w: im.naturalWidth, h: im.naturalHeight } : null;
+  }
+
+  function showViewPhoto(img, fullSrc, preview, keepAspect) {
+    var seq = viewPhotoSeq;
+    img.decoding = 'sync';
+    img.onload = function() {
+      if (seq !== viewPhotoSeq) return;
+      img.classList.remove('is-pending');
+      if (!keepAspect && img.naturalWidth > 0) applyViewPostAspect(img.naturalWidth, img.naturalHeight);
+    };
+    img.onerror = function() {
+      if (seq === viewPhotoSeq) img.classList.remove('is-pending');
+    };
+    img.classList.add('is-pending');
+    if (preview && preview.src !== new URL(fullSrc, window.location.href).href) {
+      img.src = preview.src;
+      if (img.complete && img.naturalWidth > 0) img.classList.remove('is-pending');
+      window.pgSwapImage(img, fullSrc, function() { return seq === viewPhotoSeq; });
+    } else {
+      img.src = fullSrc;
+      if (img.complete && img.naturalWidth > 0) img.classList.remove('is-pending');
+    }
+  }
+
+  function predecodePhoto(src, maxWaitMs) {
+    if (!src) return Promise.resolve();
+    var pre = new Image();
+    pre.src = src;
+    var ready = typeof pre.decode === 'function' ? pre.decode().catch(function() {}) : Promise.resolve();
+    return Promise.race([ready, new Promise(function(resolve) { setTimeout(resolve, maxWaitMs); })]);
   }
 
   var viewCarouselHost = document.getElementById('viewPostCarouselHost');
@@ -1083,7 +1131,11 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     }
     activePostId = btn.dataset.postId;
     activePostDataset = Object.assign({}, btn.dataset);
-    applyViewPostAspect(btn.dataset.imgW, btn.dataset.imgH);
+    viewPhotoSeq++;
+    if (window.pgAmbient) window.pgAmbient.clear(viewImageWrap);
+    var preview = readyPreviewSrc(btn);
+    var hasDims = Number(btn.dataset.imgW) > 0 && Number(btn.dataset.imgH) > 0;
+    applyViewPostAspect(hasDims ? btn.dataset.imgW : (preview ? preview.w : 0), hasDims ? btn.dataset.imgH : (preview ? preview.h : 0));
 
     var mediaUrls = [];
     if (btn.dataset.media) {
@@ -1103,7 +1155,7 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
       var dotsHtml = '';
       for (var mi = 0; mi < mediaUrls.length; mi++) {
         var uSafe = escapeHtmlClient(mediaUrls[mi]);
-        slidesHtml += '<div class="pg-carousel-slide" data-full-src="' + uSafe + '"><img class="post-view-image" src="' + uSafe + '" alt="" loading="' + (mi === 0 ? 'eager' : 'lazy') + '"></div>';
+        slidesHtml += '<div class="pg-carousel-slide" data-full-src="' + uSafe + '"><img class="post-view-image"' + (mi === 0 ? '' : ' src="' + uSafe + '" loading="lazy"') + ' alt=""></div>';
         dotsHtml += '<button type="button" class="pg-carousel-dot' + (mi === 0 ? ' active' : '') + '" aria-label="' + (mi + 1) + '"></button>';
       }
       viewCarouselHost.innerHTML =
@@ -1113,13 +1165,7 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
         '<button type="button" class="pg-carousel-next">' + ${safeJsonForScript(CAROUSEL_NEXT_ICON)} + '</button>';
       viewCarouselDots.innerHTML = dotsHtml;
       var firstSlideImg = viewCarouselHost.querySelector('.post-view-image');
-      if (firstSlideImg) {
-        firstSlideImg.addEventListener('load', function() {
-          if (firstSlideImg.naturalWidth > 0 && firstSlideImg.naturalHeight > 0) {
-            applyViewPostAspect(firstSlideImg.naturalWidth, firstSlideImg.naturalHeight);
-          }
-        }, { once: true });
-      }
+      if (firstSlideImg) showViewPhoto(firstSlideImg, mediaUrls[0], preview, hasDims);
       if (window.pgBindCarousel) {
         window.pgBindCarousel(viewImageWrap, {
           dotsEl: viewCarouselDots,
@@ -1142,7 +1188,7 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
       if (viewImageWrap) viewImageWrap.removeAttribute('data-carousel-idx');
       viewImg.classList.remove('is-hidden');
       viewImg.style.display = '';
-      viewImg.src = btn.dataset.img || '';
+      showViewPhoto(viewImg, btn.dataset.img || '', preview, hasDims);
     }
     viewCaption.innerHTML = formatCaptionHtml(btn.dataset.caption || '');
     var likesCount = parseInt(btn.dataset.likesCount, 10) || 0;
@@ -1297,7 +1343,7 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
       viewCommentSubmitBtn.disabled = true;
       viewCommentSubmitBtn.classList.remove('active');
     }
-    loadComments(activePostId);
+    loadComments(activePostId, commentsCount);
     loadRelatedPosts(activePostId);
 
     if (window.markPostEngaged) {
@@ -2113,6 +2159,8 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
       pendingFocusComments = Boolean((openOpts && openOpts.focusComments) || pendingFocusCommentId > 0);
       chatReturnTarget = '';
       chatReturnUseHistoryBack = false;
+      await predecodePhoto(Array.isArray(p.media) && p.media.length > 1 ? p.media[0] : p.img, 350);
+      if (mySeq !== postModalFetchSeq) return false;
       openPost(fakeBtn, openOpts || {});
       return true;
     } catch (fe) {

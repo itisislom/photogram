@@ -39,7 +39,6 @@ export function renderGifPickerScript(t: Translations = ru): string {
     trendingLabel: t.gif.trendingLabel,
     emptyResults: t.gif.emptyResults,
     loadError: t.gif.loadError,
-    loading: t.gif.loading,
     gifLabel: t.gif.label,
   });
 
@@ -66,6 +65,10 @@ export function renderGifPickerScript(t: Translations = ru): string {
   var requestSeq = 0;
   var searchTimer = null;
   var trendingMemoryCache = null;
+  var trendingPromise = null;
+  var TRENDING_KEY = 'pg_gif_trending_v2';
+  var TRENDING_FRESH_MS = 180000;
+  var TRENDING_KEEP_MS = 86400000;
   var seenIds = {};
 
   var isDragging = false;
@@ -101,6 +104,48 @@ export function renderGifPickerScript(t: Translations = ru): string {
     return isValidKlipyUrl(inner) ? inner : null;
   }
 
+  function escAttr(v) {
+    return String(v === null || v === undefined ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function readGifHint(url) {
+    var s = String(url || '').trim();
+    var cutAt = s.indexOf('#');
+    var out = { src: cutAt === -1 ? s : s.slice(0, cutAt), width: 0, height: 0, poster: '' };
+    if (cutAt === -1) return out;
+    var m = /^([0-9]{1,4})x([0-9]{1,4})(?:[/]([A-Za-z0-9_-]{1,80}[.]jpe?g))?$/.exec(s.slice(cutAt + 1));
+    if (!m) return out;
+    out.width = Number(m[1]) || 0;
+    out.height = Number(m[2]) || 0;
+    if (m[3]) out.poster = out.src.slice(0, out.src.lastIndexOf('/') + 1) + m[3];
+    return out;
+  }
+
+  function gifHtml(url, imgClass, meta) {
+    if (!isValidKlipyUrl(url)) return '';
+    var opts = meta || {};
+    var hint = readGifHint(url);
+    var w = hint.width || Number(opts.width) || 0;
+    var h = hint.height || Number(opts.height) || 0;
+    var poster = hint.poster || (isValidKlipyUrl(opts.posterUrl) ? readGifHint(opts.posterUrl).src : '');
+    if (poster === hint.src) poster = '';
+    var sized = w > 0 && h > 0;
+    return '<span class="pg-gif' + (sized ? '' : ' no-size') + '"' + (sized ? ' style="aspect-ratio:' + w + '/' + h + '"' : '') + '>' +
+      (poster ? '<img class="pg-gif-poster" src="' + escAttr(poster) + '" alt="" aria-hidden="true" decoding="async" loading="' + (opts.lazyPoster ? 'lazy' : 'eager') + '" fetchpriority="high">' : '') +
+      '<img class="pg-gif-full ' + escAttr(imgClass || '') + '" src="' + escAttr(hint.src) + '" alt="' + escAttr(opts.alt || gifI18n.gifLabel) + '" loading="lazy" decoding="async">' +
+      '</span>';
+  }
+  window.pgGifHtml = gifHtml;
+
+  function settleGif(e) {
+    var img = e.target;
+    if (!img || !img.classList || !img.classList.contains('pg-gif-full')) return;
+    var box = img.parentElement;
+    if (box) box.classList.add(e.type === 'load' ? 'is-loaded' : 'is-failed');
+  }
+  document.addEventListener('load', settleGif, true);
+  document.addEventListener('error', settleGif, true);
+
   window.pgIsValidKlipyUrl = isValidKlipyUrl;
   window.pgParseGifComment = parseGifComment;
 
@@ -124,7 +169,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
     }
   }
 
-  function createGifTile(item) {
+  function createGifTile(item, eagerPoster) {
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'gif-picker-tile';
@@ -134,17 +179,18 @@ export function renderGifPickerScript(t: Translations = ru): string {
     var ratio = Math.max(0.55, Math.min(1.9, w / h));
     btn.style.aspectRatio = ratio.toFixed(3);
 
-    var img = document.createElement('img');
-    img.className = 'gif-picker-img';
-    img.src = item.preview_url || item.url;
-    img.alt = item.title || gifI18n.gifLabel;
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    btn.appendChild(img);
+    btn.innerHTML = gifHtml(item.preview_url || item.url, 'gif-picker-img', {
+      width: w,
+      height: h,
+      posterUrl: item.poster_url,
+      alt: item.title,
+      lazyPoster: !eagerPoster
+    });
 
     btn.addEventListener('click', function() {
       var chosenUrl = isValidKlipyUrl(item.url) ? item.url : (isValidKlipyUrl(item.preview_url) ? item.preview_url : '');
       if (!chosenUrl) return;
+      new Image().src = readGifHint(chosenUrl).src;
       var cb = activeOnSelect;
       closeGifPicker(false);
       if (typeof cb === 'function') {
@@ -161,8 +207,92 @@ export function renderGifPickerScript(t: Translations = ru): string {
     return btn;
   }
 
+  function clearSkeletons() {
+    if (!gridEl) return;
+    gridEl.removeAttribute('aria-busy');
+    gridEl.querySelectorAll('.gif-picker-skeleton').forEach(function(el) { el.remove(); });
+  }
+
+  function showSkeletons(count) {
+    if (!gridEl) return;
+    clearSkeletons();
+    gridEl.setAttribute('aria-busy', 'true');
+    var ratios = [1, 1.35, 0.85, 1.2, 1, 1.5];
+    for (var i = 0; i < count; i++) {
+      var el = document.createElement('div');
+      el.className = 'gif-picker-tile gif-picker-skeleton';
+      el.setAttribute('aria-hidden', 'true');
+      el.style.aspectRatio = String(ratios[i % ratios.length]);
+      el.innerHTML = '<span class="pg-gif"></span>';
+      gridEl.appendChild(el);
+    }
+  }
+
+  function readTrending() {
+    if (!trendingMemoryCache) {
+      try {
+        var saved = JSON.parse(localStorage.getItem(TRENDING_KEY) || 'null');
+        if (saved && Array.isArray(saved.items) && saved.items.length) trendingMemoryCache = saved;
+      } catch (e) {}
+    }
+    if (trendingMemoryCache && Math.abs(Date.now() - trendingMemoryCache.ts) < TRENDING_KEEP_MS) return trendingMemoryCache;
+    return null;
+  }
+
+  function refreshTrending() {
+    if (trendingPromise) return trendingPromise;
+    trendingPromise = fetch('/api/klipy/trending?page=1', { method: 'GET', headers: { Accept: 'application/json' } })
+      .then(function(res) { return res.ok ? res.json() : null; })
+      .then(function(data) {
+        if (!data || !Array.isArray(data.items)) return null;
+        var fresh = { ts: Date.now(), items: data.items, hasNext: Boolean(data.has_next) };
+        if (fresh.items.length) {
+          trendingMemoryCache = fresh;
+          try { localStorage.setItem(TRENDING_KEY, JSON.stringify(fresh)); } catch (e) {}
+        }
+        return fresh;
+      })
+      .catch(function() { return null; })
+      .finally(function() { trendingPromise = null; });
+    return trendingPromise;
+  }
+
+  var warmedAt = 0;
+  function warmGifs() {
+    if (Date.now() - warmedAt < TRENDING_FRESH_MS) return;
+    warmedAt = Date.now();
+    var link = document.querySelector('link[data-pg-gif-host]');
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'preconnect';
+      link.href = 'https://static.klipy.com';
+      link.setAttribute('data-pg-gif-host', '1');
+      document.head.appendChild(link);
+    }
+    var preload = function(c) {
+      if (!c) return;
+      c.items.slice(0, 9).forEach(function(it) {
+        if (isValidKlipyUrl(it.poster_url)) new Image().src = it.poster_url;
+      });
+    };
+    var cached = readTrending();
+    preload(cached);
+    if (!cached || Date.now() - cached.ts > TRENDING_FRESH_MS) refreshTrending().then(preload);
+  }
+
+  function onGifIntent(e) {
+    var el = e.target;
+    if (!el || !el.closest) return;
+    var host = el.closest('.comment-gif-btn, .dm-gif-btn') || el.closest('form, .dm-composer');
+    if (!host) return;
+    if (host.matches('.comment-gif-btn, .dm-gif-btn') || host.querySelector('.comment-gif-btn, .dm-gif-btn')) warmGifs();
+  }
+  document.addEventListener('pointerover', onGifIntent, { passive: true });
+  document.addEventListener('focusin', onGifIntent);
+
   function renderItems(items, append) {
     if (!gridEl) return;
+    clearSkeletons();
     if (!append) {
       gridEl.textContent = '';
       seenIds = {};
@@ -175,7 +305,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
       var key = String(it.id || it.url);
       if (seenIds[key]) continue;
       seenIds[key] = true;
-      frag.appendChild(createGifTile(it));
+      frag.appendChild(createGifTile(it, !append && added < 9));
       added++;
     }
     if (added > 0) {
@@ -188,11 +318,12 @@ export function renderGifPickerScript(t: Translations = ru): string {
     isLoading = true;
     if (!append) {
       if (gridEl) gridEl.textContent = '';
-      setStatus(gifI18n.loading);
       if (bodyEl) bodyEl.scrollTop = 0;
+      showSkeletons(9);
     } else {
-      setStatus(gifI18n.loading);
+      showSkeletons(3);
     }
+    setStatus('');
 
     var endpoint = query
       ? ('/api/klipy/search?q=' + encodeURIComponent(query) + '&page=' + encodeURIComponent(String(page)))
@@ -207,12 +338,10 @@ export function renderGifPickerScript(t: Translations = ru): string {
         if (seq !== requestSeq) return;
         if (!data || !Array.isArray(data.items)) {
           hasNext = false;
+          clearSkeletons();
           if (!append) setStatus(gifI18n.loadError);
           else setStatus('');
           return;
-        }
-        if (!query && page === 1 && data.items.length > 0) {
-          trendingMemoryCache = { ts: Date.now(), items: data.items, hasNext: Boolean(data.has_next) };
         }
         renderItems(data.items, append);
         currentPage = page;
@@ -226,6 +355,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
       .catch(function() {
         if (seq !== requestSeq) return;
         hasNext = false;
+        clearSkeletons();
         if (!append) setStatus(gifI18n.loadError);
         else setStatus('');
       })
@@ -238,14 +368,34 @@ export function renderGifPickerScript(t: Translations = ru): string {
     currentQuery = '';
     currentPage = 1;
     if (sectionLabel) sectionLabel.style.display = 'block';
-    if (trendingMemoryCache && (Date.now() - trendingMemoryCache.ts) < 180000) {
-      renderItems(trendingMemoryCache.items, false);
-      hasNext = Boolean(trendingMemoryCache.hasNext);
-      setStatus(trendingMemoryCache.items.length ? '' : gifI18n.emptyResults);
-      if (bodyEl) bodyEl.scrollTop = 0;
+    if (bodyEl) bodyEl.scrollTop = 0;
+    var seq = ++requestSeq;
+    isLoading = false;
+    var cached = readTrending();
+    if (cached) {
+      setStatus('');
+      renderItems(cached.items, false);
+      hasNext = Boolean(cached.hasNext);
+      if (Date.now() - cached.ts > TRENDING_FRESH_MS) refreshTrending();
       return;
     }
-    fetchGifPage('', 1, false);
+    isLoading = true;
+    hasNext = false;
+    setStatus('');
+    if (gridEl) gridEl.textContent = '';
+    showSkeletons(9);
+    refreshTrending().then(function(fresh) {
+      if (seq !== requestSeq) return;
+      isLoading = false;
+      clearSkeletons();
+      if (!fresh) {
+        setStatus(gifI18n.loadError);
+        return;
+      }
+      renderItems(fresh.items, false);
+      hasNext = fresh.hasNext;
+      setStatus(fresh.items.length ? '' : gifI18n.emptyResults);
+    });
   }
 
   function closeGifPicker(fromPop, fromSwipe) {

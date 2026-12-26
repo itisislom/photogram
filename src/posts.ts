@@ -1781,6 +1781,79 @@ export interface ExploreMusicPostItem extends Post {
   display_name: string;
   avatar_key: string;
   is_verified?: number | boolean;
+  is_original?: boolean;
+}
+
+interface RankedPostRow {
+  id: number;
+  caption: string | null;
+  likes_count: number;
+  comments_count: number;
+}
+
+const RANKED_POSTS_SCAN_LIMIT = 5000;
+
+const RANKED_POST_COLUMNS = `p.id, p.caption,
+              (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
+              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count`;
+
+export function rankPostsOriginalFirst(rows: RankedPostRow[]): number[] {
+  const items = rows.map((r) => ({
+    id: Number(r.id),
+    score: (Number(r.likes_count) || 0) + (Number(r.comments_count) || 0) * 2,
+  }));
+  if (items.length === 0) return [];
+  const originalId = items.reduce((min, r) => Math.min(min, r.id), items[0].id);
+  const rest = items.filter((r) => r.id !== originalId).sort((a, b) => b.score - a.score || b.id - a.id);
+  return [originalId, ...rest.map((r) => r.id)];
+}
+
+async function loadRankedPostPage(
+  env: Env,
+  rows: RankedPostRow[],
+  offset: number,
+  limit: number,
+): Promise<{ posts: ExploreMusicPostItem[]; nextCursor: number | null }> {
+  const rankedIds = rankPostsOriginalFirst(rows);
+  const pageIds = rankedIds.slice(offset, offset + limit);
+  if (pageIds.length === 0) return { posts: [], nextCursor: null };
+  const res = await env.DB.prepare(
+    `SELECT p.id, p.user_id, p.image_key,
+            COALESCE(p.image_width, 0) AS image_width,
+            COALESCE(p.image_height, 0) AS image_height,
+            p.caption, p.created_at, p.edited_at,
+            p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
+            u.username, u.display_name, u.avatar_key, u.is_verified,
+            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
+            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     WHERE p.id IN (${pageIds.map(() => '?').join(', ')})`,
+  )
+    .bind(...pageIds)
+    .all<ExploreMusicPostItem>();
+  const byId = new Map((res.results || []).map((r) => [Number(r.id), r]));
+  const posts: ExploreMusicPostItem[] = [];
+  for (const id of pageIds) {
+    const r = byId.get(id);
+    if (!r) continue;
+    posts.push({
+      ...r,
+      id,
+      user_id: Number(r.user_id),
+      image_width: Number(r.image_width) || 0,
+      image_height: Number(r.image_height) || 0,
+      likes_count: Number(r.likes_count) || 0,
+      comments_count: Number(r.comments_count) || 0,
+      is_verified: Boolean(Number(r.is_verified)),
+      is_original: id === rankedIds[0],
+      avatar_key: r.avatar_key || '',
+      display_name: r.display_name || r.username,
+    });
+  }
+  await attachPostMedia(env, posts);
+  const nextOffset = offset + limit;
+  return { posts, nextCursor: nextOffset < rankedIds.length ? nextOffset : null };
 }
 
 export interface ExploreMusicPostsResult {
@@ -1806,61 +1879,24 @@ export async function getPostsByMusicId(
     return { posts: [], total_count: 0, has_more: false, next_cursor: null, fallbackMeta: null };
   }
   const safeLimit = Math.max(1, Math.min(36, Math.floor(limit) || 24));
-  const safeCursor = cursor && Number.isInteger(cursor) && cursor > 0 ? cursor : null;
-
-  const listQuery = safeCursor
-    ? `SELECT p.id, p.user_id, p.image_key,
-              COALESCE(p.image_width, 0) AS image_width,
-              COALESCE(p.image_height, 0) AS image_height,
-              p.caption, p.created_at, p.edited_at,
-              p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
-              u.username, u.display_name, u.avatar_key, u.is_verified,
-              (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
-              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
-       FROM posts p
-       JOIN users u ON u.id = p.user_id
-       WHERE p.music_id = ? AND p.id < ?
-       ORDER BY p.id DESC
-       LIMIT ?`
-    : `SELECT p.id, p.user_id, p.image_key,
-              COALESCE(p.image_width, 0) AS image_width,
-              COALESCE(p.image_height, 0) AS image_height,
-              p.caption, p.created_at, p.edited_at,
-              p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
-              u.username, u.display_name, u.avatar_key, u.is_verified,
-              (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
-              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
-       FROM posts p
-       JOIN users u ON u.id = p.user_id
-       WHERE p.music_id = ?
-       ORDER BY p.id DESC
-       LIMIT ?`;
+  const safeCursor = cursor && Number.isInteger(cursor) && cursor > 0 ? cursor : 0;
 
   const [countRow, rowsRes] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS cnt FROM posts WHERE music_id = ?')
       .bind(cleanId)
       .first<{ cnt: number }>(),
-    safeCursor
-      ? env.DB.prepare(listQuery).bind(cleanId, safeCursor, safeLimit + 1).all<ExploreMusicPostItem>()
-      : env.DB.prepare(listQuery).bind(cleanId, safeLimit + 1).all<ExploreMusicPostItem>(),
+    env.DB.prepare(
+      `SELECT ${RANKED_POST_COLUMNS}
+       FROM posts p
+       WHERE p.music_id = ?
+       ORDER BY p.id ASC
+       LIMIT ?`,
+    )
+      .bind(cleanId, RANKED_POSTS_SCAN_LIMIT)
+      .all<RankedPostRow>(),
   ]);
 
-  const rawRows = rowsRes.results || [];
-  const hasMore = rawRows.length > safeLimit;
-  const pagePosts: ExploreMusicPostItem[] = rawRows.slice(0, safeLimit).map((r) => ({
-    ...r,
-    id: Number(r.id),
-    user_id: Number(r.user_id),
-    image_width: Number(r.image_width) || 0,
-    image_height: Number(r.image_height) || 0,
-    likes_count: Number(r.likes_count) || 0,
-    comments_count: Number(r.comments_count) || 0,
-    is_verified: Boolean(Number(r.is_verified)),
-    avatar_key: r.avatar_key || '',
-    display_name: r.display_name || r.username,
-  }));
-
-  await attachPostMedia(env, pagePosts);
+  const { posts: pagePosts, nextCursor } = await loadRankedPostPage(env, rowsRes.results || [], safeCursor, safeLimit);
 
   let fallbackMeta: { title: string; artist: string; cover: string } | null = null;
   for (const p of pagePosts) {
@@ -1876,11 +1912,10 @@ export async function getPostsByMusicId(
     }
   }
 
-  const nextCursor = hasMore && pagePosts.length > 0 ? pagePosts[pagePosts.length - 1].id : null;
   return {
     posts: pagePosts,
     total_count: Number(countRow?.cnt || 0),
-    has_more: hasMore,
+    has_more: nextCursor !== null,
     next_cursor: nextCursor,
     fallbackMeta,
   };
@@ -1949,7 +1984,7 @@ export async function getPostsByHashtag(
     return { tag: '', posts: [], total_count: 0, has_more: false, next_cursor: null, cover_image_key: '' };
   }
   const safeLimit = Math.max(1, Math.min(36, Math.floor(limit) || 24));
-  const safeCursor = cursor && Number.isInteger(cursor) && cursor > 0 ? cursor : null;
+  const safeCursor = cursor && Number.isInteger(cursor) && cursor > 0 ? cursor : 0;
 
   const likeLower = `%#${escapeSqlLikeValue(tag)}%`;
   const capTag = tag.charAt(0).toUpperCase() + tag.slice(1);
@@ -1962,106 +1997,25 @@ export async function getPostsByHashtag(
          OR EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND LOWER(pt.tag) = ?3)
        )`;
 
-  const batchLimit = Math.max(safeLimit * 3 + 12, 80);
-
-  const countPromise = env.DB.prepare(
-    `SELECT p.id, p.caption
+  const rowsRes = await env.DB.prepare(
+    `SELECT ${RANKED_POST_COLUMNS}
      FROM posts p
      WHERE ${matchClause}
-     ORDER BY p.id DESC
-     LIMIT 5000`,
+     ORDER BY p.id ASC
+     LIMIT ?4`,
   )
-    .bind(likeLower, likeCap, tag)
-    .all<{ id: number; caption: string }>();
+    .bind(likeLower, likeCap, tag, RANKED_POSTS_SCAN_LIMIT)
+    .all<RankedPostRow>();
 
-  const matchedPosts: ExploreMusicPostItem[] = [];
-  let scanCursor = safeCursor;
-  let reachedEnd = false;
-
-  for (let iter = 0; iter < 5 && matchedPosts.length < safeLimit + 1; iter++) {
-    const pageSql = scanCursor
-      ? `SELECT p.id, p.user_id, p.image_key,
-                COALESCE(p.image_width, 0) AS image_width,
-                COALESCE(p.image_height, 0) AS image_height,
-                p.caption, p.created_at, p.edited_at,
-                p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
-                u.username, u.display_name, u.avatar_key, u.is_verified,
-                (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
-                (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
-         FROM posts p
-         JOIN users u ON u.id = p.user_id
-         WHERE ${matchClause} AND p.id < ?4
-         ORDER BY p.id DESC
-         LIMIT ?5`
-      : `SELECT p.id, p.user_id, p.image_key,
-                COALESCE(p.image_width, 0) AS image_width,
-                COALESCE(p.image_height, 0) AS image_height,
-                p.caption, p.created_at, p.edited_at,
-                p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start, p.music_end,
-                u.username, u.display_name, u.avatar_key, u.is_verified,
-                (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
-                (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
-         FROM posts p
-         JOIN users u ON u.id = p.user_id
-         WHERE ${matchClause}
-         ORDER BY p.id DESC
-         LIMIT ?4`;
-
-    const res = scanCursor
-      ? await env.DB.prepare(pageSql).bind(likeLower, likeCap, tag, scanCursor, batchLimit).all<ExploreMusicPostItem>()
-      : await env.DB.prepare(pageSql).bind(likeLower, likeCap, tag, batchLimit).all<ExploreMusicPostItem>();
-
-    const rows = res.results || [];
-    if (rows.length === 0) {
-      reachedEnd = true;
-      break;
-    }
-
-    for (const r of rows) {
-      if (!captionHasExactHashtag(r.caption, tag)) continue;
-      matchedPosts.push({
-        ...r,
-        id: Number(r.id),
-        user_id: Number(r.user_id),
-        image_width: Number(r.image_width) || 0,
-        image_height: Number(r.image_height) || 0,
-        likes_count: Number(r.likes_count) || 0,
-        comments_count: Number(r.comments_count) || 0,
-        is_verified: Boolean(Number(r.is_verified)),
-        avatar_key: r.avatar_key || '',
-        display_name: r.display_name || r.username,
-      });
-      if (matchedPosts.length >= safeLimit + 1) break;
-    }
-
-    const lastId = Number(rows[rows.length - 1].id);
-    if (!Number.isInteger(lastId) || lastId <= 1 || rows.length < batchLimit) {
-      reachedEnd = true;
-      break;
-    }
-    scanCursor = lastId;
-  }
-
-  const countRowsRes = await countPromise;
-  let totalCount = 0;
-  for (const r of countRowsRes.results || []) {
-    if (captionHasExactHashtag(r.caption, tag)) {
-      totalCount++;
-    }
-  }
-
-  const hasMore = matchedPosts.length > safeLimit || (!reachedEnd && matchedPosts.length === safeLimit);
-  const pagePosts = matchedPosts.slice(0, safeLimit);
-  await attachPostMedia(env, pagePosts);
-
-  const nextCursor = hasMore && pagePosts.length > 0 ? pagePosts[pagePosts.length - 1].id : null;
+  const matchedRows = (rowsRes.results || []).filter((r) => captionHasExactHashtag(r.caption, tag));
+  const { posts: pagePosts, nextCursor } = await loadRankedPostPage(env, matchedRows, safeCursor, safeLimit);
   const coverImageKey = pagePosts.length > 0 ? pagePosts[0].image_key : '';
 
   return {
     tag,
     posts: pagePosts,
-    total_count: Math.max(totalCount, pagePosts.length),
-    has_more: hasMore && nextCursor !== null,
+    total_count: matchedRows.length,
+    has_more: nextCursor !== null,
     next_cursor: nextCursor,
     cover_image_key: coverImageKey,
   };

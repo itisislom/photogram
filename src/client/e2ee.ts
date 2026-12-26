@@ -162,6 +162,7 @@ export interface OwnDeviceItem {
   device_id: number;
   identity_key_pub: string;
   signing_key_pub: string;
+  signing_key_binding_sig?: string;
   approval_status: string;
   trust_origin: string;
   is_primary: boolean;
@@ -1691,6 +1692,12 @@ class SignalStore implements StorageType {
   }
 }
 
+interface DeviceTransferResult {
+  restoredMessages: number;
+  appliedTombstones: number;
+  importedRecoveryKey: boolean;
+}
+
 interface MiniBroadcastChannel {
   onmessage: ((ev: { data?: unknown }) => void) | null;
   postMessage(msg: unknown): void;
@@ -1726,6 +1733,7 @@ export class E2eeClient {
   private autoBackupEnabledCache: boolean | null = null;
   private autoBackupRunning = false;
   private activeReceiveTransfers = new Map<string, { ephPriv: CryptoKey; ephPub: string; deviceId: number }>();
+  private transferReceipts = new Map<string, Promise<DeviceTransferResult>>();
   private completeTransferInFlight = new Map<
     string,
     Promise<{ restoredMessages: number; appliedTombstones: number; importedRecoveryKey: boolean } | null>
@@ -1892,6 +1900,7 @@ export class E2eeClient {
     let pendingCount = 0;
     let approvedCount = 0;
     let listVersion = 0;
+    let listStale = false;
 
     if (!freshlyCreated) {
       const spkCreatedAt = await this.store.getSignedPreKeyCreatedAt();
@@ -1923,8 +1932,10 @@ export class E2eeClient {
           pending_count?: number;
           approved_count?: number;
           list_version?: number;
+          list_stale?: boolean;
         };
         if (!cntData.registered) needRegister = true;
+        listStale = Boolean(cntData.list_stale);
         prekeyCount = Number(cntData.prekey_count || 0);
         if (cntData.approval_status === 'approved' || cntData.approval_status === 'pending') {
           approvalStatus = cntData.approval_status;
@@ -1971,7 +1982,9 @@ export class E2eeClient {
         trust_origin?: string;
         is_primary?: boolean;
         list_version?: number;
+        list_stale?: boolean;
       };
+      listStale = Boolean(regData.list_stale);
       approvalStatus = regData.approval_status === 'pending' ? 'pending' : 'approved';
       trustOrigin = String(regData.trust_origin || 'first_device');
       isPrimary = Boolean(regData.is_primary);
@@ -2007,7 +2020,7 @@ export class E2eeClient {
       listVersion,
     };
 
-    if (approvalStatus === 'approved' && listVersion === 0) {
+    if (approvalStatus === 'approved' && (listVersion === 0 || listStale)) {
       try {
         await this.publishSignedDeviceListInternal(deviceId, identityKp);
       } catch {}
@@ -2044,7 +2057,6 @@ export class E2eeClient {
       device_list?: ServerDeviceList | null;
     };
     const currentVer = Number(data.device_list?.list_version || 0);
-    if (currentVer > 0) return currentVer;
     const approved: SignedDeviceListEntry[] = (data.devices || [])
       .filter((d) => d.approval_status === 'approved')
       .map((d) => ({
@@ -2054,6 +2066,18 @@ export class E2eeClient {
       }))
       .sort((a, b) => a.device_id - b.device_id);
     if (!approved.some((d) => d.device_id === myDeviceId)) return 0;
+    if (currentVer > 0 && data.device_list) {
+      const listed = new Map(data.device_list.devices.map((d) => [Number(d.device_id), d]));
+      const upToDate =
+        listed.size === approved.length &&
+        approved.some((d) => d.device_id === Number(data.device_list?.signer_device_id)) &&
+        approved.every((d) => {
+          const l = listed.get(d.device_id);
+          return Boolean(l) && l?.identity_key_pub === d.identity_key_pub && l?.signing_key_pub === d.signing_key_pub;
+        });
+      if (upToDate) return currentVer;
+    }
+    await this.assertTrustedOwnDevices(approved, data.device_list, myDeviceId);
     const nextVer = currentVer + 1;
     const msg = buildDeviceListCanonicalMsg(this.userId, nextVer, false, approved);
     const [ecdsaSig, signalSig] = await Promise.all([
@@ -2074,11 +2098,84 @@ export class E2eeClient {
         },
       }),
     });
-    if (postRes.ok && this.deviceStatus) {
-      this.deviceStatus.listVersion = nextVer;
+    if (postRes.ok) {
+      await this.store.setPinnedDeviceListVersion(this.userId, nextVer);
+      if (this.deviceStatus) this.deviceStatus.listVersion = nextVer;
       return nextVer;
     }
     return currentVer;
+  }
+
+  private async assertTrustedOwnDevices(
+    entries: SignedDeviceListEntry[],
+    deviceList: ServerDeviceList | null | undefined,
+    myDeviceId: number,
+  ): Promise<void> {
+    const reject = (): never => {
+      throw Object.assign(new Error('Device keys do not match the signed device list'), {
+        code: 'UNVERIFIED_DEVICE_LIST',
+      });
+    };
+    const identityKp = await this.store.getIdentityKeyPair();
+    const signingRec = await this.store.getDeviceSigningKey();
+    if (!identityKp || !signingRec) return reject();
+    const myIdentity = bytesToBase64(identityKp.pubKey);
+    const me = entries.find((e) => Number(e.device_id) === Number(myDeviceId));
+    if (me && (me.identity_key_pub !== myIdentity || me.signing_key_pub !== signingRec.pubSpki)) return reject();
+
+    const pinnedKeyOf = (deviceId: number): Promise<string | undefined> =>
+      this.store.getTrustedIdentityB64(makeDeviceAddress(this.userId, deviceId).getName());
+
+    const unpinned: SignedDeviceListEntry[] = [];
+    let pinnedCount = 0;
+    for (const entry of entries) {
+      if (Number(entry.device_id) === Number(myDeviceId)) continue;
+      const pinned = await pinnedKeyOf(Number(entry.device_id));
+      if (!pinned) {
+        unpinned.push(entry);
+        continue;
+      }
+      if (pinned !== entry.identity_key_pub) return reject();
+      pinnedCount++;
+    }
+    if (unpinned.length === 0) return;
+
+    const listVersion = Number(deviceList?.list_version || 0);
+    if (listVersion < (await this.store.getPinnedDeviceListVersion(this.userId))) return reject();
+    if (!deviceList || listVersion === 0) return;
+
+    const listed: SignedDeviceListEntry[] = (deviceList.devices || []).map((e) => ({
+      device_id: Number(e.device_id),
+      identity_key_pub: String(e.identity_key_pub || ''),
+      signing_key_pub: String(e.signing_key_pub || ''),
+    }));
+    for (const entry of unpinned) {
+      const match = listed.find((e) => e.device_id === Number(entry.device_id));
+      if (
+        !match ||
+        match.identity_key_pub !== entry.identity_key_pub ||
+        match.signing_key_pub !== entry.signing_key_pub
+      ) {
+        return reject();
+      }
+    }
+
+    const signerId = Number(deviceList.signer_device_id);
+    const signerKey =
+      signerId === Number(myDeviceId)
+        ? myIdentity
+        : (await pinnedKeyOf(signerId)) || listed.find((e) => e.device_id === signerId)?.identity_key_pub;
+    if (!signerKey) {
+      if (pinnedCount > 0) return reject();
+      return;
+    }
+    const canonical = buildDeviceListCanonicalMsg(
+      this.userId,
+      listVersion,
+      Boolean(deviceList.is_recovery_reset),
+      listed,
+    );
+    if (!(await verifySignalEd25519(signerKey, canonical, String(deviceList.signal_signature || '')))) return reject();
   }
 
   async refreshDeviceStatus(): Promise<DeviceStatusInfo> {
@@ -2180,7 +2277,10 @@ export class E2eeClient {
     return { devices: items, device_list: data.device_list || null };
   }
 
-  async approvePendingDevice(targetDeviceId: number): Promise<{ success: boolean; list_version: number }> {
+  async approvePendingDevice(
+    targetDeviceId: number,
+    expectedCode?: string,
+  ): Promise<{ success: boolean; list_version: number }> {
     return withCryptoLock(`pg_e2ee_u_${this.userId}:core`, async () => {
       const myDeviceId = await this.ensureInitialized();
       const identityKp = await this.store.getIdentityKeyPair();
@@ -2209,6 +2309,20 @@ export class E2eeClient {
         next_list_version: number;
         approved_devices: SignedDeviceListEntry[];
       };
+
+      if (expectedCode) {
+        const actualCode = await computeDeviceVerificationCode(
+          this.userId,
+          Number(targetDeviceId),
+          ch.target_identity_key_pub,
+          ch.target_signing_key_pub || '',
+        );
+        if (actualCode !== expectedCode) {
+          throw Object.assign(new Error('Device keys changed'), { code: 'TARGET_CHANGED' });
+        }
+      }
+      const { device_list: currentList } = await this.listOwnDevices();
+      await this.assertTrustedOwnDevices(ch.approved_devices || [], currentList, myDeviceId);
 
       const challengeMsg = buildApprovalChallengeMsg(
         this.userId,
@@ -2312,6 +2426,7 @@ export class E2eeClient {
             signing_key_pub: d.signing_key_pub || '',
           }))
           .sort((a, b) => a.device_id - b.device_id);
+        await this.assertTrustedOwnDevices(remaining, device_list, myDeviceId);
         const listMsg = buildDeviceListCanonicalMsg(this.userId, nextVer, false, remaining);
         const [ecdsaSig, signalSig] = await Promise.all([
           this.signEcdsaP256(listMsg),
@@ -3793,7 +3908,7 @@ export class E2eeClient {
   }
 
   async getSafetyNumberAndQr(partnerUserId: number): Promise<SafetyNumberInfo> {
-    await this.ensureInitialized();
+    const myDeviceId = await this.ensureInitialized();
     const localKp = await this.store.getIdentityKeyPair();
     if (!localKp) throw new Error('Missing local identity key');
 
@@ -3836,19 +3951,17 @@ export class E2eeClient {
       remoteKeyBufs.push(base64ToArrayBuffer(effectiveKey));
     }
 
-    const selfDevs = Array.isArray(data.self_devices) ? data.self_devices : [];
-    const sortedSelfDevs = [...selfDevs].sort((a, b) => Number(a.device_id) - Number(b.device_id));
-    const localKeyBufs: ArrayBuffer[] = [];
-    const seenSelfIds = new Set<number>();
-    for (const sd of sortedSelfDevs) {
+    const selfKeys = new Map<number, ArrayBuffer>();
+    for (const sd of Array.isArray(data.self_devices) ? data.self_devices : []) {
       const devId = Number(sd.device_id);
-      if (seenSelfIds.has(devId)) continue;
-      seenSelfIds.add(devId);
-      localKeyBufs.push(base64ToArrayBuffer(sd.identity_key_pub));
+      if (selfKeys.has(devId)) continue;
+      const pinned = await this.store.getTrustedIdentityB64(makeDeviceAddress(this.userId, devId).getName());
+      selfKeys.set(devId, base64ToArrayBuffer(pinned || sd.identity_key_pub));
     }
-    if (localKeyBufs.length === 0) {
-      localKeyBufs.push(localKp.pubKey);
-    }
+    selfKeys.set(Number(myDeviceId), localKp.pubKey);
+    const localKeyBufs = Array.from(selfKeys.keys())
+      .sort((a, b) => a - b)
+      .map((devId) => selfKeys.get(devId) as ArrayBuffer);
 
     const localCanonicalBuf = concatKeyBuffers(localKeyBufs);
     const remoteCanonicalBuf = concatKeyBuffers(remoteKeyBufs);
@@ -4053,6 +4166,7 @@ export class E2eeClient {
             }))
             .sort((a, b) => a.device_id - b.device_id);
           if (me && me.approval_status === 'approved' && remaining.length > 0) {
+            await this.assertTrustedOwnDevices(remaining, devData.device_list, deviceId);
             const nextVer = Number(devData.device_list?.list_version || 0) + 1;
             const listMsg = buildDeviceListCanonicalMsg(this.userId, nextVer, false, remaining);
             const [ecdsaSig, signalSig] = await Promise.all([
@@ -4271,9 +4385,34 @@ export class E2eeClient {
     message_count: number;
   }> {
     const keyBytes = await parseRecoveryKey(formattedKey);
-    await this.store.setBackupRecoveryKeyRaw(bytesToBase64(keyBytes));
-    await this.setAutoBackupEnabled(true);
-    const res = await this.backupNow({ forceFull: false, maxChunkRawBytes: opts?.maxChunkRawBytes });
+    const nextKeyB64 = bytesToBase64(keyBytes);
+    await this.ensureInitialized();
+    const prevKeyB64 = (await this.store.getBackupRecoveryKeyRaw()) || null;
+    const srv = await this.getBackupStatus();
+    let forceFull = false;
+    if (srv.exists && !(await this.recoveryKeyOpensBackup(keyBytes, srv))) {
+      const prevOpens =
+        prevKeyB64 !== null &&
+        prevKeyB64 !== nextKeyB64 &&
+        (await this.recoveryKeyOpensBackup(new Uint8Array(base64ToArrayBuffer(prevKeyB64)), srv));
+      if (!prevOpens) {
+        throw Object.assign(new Error('Recovery key does not open the existing backup'), {
+          code: 'WRONG_RECOVERY_KEY',
+        });
+      }
+      await this.backupNow({ maxChunkRawBytes: opts?.maxChunkRawBytes });
+      forceFull = true;
+    }
+
+    await this.store.setBackupRecoveryKeyRaw(nextKeyB64);
+    let res: Awaited<ReturnType<E2eeClient['backupNow']>>;
+    try {
+      await this.setAutoBackupEnabled(true);
+      res = await this.backupNow({ forceFull, maxChunkRawBytes: opts?.maxChunkRawBytes });
+    } catch (err) {
+      await this.store.setBackupRecoveryKeyRaw(prevKeyB64);
+      throw err;
+    }
     return {
       backup_epoch: res.backup_epoch,
       backup_version: res.backup_version,
@@ -4281,6 +4420,23 @@ export class E2eeClient {
       total_size_bytes: res.total_size_bytes,
       message_count: res.message_count,
     };
+  }
+
+  private async recoveryKeyOpensBackup(
+    rawKeyBytes: Uint8Array,
+    srv: {
+      backup_epoch: number;
+      kdf_salt: string;
+      chunks: Array<{ chunk_seq: number; iv_b64: string; sha256_b64: string; size_bytes: number }>;
+    },
+  ): Promise<boolean> {
+    try {
+      await this.downloadAndDecryptBackupChunks(rawKeyBytes, srv.backup_epoch, srv.kdf_salt, srv.chunks.slice(0, 1));
+      return true;
+    } catch (err: unknown) {
+      if ((err as { code?: string } | null)?.code === 'WRONG_RECOVERY_KEY') return false;
+      throw err;
+    }
   }
 
   private async downloadAndDecryptBackupChunks(
@@ -4424,7 +4580,7 @@ export class E2eeClient {
 
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
-      const mLen = JSON.stringify(m).length + 2;
+      const mLen = utf8ToArrayBuffer(JSON.stringify(m)).byteLength + 2;
       if (curMsgs.length > 0 && curSize + mLen > cap) {
         chunks.push({ messages: curMsgs, tombstones: chunks.length === 0 ? tombstones : [] });
         curMsgs = [];
@@ -4535,7 +4691,9 @@ export class E2eeClient {
           };
         }
 
-        const deltaRawBytes = JSON.stringify({ v: 1, messages: dirtyMessages, tombstones: dirtyTombstones }).length;
+        const deltaRawBytes = utf8ToArrayBuffer(
+          JSON.stringify({ v: 1, messages: dirtyMessages, tombstones: dirtyTombstones }),
+        ).byteLength;
         const baseChunks = Math.max(1, Math.min(srv.chunk_count, Number(srv.base_chunk_count || srv.chunk_count)));
         const deltaChunks = srv.chunk_count - baseChunks;
         const canAppendDelta =
@@ -4874,6 +5032,17 @@ export class E2eeClient {
       Boolean(device_list.is_recovery_reset),
       entries,
     );
+    await this.assertTrustedOwnDevices([listedMe, listedTarget, signerEntry], device_list, myDeviceId);
+    const bindingOk = await verifySignalEd25519(
+      listedTarget.identity_key_pub,
+      `pg-bind-v1|${this.userId}|${Number(targetDeviceId)}|${listedTarget.signing_key_pub}`,
+      String(target.signing_key_binding_sig || ''),
+    );
+    if (!bindingOk) {
+      throw Object.assign(new Error('Device signing key is not confirmed by its identity key'), {
+        code: 'UNVERIFIED_DEVICE_LIST',
+      });
+    }
     const sigOk = await verifySignalEd25519(
       signerEntry.identity_key_pub,
       canonical,
@@ -4978,6 +5147,7 @@ export class E2eeClient {
       transfer_id: string;
       requester_device_id: number;
       requester_eph_pub: string;
+      requester_sig?: string;
       status: string;
       expires_at: string;
       code6: string;
@@ -4995,6 +5165,7 @@ export class E2eeClient {
         transfer_id: string;
         requester_device_id: number;
         requester_eph_pub: string;
+        requester_sig?: string;
         status: string;
         expires_at: string;
       }>;
@@ -5025,7 +5196,19 @@ export class E2eeClient {
       if (Number(req.requesterDeviceId) === Number(myDeviceId)) {
         throw Object.assign(new Error('Cannot transfer to same device'), { code: 'SAME_DEVICE_TRANSFER' });
       }
-      await this.verifyOwnApprovedDeviceSigningKey(req.requesterDeviceId);
+      const requesterSigningPub = await this.verifyOwnApprovedDeviceSigningKey(req.requesterDeviceId);
+      const pendingRequest = (await this.listPendingDeviceTransfers()).find((x) => x.transfer_id === req.transferId);
+      if (!pendingRequest) {
+        throw Object.assign(new Error('Transfer request expired'), { code: 'TRANSFER_EXPIRED' });
+      }
+      const initMsg = `pg-transfer-init-v1|${this.userId}|${req.transferId}|${req.requesterDeviceId}|${req.requesterEphPub}`;
+      if (
+        !(await verifyEcdsaP256Local(requesterSigningPub, initMsg, String(pendingRequest.requester_sig || '')))
+      ) {
+        throw Object.assign(new Error('Transfer request is not signed by the receiving device'), {
+          code: 'INVALID_TRANSFER_SIG',
+        });
+      }
 
       if (req.expectedCode6) {
         const actualCode = await computeTransferCode6(
@@ -5136,11 +5319,20 @@ export class E2eeClient {
     });
   }
 
-  async completeDeviceTransferReceive(transferId: string): Promise<{
-    restoredMessages: number;
-    appliedTombstones: number;
-    importedRecoveryKey: boolean;
-  }> {
+  async completeDeviceTransferReceive(transferId: string): Promise<DeviceTransferResult> {
+    const running = this.transferReceipts.get(transferId);
+    if (running) return running;
+    const work = this.receiveDeviceTransfer(transferId);
+    this.transferReceipts.set(transferId, work);
+    try {
+      return await work;
+    } catch (err) {
+      this.transferReceipts.delete(transferId);
+      throw err;
+    }
+  }
+
+  private async receiveDeviceTransfer(transferId: string): Promise<DeviceTransferResult> {
     return withCryptoLock(`pg_e2ee_u_${this.userId}:backup`, async () => {
       const myDeviceId = await this.ensureInitialized();
       const session = await this.loadReceiveTransferSession(transferId, myDeviceId);
@@ -5265,18 +5457,14 @@ export class E2eeClient {
       this.activeReceiveTransfers.delete(transferId);
       this.removePersistedReceiveTransferSession(transferId);
 
-      const compRes = await this.fetchImpl('/api/e2ee/transfer/complete', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transfer_id: transferId, device_id: myDeviceId }),
-      });
-      if (!compRes.ok) {
-        const errData = (await compRes.json().catch(() => ({}))) as { error?: string; code?: string };
-        throw Object.assign(new Error(errData.error || 'Transfer completion failed'), {
-          code: errData.code || 'TRANSFER_COMPLETE_FAILED',
+      try {
+        await this.fetchImpl('/api/e2ee/transfer/complete', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transfer_id: transferId, device_id: myDeviceId }),
         });
-      }
+      } catch {}
 
       this.postSync({ type: 'backup_restored', restoredMessages, importedHistoryKey });
       if (restoredMessages > 0 && (await this.hasHistoryKey())) {

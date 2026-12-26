@@ -1,4 +1,5 @@
-import { handleIosEmoji } from './functions/emoji';
+import { handleIosEmoji, isIosEmojiEnabled } from './functions/emoji';
+import { setIosEmojiEnabled } from './pages/emoji';
 import { Env, User } from './types';
 import { getStyles } from './styles';
 import { handleLogin, handleRegister, handleLogout, handleChangePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
@@ -205,6 +206,7 @@ export default {
     const activeEnv = env.DATABASE_URL
       ? { ...env, DB: createPostgresClient(env.DATABASE_URL) }
       : env;
+    setIosEmojiEnabled(isIosEmojiEnabled(activeEnv));
     const url = new URL(request.url);
     const isMedia = url.pathname.startsWith('/media/');
     if (CANONICAL_REDIRECT_HOSTS.has(url.hostname.toLowerCase())) {

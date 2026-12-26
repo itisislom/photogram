@@ -5,6 +5,7 @@ export const kz: Translations = {
   name: 'Қазақша',
 
   common: {
+    originalBadge: 'ТҮПНҰСҚА',
     appName: 'Photogram',
     loading: 'Жүктелуде...',
     saving: 'Сақталуда...',
@@ -589,6 +590,7 @@ export const kz: Translations = {
     deviceApproveBtn: 'Растау',
     deviceApprovingBtn: 'Расталуда...',
     deviceApproveSuccess: 'Құрылғы расталды',
+    deviceErrUnverified: 'Бұл құрылғының кілттерін растау мүмкін болмады. Бетті жаңартып, кодтарды қайта салыстырыңыз.',
     deviceRevokeBtn: 'Ажырату',
     deviceRevokeConfirm: 'Бұл құрылғыны қорғалған хат алмасудан ажыратасыз ба?',
     deviceRevokeSuccess: 'Құрылғы ажыратылды',

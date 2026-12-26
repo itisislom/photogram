@@ -2750,18 +2750,18 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (hasGif) {
       var gifWrap = document.createElement('div');
       gifWrap.className = 'dm-msg-gif-wrap';
-      var gifImg = document.createElement('img');
-      gifImg.className = 'dm-msg-gif';
-      gifImg.src = gifUrl;
-      gifImg.alt = (payload && payload.gif && payload.gif.title) ? String(payload.gif.title) : state.gifLabel;
-      gifImg.loading = 'lazy';
-      gifImg.decoding = 'async';
-      gifImg.addEventListener('load', function() {
+      gifWrap.innerHTML = window.pgGifHtml(gifUrl, 'dm-msg-gif', {
+        width: payload.gif.width,
+        height: payload.gif.height,
+        posterUrl: payload.gif.previewUrl,
+        alt: payload.gif.title || state.gifLabel
+      });
+      var gifImg = gifWrap.querySelector('.dm-msg-gif');
+      if (gifImg) gifImg.addEventListener('load', function() {
         if (isPinnedToBottom || Date.now() < kbOpeningUntil) {
           pinScrollBottomNow();
         }
       });
-      gifWrap.appendChild(gifImg);
       bubble.appendChild(gifWrap);
     }
 
@@ -7419,29 +7419,12 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   var CONV_PRELOAD_TTL_MS = 35000;
   var dmSwitchSeq = 0;
   var dmSwitchAbort = null;
-  var dmAnimEnterTimer = null;
-  var dmAnimLeaveTimer = null;
 
   function invalidateConvPreload(convId) {
     var cid = Number(convId || 0);
     if (cid > 0) {
       delete convApiPreload[cid];
       delete threadFragCache[cid];
-    }
-  }
-
-  function clearDmThreadAnimTimers() {
-    if (dmAnimEnterTimer) {
-      clearTimeout(dmAnimEnterTimer);
-      dmAnimEnterTimer = null;
-    }
-    if (dmAnimLeaveTimer) {
-      clearTimeout(dmAnimLeaveTimer);
-      dmAnimLeaveTimer = null;
-    }
-    if (dmShellEl) {
-      dmShellEl.classList.remove('dm-thread-entering');
-      dmShellEl.classList.remove('dm-thread-leaving');
     }
   }
 
@@ -7633,10 +7616,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     cancelEditMode();
     clearPendingFile();
     hideBanner();
-    var isMobileSlide = window.innerWidth <= 768 && dmShellEl && dmShellEl.classList.contains('has-active-chat');
     if (pushHist) {
       try {
-        history.pushState({ spa: true, dmInPlace: true, pgNavKind: 'pop' }, '', '/messages');
+        history.pushState({ spa: true, dmInPlace: true }, '', '/messages');
       } catch (e) {}
     }
     if (convListEl) {
@@ -7645,7 +7627,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       });
     }
     function finalizeCloseUi() {
-      clearDmThreadAnimTimers();
       saveCurrentThreadToCache();
       state.activeConversationId = 0;
       state.activePartnerId = 0;
@@ -7660,29 +7641,17 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       document.documentElement.classList.remove('dm-lock-scroll');
       document.body.classList.remove('dm-lock-scroll');
     }
-    if (isMobileSlide && dmShellEl) {
-      clearDmThreadAnimTimers();
-      dmShellEl.classList.add('dm-thread-leaving');
-      dmAnimLeaveTimer = setTimeout(function() {
-        finalizeCloseUi();
-      }, 185);
-      return;
-    }
     finalizeCloseUi();
   }
 
   async function openConversationInPlace(partner, pushHist) {
     if (!partner || !partner.convId || !partner.username) return false;
     var targetConvId = Number(partner.convId);
-    if (targetConvId === Number(state.activeConversationId || 0) && dmActiveWrapEl && dmActiveWrapEl.style.display !== 'none' && !(dmShellEl && dmShellEl.classList.contains('dm-thread-leaving'))) {
+    if (targetConvId === Number(state.activeConversationId || 0) && dmActiveWrapEl && dmActiveWrapEl.style.display !== 'none') {
       if (dmPageLayoutEl) dmPageLayoutEl.classList.add('dm-mobile-in-chat');
       if (dmShellEl) dmShellEl.classList.add('has-active-chat');
       return true;
     }
-
-    var wasLeaving = Boolean(dmShellEl && dmShellEl.classList.contains('dm-thread-leaving'));
-    var hadActiveChat = Boolean(dmShellEl && dmShellEl.classList.contains('has-active-chat')) && !wasLeaving;
-    clearDmThreadAnimTimers();
 
     var mySeq = ++dmSwitchSeq;
     if (dmSwitchAbort) {
@@ -7728,16 +7697,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (dmActiveWrapEl) dmActiveWrapEl.style.display = '';
     if (dmPageLayoutEl) dmPageLayoutEl.classList.add('dm-mobile-in-chat');
     if (dmShellEl) {
-      if (window.innerWidth <= 768 && !hadActiveChat) {
-        dmShellEl.classList.add('has-active-chat');
-        dmShellEl.classList.add('dm-thread-entering');
-        dmAnimEnterTimer = setTimeout(function() {
-          dmAnimEnterTimer = null;
-          if (dmShellEl) dmShellEl.classList.remove('dm-thread-entering');
-        }, 240);
-      } else {
-        dmShellEl.classList.add('has-active-chat');
-      }
+      dmShellEl.classList.add('has-active-chat');
     }
     if (window.innerWidth <= 768) {
       document.documentElement.classList.add('dm-lock-scroll');
@@ -7761,7 +7721,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     var nextPath = '/messages/' + encodeURIComponent(partner.username);
     if (pushHist) {
       try {
-        history.pushState({ spa: true, dmInPlace: true, pgNavKind: 'push' }, '', nextPath);
+        history.pushState({ spa: true, dmInPlace: true }, '', nextPath);
       } catch (e) {}
     }
 
@@ -8083,7 +8043,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
   extraCleanups.push(function() {
     window.removeEventListener('pg:dm-message-sent', onExternalDmSent);
-    clearDmThreadAnimTimers();
     threadFragCache = {};
     convApiPreload = {};
     window.__pgHandleDmPopstate = null;

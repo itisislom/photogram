@@ -260,6 +260,27 @@ async function getLatestDeviceList(env: Env, userId: number): Promise<Record<str
   };
 }
 
+async function isDeviceListStale(env: Env, userId: number): Promise<boolean> {
+  const [list, approvedRows] = await Promise.all([
+    getLatestDeviceList(env, userId),
+    env.DB.prepare(
+      `SELECT device_id, identity_key_pub, signing_key_pub
+       FROM e2ee_devices WHERE user_id = ? AND approval_status = 'approved'
+       ORDER BY device_id ASC`,
+    )
+      .bind(userId)
+      .all<DeviceRow>(),
+  ]);
+  if (!list) return false;
+  const approved: SignedDeviceListEntry[] = (approvedRows.results || []).map((r) => ({
+    device_id: Number(r.device_id),
+    identity_key_pub: r.identity_key_pub,
+    signing_key_pub: r.signing_key_pub || '',
+  }));
+  if (!approved.some((d) => d.device_id === Number(list.signer_device_id))) return true;
+  return !deviceListsEqual(list.devices as SignedDeviceListEntry[], approved);
+}
+
 async function upsertDeviceList(
   env: Env,
   userId: number,
@@ -445,10 +466,9 @@ export async function handleRegisterE2eeKeys(request: Request, env: Env): Promis
         .run();
     }
 
-    const nextSigningKeyPub = prevDev.signing_key_pub || signingKeyPub;
-    const nextSigningBindingSig = prevDev.signing_key_pub
-      ? prevDev.signing_key_binding_sig
-      : signingKeyBindingSig;
+    const keepSigningKey = Boolean(prevDev.signing_key_pub) && (isPrevApproved || !signingKeyPub);
+    const nextSigningKeyPub = keepSigningKey ? prevDev.signing_key_pub : signingKeyPub;
+    const nextSigningBindingSig = keepSigningKey ? prevDev.signing_key_binding_sig : signingKeyBindingSig;
     const nextLabel = deviceLabel || prevDev.device_label || '';
 
     await env.DB.prepare(
@@ -601,13 +621,14 @@ export async function handleRegisterE2eeKeys(request: Request, env: Env): Promis
     await insertPreKeysBatch(env, user.id, deviceId, prekeys.slice(0, canInsert));
   }
 
-  const [cntRow, listRow] = await Promise.all([
+  const [cntRow, listRow, listStale] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS cnt FROM e2ee_prekeys WHERE user_id = ? AND device_id = ?')
       .bind(user.id, deviceId)
       .first<{ cnt: number }>(),
     env.DB.prepare('SELECT list_version FROM e2ee_device_lists WHERE user_id = ?')
       .bind(user.id)
       .first<{ list_version: number }>(),
+    isDeviceListStale(env, user.id),
   ]);
 
   return jsonResponse(
@@ -619,6 +640,7 @@ export async function handleRegisterE2eeKeys(request: Request, env: Env): Promis
       trust_origin: trustOrigin,
       is_primary: isPrimary === 1,
       list_version: Number(listRow?.list_version || 0),
+      list_stale: listStale,
     },
     200,
   );
@@ -700,7 +722,7 @@ export async function handlePreKeyCount(request: Request, env: Env, url: URL): P
     return jsonResponse({ user_id: user.id, registered: false, prekey_count: 0 }, 200);
   }
 
-  const [cntRow, pendingRow, approvedRow, listRow] = await Promise.all([
+  const [cntRow, pendingRow, approvedRow, listRow, listStale] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS cnt FROM e2ee_prekeys WHERE user_id = ? AND device_id = ?')
       .bind(user.id, deviceId)
       .first<{ cnt: number }>(),
@@ -713,6 +735,7 @@ export async function handlePreKeyCount(request: Request, env: Env, url: URL): P
     env.DB.prepare('SELECT list_version FROM e2ee_device_lists WHERE user_id = ?')
       .bind(user.id)
       .first<{ list_version: number }>(),
+    isDeviceListStale(env, user.id),
   ]);
 
   return jsonResponse(
@@ -726,6 +749,7 @@ export async function handlePreKeyCount(request: Request, env: Env, url: URL): P
       pending_count: Number(pendingRow?.cnt || 0),
       approved_count: Number(approvedRow?.cnt || 0),
       list_version: Number(listRow?.list_version || 0),
+      list_stale: listStale,
     },
     200,
   );

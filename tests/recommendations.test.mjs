@@ -40,7 +40,7 @@ const requested = [];
 let upstream = () => new Response(png);
 globalThis.fetch = async (url) => { requested.push(String(url)); return upstream(); };
 try {
-  const get = (file, env = {}) => emoji.handleIosEmoji(env, file, 'https://photogram.local');
+  const get = (file, env = { IOS_EMOJI: 'on' }) => emoji.handleIosEmoji(env, file, 'https://photogram.local');
   const ok = await get('1f600.png');
   assert.equal(ok.status, 200);
   assert.equal(ok.headers.get('content-type'), 'image/png');
@@ -49,7 +49,7 @@ try {
   for (const bad of ['../1f600.png', '1f600.svg', '1F600.png', 'https://evil.example/1f600.png', '%2e%2e.png', '']) {
     assert.equal((await get(bad)).status, 404, `Must reject ${bad}`);
   }
-  assert.equal((await get('1f600.png', { IOS_EMOJI: 'off' })).status, 404, 'IOS_EMOJI=off must disable the feature');
+  assert.equal((await get('1f600.png', {})).status, 404, 'iOS emoji must stay off unless IOS_EMOJI=on');
   assert.equal(requested.length, before, 'Rejected names must never reach the upstream');
   upstream = () => new Response('<html>');
   assert.equal((await get('1f601.png')).status, 404, 'Non-PNG upstream content must be rejected');

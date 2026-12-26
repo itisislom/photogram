@@ -616,6 +616,20 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     }
   }
 
+  var pausedByHiddenTab = false;
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden) {
+      if (isOpen && !paused) {
+        pausedByHiddenTab = true;
+        pausePlayback();
+      }
+      return;
+    }
+    if (!pausedByHiddenTab) return;
+    pausedByHiddenTab = false;
+    resumePlayback();
+  });
+
   function syncLikeBtn(liked) {
     if (!likeBtn) return;
     likeBtn.classList.toggle('is-liked', Boolean(liked));

@@ -1495,6 +1495,12 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     syncBodyOverflow();
   }
 
+  function mapDeviceError(err) {
+    var code = err && err.code ? String(err.code) : '';
+    if (code === 'TARGET_CHANGED' || code === 'UNVERIFIED_DEVICE_LIST' || code === 'INVALID_TRANSFER_SIG') return secI18n.deviceErrUnverified;
+    return (err && err.message) || secI18n.networkError;
+  }
+
   async function renderDevicesList() {
     if (!devicesModalBody) return;
     while (devicesModalBody.firstChild) devicesModalBody.removeChild(devicesModalBody.firstChild);
@@ -1601,11 +1607,11 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
               apprBtn.disabled = true;
               apprBtn.textContent = secI18n.deviceApprovingBtn;
               try {
-                await c.approvePendingDevice(dev.device_id);
+                await c.approvePendingDevice(dev.device_id, dev.verification_code);
                 if (window.showAppToast) window.showAppToast(secI18n.deviceApproveSuccess);
                 await renderDevicesList();
               } catch (err) {
-                if (window.showAppToast) window.showAppToast((err && err.message) || secI18n.networkError);
+                if (window.showAppToast) window.showAppToast(mapDeviceError(err));
                 apprBtn.disabled = false;
                 apprBtn.textContent = secI18n.deviceApproveBtn;
               }
@@ -1629,7 +1635,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
                 if (window.showAppToast) window.showAppToast(secI18n.deviceRevokeSuccess);
                 await renderDevicesList();
               } catch (err) {
-                if (window.showAppToast) window.showAppToast((err && err.message) || secI18n.networkError);
+                if (window.showAppToast) window.showAppToast(mapDeviceError(err));
                 revBtn.disabled = false;
               }
             });
@@ -1758,7 +1764,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     if (code === 'NO_BACKUP_FOUND') return secI18n.backupErrNotFound;
     if (code === 'DEVICE_PENDING') return secI18n.backupErrPendingDevice;
     if (code === 'NO_RECOVERY_KEY') return secI18n.backupErrNoLocalKey;
-    return (err && err.message) || secI18n.networkError;
+    return mapDeviceError(err);
   }
 
   function formatBackupBytes(bytes) {
@@ -2023,6 +2029,10 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
         lastBackupStatus = st;
         if (nextVal && !st.has_local_key) {
           self.checked = false;
+          if (st.exists) {
+            setBackupError(secI18n.backupErrNoLocalKey);
+            return;
+          }
           await showKeySetupFlow();
           return;
         }

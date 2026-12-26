@@ -5,6 +5,7 @@ export const ru: Translations = {
   name: 'Русский',
 
   common: {
+    originalBadge: 'ОРИГИНАЛ',
     appName: 'Photogram',
     loading: 'Загрузка...',
     saving: 'Сохранение...',
@@ -604,6 +605,7 @@ export const ru: Translations = {
     deviceApproveBtn: 'Подтвердить',
     deviceApprovingBtn: 'Подтверждение...',
     deviceApproveSuccess: 'Устройство подтверждено',
+    deviceErrUnverified: 'Не удалось подтвердить ключи этого устройства. Обновите страницу и сверьте коды ещё раз.',
     deviceRevokeBtn: 'Отключить',
     deviceRevokeConfirm: 'Отключить это устройство от защищённой переписки?',
     deviceRevokeSuccess: 'Устройство отключено',

@@ -1703,34 +1703,28 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261226-v96', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261226-v99', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
   const stylesCssText = await stylesCssRes.text();
   assert.ok(
     stylesCssText.includes('html[data-nav-kind="tab"]')
-      && stylesCssText.includes('pgNavPushIn')
-      && /\.pg-view-pop \{[^}]*pgNavPopIn[^}]*!important/.test(stylesCssText)
-      && !stylesCssText.includes('html[data-nav-kind="push"] #appPageRoot {')
-      && !stylesCssText.includes('html[data-nav-kind="pop"] #appPageRoot {')
-      && stylesCssText.includes('html[data-nav-kind="push"] #appPageRoot > .app-layout > :not(.bottom-nav)')
-      && stylesCssText.includes('html[data-nav-kind="push"] .bottom-nav')
-      && !/@keyframes pgNav(?:Push|Pop)In \{\s*from \{\s*opacity/.test(stylesCssText)
+      && !/pgNav(?:Push|Pop)In|data-nav-kind="(?:push|pop)"|dmThreadSlide|pg-view-/.test(stylesCssText)
+      && stylesCssText.includes('.pg-ambient canvas')
       && !stylesCssText.includes('.explore-grid-item:hover img')
       && stylesCssText.includes('@media (hover: hover)')
       && stylesCssText.includes('.story-viewer-time')
       && stylesCssText.includes('.story-viewer-music-source')
       && stylesCssText.includes('.explore-load-spinner')
       && stylesCssText.includes('pgExploreSpin')
-      && stylesCssText.includes('dmThreadSlideIn')
       && stylesCssText.includes('.bottom-nav-item:active svg')
       && stylesCssText.includes('max-height: 18px')
       && stylesCssText.includes('.pics-like-count-btn')
       && stylesCssText.includes('.story-share-btn')
       && stylesCssText.includes('z-index: 22200;')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
-    '/app.css must include v96 navigation, hover-only Explore badge without image scale, story age/iTunes source styles, Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
+    '/app.css must include v99 instant navigation without slides, blurred photo background, hover-only Explore badge without image scale, story age/iTunes source styles, Explore circular spinner, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1744,9 +1738,9 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261226-v96"')
+    feedMusicHtml.includes('data-app-v="20261226-v99"')
       && feedMusicHtml.includes("p === '/messages'")
-      && feedMusicHtml.includes('function isMainTabPath(')
+      && !/resolveNavKind|isMainTabPath|__pgSlideView/.test(feedMusicHtml)
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')
       && feedMusicHtml.includes('function stepWarmMainTabs(')
       && feedMusicHtml.includes('nextNav.parentNode.replaceChild(liveNav, nextNav)')
@@ -1762,8 +1756,7 @@ try {
       && messagesNavHtml.includes('function markMessageListenedLocal(')
       && messagesNavHtml.includes('function persistMessageListened(')
       && messagesNavHtml.includes('ensureHistorySyncOnApprovedDevice')
-      && messagesNavHtml.includes('dm-thread-entering')
-      && messagesNavHtml.includes('dm-thread-leaving')
+      && !/dm-thread-(?:entering|leaving)/.test(messagesNavHtml)
       && !messagesNavHtml.includes('id="dmSafetyModal"')
       && !messagesNavHtml.includes('id="dmSafetyCheckBtn"'),
     '/messages must calibrate Telegram voice waveforms, sync voice listened state, trigger approved-device history sync, lock open menus, and omit the removed safety modal',

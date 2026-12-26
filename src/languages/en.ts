@@ -5,6 +5,7 @@ export const en: Translations = {
   name: 'English',
 
   common: {
+    originalBadge: 'ORIGINAL',
     appName: 'Photogram',
     loading: 'Loading...',
     saving: 'Saving...',
@@ -589,6 +590,7 @@ export const en: Translations = {
     deviceApproveBtn: 'Approve',
     deviceApprovingBtn: 'Approving...',
     deviceApproveSuccess: 'Device approved',
+    deviceErrUnverified: "This device's keys could not be verified. Refresh the page and compare the codes again.",
     deviceRevokeBtn: 'Remove',
     deviceRevokeConfirm: 'Remove this device from protected chats?',
     deviceRevokeSuccess: 'Device removed',

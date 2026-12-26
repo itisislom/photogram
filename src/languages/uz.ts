@@ -5,6 +5,7 @@ export const uz: Translations = {
   name: "O'zbekcha",
 
   common: {
+    originalBadge: 'ASL NUSXA',
     appName: 'Photogram',
     loading: 'Yuklanmoqda...',
     saving: 'Saqlanmoqda...',
@@ -589,6 +590,7 @@ export const uz: Translations = {
     deviceApproveBtn: 'Tasdiqlash',
     deviceApprovingBtn: 'Tasdiqlanmoqda...',
     deviceApproveSuccess: 'Qurilma tasdiqlandi',
+    deviceErrUnverified: 'Bu qurilma kalitlarini tasdiqlab bo‘lmadi. Sahifani yangilab, kodlarni qayta solishtiring.',
     deviceRevokeBtn: 'Uzish',
     deviceRevokeConfirm: 'Ushbu qurilmani himoyalangan yozishmadan uzasizmi?',
     deviceRevokeSuccess: 'Qurilma uzildi',

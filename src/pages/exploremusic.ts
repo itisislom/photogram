@@ -29,13 +29,14 @@ const HEART_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" 
 const COMMENT_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
 const CAROUSEL_BADGE_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M18 2H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/><path d="M4 8H2v12a2 2 0 0 0 2 2h12v-2H4V8z"/></svg>`;
 
-function renderGridTile(p: ExploreMusicPostItem, fallbackAlt: string): string {
+function renderGridTile(p: ExploreMusicPostItem, fallbackAlt: string, originalLabel: string): string {
   const isCarousel = Array.isArray(p.media) && p.media.length > 1;
   const href = `/u/${encodeURIComponent(p.username)}?post=${p.id}&from=back`;
   const thumbSrc = postMediaUrl(p.image_key, 'thumb');
   const altText = p.caption ? p.caption.slice(0, 100) : fallbackAlt;
-  return `<a href="${href}" class="profile-grid-item exploremusic-grid-item" data-post-id="${p.id}">
+  return `<a href="${href}" class="profile-grid-item exploremusic-grid-item${p.is_original ? ' is-original' : ''}" data-post-id="${p.id}">
     <img src="${thumbSrc}" alt="${escapeHtml(altText)}" loading="lazy" decoding="async">
+    ${p.is_original ? `<span class="grid-original-badge">${escapeHtml(originalLabel)}</span>` : ''}
     ${isCarousel ? `<span class="grid-carousel-badge" aria-hidden="true">${CAROUSEL_BADGE_ICON}</span>` : ''}
     <div class="profile-grid-overlay">
       <div class="profile-grid-stat">${HEART_ICON} <span>${p.likes_count ?? 0}</span></div>
@@ -94,7 +95,7 @@ export function exploreMusicPage(
 
   const gridHtml = data.posts.length > 0
     ? `<div class="profile-grid exploremusic-grid" id="exploreMusicGrid">
-        ${data.posts.map((p) => renderGridTile(p, displayTitle)).join('')}
+        ${data.posts.map((p) => renderGridTile(p, displayTitle, t.common.originalBadge)).join('')}
       </div>`
     : `<div class="profile-grid exploremusic-grid" id="exploreMusicGrid" style="display:none;"></div>
        <div class="profile-empty exploremusic-empty" id="exploreMusicEmpty">${escapeHtml(em.noPostsYet)}</div>`;
@@ -498,7 +499,7 @@ ${renderPostModalScript({ currentUserId: Number(_currentUser?.id || 0), intercep
   var activeObserver = null;
 
   function onVisibilityChange() {
-    if (document.hidden && isPlaying && audioEl) {
+    if (document.hidden && isPlaying && audioEl && !(window.pgPostMusic && window.pgPostMusic.playsInBackground())) {
       try { audioEl.pause(); } catch (e) {}
     }
   }

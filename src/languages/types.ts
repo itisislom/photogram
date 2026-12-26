@@ -11,6 +11,7 @@ export interface Translations {
   name: string;
 
   common: {
+    originalBadge: string;
     appName: string;
     loading: string;
     saving: string;
@@ -527,6 +528,7 @@ export interface Translations {
     deviceApproveBtn: string;
     deviceApprovingBtn: string;
     deviceApproveSuccess: string;
+    deviceErrUnverified: string;
     deviceRevokeBtn: string;
     deviceRevokeConfirm: string;
     deviceRevokeSuccess: string;
