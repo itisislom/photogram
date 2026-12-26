@@ -1698,22 +1698,18 @@ body {
 
 @keyframes pgNavPushIn {
   from {
-    opacity: 1;
     transform: translate3d(14%, 0, 0);
   }
   to {
-    opacity: 1;
     transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes pgNavPopIn {
   from {
-    opacity: 1;
     transform: translate3d(-8%, 0, 0);
   }
   to {
-    opacity: 1;
     transform: translate3d(0, 0, 0);
   }
 }
@@ -1732,13 +1728,13 @@ html[data-nav-kind="tab"] #appPageRoot .dm-shell {
 }
 
 html[data-nav-kind="push"] #appPageRoot > .app-layout > :not(.bottom-nav):not(.modal-backdrop):not(.pics-modal):not(script):not(style),
-html[data-nav-kind="push"] #appPageRoot > :not(.app-layout):not(.bottom-nav):not(.modal-backdrop):not(.pics-modal):not(script):not(style) {
+html[data-nav-kind="push"] #appPageRoot > :not(.app-layout):not(.bottom-nav):not(.publishmenu-screen):not(.publishstories-screen):not(.modal-backdrop):not(.pics-modal):not(script):not(style) {
   animation: pgNavPushIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both !important;
   will-change: transform;
 }
 
 html[data-nav-kind="pop"] #appPageRoot > .app-layout > :not(.bottom-nav):not(.modal-backdrop):not(.pics-modal):not(script):not(style),
-html[data-nav-kind="pop"] #appPageRoot > :not(.app-layout):not(.bottom-nav):not(.modal-backdrop):not(.pics-modal):not(script):not(style) {
+html[data-nav-kind="pop"] #appPageRoot > :not(.app-layout):not(.bottom-nav):not(.publishmenu-screen):not(.publishstories-screen):not(.modal-backdrop):not(.pics-modal):not(script):not(style) {
   animation: pgNavPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both !important;
   will-change: transform;
 }
@@ -10121,8 +10117,6 @@ body.dm-lock-scroll {
 .publishmenu-screen {
   position: fixed;
   inset: 0;
-  width: 100%;
-  height: 100dvh;
   background: #000000;
   color: #FFFFFF;
   overflow: hidden;
@@ -10413,8 +10407,8 @@ body.dm-lock-scroll {
 .publishmenu-mode-bar {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 18px;
+  justify-content: safe center;
+  gap: clamp(6px, 3vw, 18px);
   width: 100%;
   min-height: 44px;
   overflow-x: auto;
@@ -10432,7 +10426,8 @@ body.dm-lock-scroll {
 }
 
 .publishmenu-mode-item {
-  font-size: 13px;
+  flex-shrink: 0;
+  font-size: clamp(11px, 3.4vw, 13px);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -12701,8 +12696,6 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
 .publishstories-screen {
   position: fixed;
   inset: 0;
-  width: 100%;
-  height: 100dvh;
   background: #000000;
   color: #FFFFFF;
   z-index: 1200;
