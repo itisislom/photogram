@@ -694,6 +694,9 @@ export interface Translations {
     publishBtn: string;
     resetAdjust: string;
     sendMessagePlaceholder: string;
+    replySent: string;
+    replyRequestSent: string;
+    replyKeyChanged: string;
     likeAria: string;
     shareAria: string;
     moreAria: string;

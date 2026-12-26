@@ -7,6 +7,8 @@ import { ru } from '../languages/ru';
 
 const STORY_HEART_ICON = `<svg class="story-heart-svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
 
+const STORY_REPLY_SEND_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`;
+
 export function renderStoryViewerHtml(t: Translations = ru): string {
   return `
   <div class="story-viewer-backdrop" id="storyViewerModal" role="dialog" aria-modal="true" aria-hidden="true">
@@ -58,7 +60,8 @@ export function renderStoryViewerHtml(t: Translations = ru): string {
       <div class="story-viewer-bottom">
         <button type="button" class="story-views-btn" id="storyViewerViewsBtn" style="display:none;" aria-label="${escapeHtml(t.stories.viewersAria)}" title="${escapeHtml(t.stories.viewersTitle)}">${EYE_ICON}</button>
         <div class="story-reply-pill" id="storyReplyPill">
-          <input type="text" class="story-reply-input" id="storyReplyInput" maxlength="400" autocomplete="off" placeholder="${escapeHtml(t.stories.sendMessagePlaceholder)}" aria-label="${escapeHtml(t.stories.sendMessagePlaceholder)}">
+          <input type="text" class="story-reply-input" id="storyReplyInput" maxlength="400" autocomplete="off" enterkeyhint="send" placeholder="${escapeHtml(t.stories.sendMessagePlaceholder)}" aria-label="${escapeHtml(t.stories.sendMessagePlaceholder)}">
+          <button type="button" class="story-reply-send-btn" id="storyReplySendBtn" aria-label="${escapeHtml(t.share.send)}" title="${escapeHtml(t.share.send)}">${STORY_REPLY_SEND_ICON}</button>
         </div>
         <button type="button" class="story-bottom-icon-btn story-like-btn" id="storyViewerLikeBtn" aria-label="${escapeHtml(t.stories.likeAria)}" aria-pressed="false">${STORY_HEART_ICON}</button>
         <button type="button" class="story-bottom-icon-btn story-share-btn" id="storyViewerShareBtn" aria-label="${escapeHtml(t.stories.shareAria)}">${SHARE_ICON}</button>
@@ -77,6 +80,10 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     unmuteMusic: t.post.unmuteMusic,
     soundOnIcon: POST_SOUND_ON_ICON,
     soundOffIcon: POST_SOUND_OFF_ICON,
+    replySent: t.stories.replySent,
+    replyRequestSent: t.stories.replyRequestSent,
+    storyUnavailable: t.share.storyUnavailable,
+    networkError: t.common.networkError,
     timeSec: t.stories.timeSec,
     timeMin: t.stories.timeMin,
     timeHour: t.stories.timeHour,
@@ -107,6 +114,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var viewsBtn = document.getElementById('storyViewerViewsBtn');
   var replyPill = document.getElementById('storyReplyPill');
   var replyInput = document.getElementById('storyReplyInput');
+  var replySendBtn = document.getElementById('storyReplySendBtn');
   var likeBtn = document.getElementById('storyViewerLikeBtn');
   var shareBtn = document.getElementById('storyViewerShareBtn');
 
@@ -128,6 +136,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var menuClosedAt = 0;
   var replyFocused = false;
   var replyBlurredAt = 0;
+  var replySendingKey = '';
+  var replyDrafts = Object.create(null);
   var touchStartY = 0;
   var touchStartX = 0;
   var swipingDown = false;
@@ -606,7 +616,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   }
 
   function resumePlayback() {
-    if (!paused || !isOpen) return;
+    if (!paused || !isOpen || (replySendingKey && replySendingKey === replyAuthorKey(stories[activeIdx]))) return;
     paused = false;
     startedAt = performance.now();
     rafId = requestAnimationFrame(tick);
@@ -614,6 +624,22 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (item && item.music && item.music.id && window.pgPostMusic && window.pgPostMusic.release) {
       try { window.pgPostMusic.release(); } catch (e) {}
     }
+  }
+
+  function replyAuthorKey(item) {
+    return String(item && item.authorUsername || '').trim().toLowerCase();
+  }
+
+  function stashReplyDraft() {
+    if (!replyInput) return;
+    var key = replyAuthorKey(stories[activeIdx] || stories[0]);
+    if (replyInput.value.trim()) replyDrafts[key] = replyInput.value;
+    else delete replyDrafts[key];
+    replyInput.value = '';
+  }
+
+  function restoreReplyDraft() {
+    if (replyInput) replyInput.value = replyDrafts[replyAuthorKey(stories[0])] || '';
   }
 
   function syncLikeBtn(liked) {
@@ -654,10 +680,11 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   function moveAuthor(dir) {
     var step = findQueueStep(dir);
     if (!step) return false;
+    stashReplyDraft();
     queuePos = step.pos;
     stories = step.list;
     optsRef = ownerViewerOpts(Number(stories[0].authorId || 0));
-    if (replyInput) replyInput.value = '';
+    restoreReplyDraft();
     if (card) {
       card.style.transform = '';
       card.style.opacity = '';
@@ -830,7 +857,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     }
     if (replyInput) {
       try { replyInput.blur(); } catch (be) {}
-      replyInput.value = '';
+      stashReplyDraft();
     }
     syncBodyLock();
     if (!fromPop && window.__pgPopOverlay) {
@@ -841,7 +868,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   window.openStoryViewer = function(list, startIndex, opts) {
     if (!modal || !Array.isArray(list) || list.length === 0) return false;
     stopStoryMusic(true);
+    if (isOpen) stashReplyDraft();
     stories = list.slice();
+    restoreReplyDraft();
     optsRef = opts || {};
     authorQueue = Array.isArray(optsRef.queue) ? optsRef.queue.slice() : [];
     queuePos = -1;
@@ -1131,6 +1160,23 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     });
   }
 
+  function storyShareMeta(item) {
+    return {
+      kind: 'story',
+      storyId: String(item.id || ('st_' + Date.now())),
+      authorId: Number(item.authorId || 0),
+      authorUsername: String(item.authorUsername || ''),
+      authorDisplayName: String(item.authorDisplayName || ''),
+      authorAvatar: String(item.authorAvatar || ''),
+      authorVerified: Boolean(item.authorVerified),
+      dataUrl: String(item.dataUrl || ''),
+      imageKey: String(item.imageKey || ''),
+      createdAt: Number(item.createdAt || Date.now()),
+      expiresAt: Number(item.expiresAt || (Number(item.createdAt || Date.now()) + 24 * 3600 * 1000)),
+      music: item.music || null
+    };
+  }
+
   if (shareBtn) {
     shareBtn.addEventListener('click', function(e) {
       e.stopPropagation();
@@ -1143,26 +1189,71 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         return;
       }
       if (typeof window.openShareSheet === 'function') {
-        window.openShareSheet({
-          kind: 'story',
-          storyId: String(item.id || ('st_' + Date.now())),
-          authorId: Number(item.authorId || 0),
-          authorUsername: String(item.authorUsername || ''),
-          authorDisplayName: String(item.authorDisplayName || ''),
-          authorAvatar: String(item.authorAvatar || ''),
-          authorVerified: Boolean(item.authorVerified),
-          dataUrl: String(item.dataUrl || ''),
-          imageKey: String(item.imageKey || ''),
-          createdAt: Number(item.createdAt || Date.now()),
-          expiresAt: Number(item.expiresAt || (Number(item.createdAt || Date.now()) + 24 * 3600 * 1000)),
-          music: item.music || null,
+        window.openShareSheet(Object.assign(storyShareMeta(item), {
           onClose: function() {
             if (isOpen) resumePlayback();
           }
-        });
+        }));
       } else {
         resumePlayback();
       }
+    });
+  }
+
+  async function findServerStory(item) {
+    var key = replyAuthorKey(item);
+    var pick = function(list) {
+      return (Array.isArray(list) ? list : []).filter(function(it) { return it && String(it.id) === String(item.id); })[0] || null;
+    };
+    return pick(storyCache.byUsername[key]) || pick(await fetchOwnerStories('', key));
+  }
+
+  async function sendReply() {
+    var item = stories[activeIdx];
+    var txt = replyInput ? replyInput.value.trim() : '';
+    if (!isOpen || !item || !txt || replySendingKey || isOwnStoryItem(item)) return;
+    var key = replyAuthorKey(item);
+    var result = null;
+    replySendingKey = key;
+    pausePlayback();
+    if (replyPill) replyPill.classList.add('is-sending');
+    if (replySendBtn) replySendBtn.disabled = true;
+    try {
+      var serverItem = await findServerStory(item);
+      result = (serverItem && !isOwnStoryItem(serverItem))
+        ? await window.sendStoryReply(storyShareMeta(serverItem), txt)
+        : { ok: false, error: cfg.storyUnavailable };
+    } catch (se) {}
+    replySendingKey = '';
+    if (replyPill) replyPill.classList.remove('is-sending');
+    if (replySendBtn) replySendBtn.disabled = false;
+    var sameAuthor = isOpen && replyAuthorKey(stories[activeIdx]) === key;
+    if (result && result.ok) {
+      if (String(replyDrafts[key] || '').trim() === txt) delete replyDrafts[key];
+      if (sameAuthor && replyInput.value.trim() === txt) {
+        replyInput.value = '';
+        replyInput.blur();
+      }
+    }
+    if (window.showAppToast) {
+      window.showAppToast(result && result.ok
+        ? (result.pending ? cfg.replyRequestSent : cfg.replySent)
+        : ((result && result.error) || cfg.networkError));
+    }
+    var shareSheet = document.getElementById('appShareSheet');
+    var busy = replyFocused || holdActive || swipingDown || swipingSide
+      || (menuEl && menuEl.classList.contains('visible'))
+      || (shareSheet && shareSheet.classList.contains('visible'));
+    if (sameAuthor && !busy) resumePlayback();
+  }
+
+  if (replySendBtn) {
+    replySendBtn.addEventListener('mousedown', function(e) {
+      e.preventDefault();
+    });
+    replySendBtn.addEventListener('click', function(e) {
+      e.stopPropagation();
+      sendReply();
     });
   }
 
@@ -1180,12 +1271,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       }
     });
     replyInput.addEventListener('keydown', function(e) {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
-        var txt = (replyInput.value || '').trim();
-        if (!txt) return;
-        replyInput.value = '';
-        replyInput.blur();
+        sendReply();
       }
     });
   }

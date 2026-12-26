@@ -13726,7 +13726,8 @@ html[data-theme="dark"] .story-reply-pill {
 }
 
 .story-reply-input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   border: none;
   outline: none;
   background: transparent;
@@ -13743,6 +13744,42 @@ html[data-theme="dark"] .story-reply-pill {
 
 html[data-theme="dark"] .story-reply-input::placeholder {
   color: rgba(255, 255, 255, 0.76);
+}
+
+.story-reply-send-btn {
+  display: none;
+  width: 44px;
+  height: 44px;
+  margin-right: -14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #FFFFFF;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.story-reply-send-btn svg {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: 50%;
+  background: var(--accent-color);
+}
+
+.story-reply-input:not(:placeholder-shown) + .story-reply-send-btn {
+  display: flex;
+}
+
+.story-reply-send-btn:active {
+  opacity: 0.72;
+}
+
+.story-reply-pill.is-sending {
+  opacity: 0.6;
 }
 
 .story-bottom-icon-btn {

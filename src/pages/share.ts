@@ -59,6 +59,9 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       noResults: t.share.noResults,
       goToMessages: t.share.goToMessages,
       partnerNotReady: t.share.partnerNotReady,
+      devicePending: t.security.devicePendingBanner,
+      keyChanged: t.stories.replyKeyChanged,
+      authRequired: t.common.authRequired,
       loading: t.common.loading,
       networkError: t.common.networkError,
       rateLimit: t.messages.errRateLimit,
@@ -295,123 +298,178 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     });
   }
 
+  function buildStoryPayload(meta) {
+    var storyId = String(meta.storyId || meta.id || '').trim();
+    var sAuthor = String(meta.authorUsername || '').trim();
+    var sDataUrl = typeof meta.dataUrl === 'string' ? meta.dataUrl.trim() : '';
+    var sImgKey = safeMediaKey(meta.imageKey, 'stories/');
+    if (!storyId || !sAuthor || (!sDataUrl && !sImgKey)) return null;
+    var sCreated = Number(meta.createdAt || Date.now());
+    var sExpires = Number(meta.expiresAt || (sCreated + 24 * 3600 * 1000));
+    return {
+      dataUrl: sDataUrl,
+      story: {
+        storyId: storyId,
+        authorId: Math.max(0, Math.floor(Number(meta.authorId || 0))) || undefined,
+        authorUsername: sAuthor,
+        authorDisplayName: String(meta.authorDisplayName || '').trim().slice(0, 80) || undefined,
+        authorAvatar: safeMediaKey(meta.authorAvatar, 'avatars/') || undefined,
+        authorVerified: Boolean(meta.authorVerified),
+        imageKey: sImgKey || undefined,
+        createdAt: sCreated,
+        expiresAt: sExpires,
+        music: (meta.music && meta.music.id && /^[0-9]{1,18}$/.test(String(meta.music.id)))
+          ? {
+              id: String(meta.music.id),
+              title: String(meta.music.title || '').slice(0, 140),
+              artist: String(meta.music.artist || '').slice(0, 140),
+              cover_hash: String(meta.music.cover_hash || ''),
+              start: typeof meta.music.start === 'number' ? meta.music.start : 0,
+              end: typeof meta.music.end === 'number' ? meta.music.end : 15
+            }
+          : null
+      }
+    };
+  }
+
+  function describeSendError(err) {
+    var code = err && err.code ? err.code : '';
+    if (code === 'SERVER' && err.message) return err.message;
+    if (code === 'PARTNER_NOT_READY') return i18n.partnerNotReady;
+    if (code === 'DEVICE_PENDING') return i18n.devicePending;
+    if (code === 'KEY_CHANGED') return i18n.keyChanged;
+    if (code === 'AUTH') return i18n.authRequired;
+    return i18n.networkError;
+  }
+
+  async function deliverEncrypted(opts) {
+    var convId = Number(opts.convId || 0);
+    var partnerId = Number(opts.partnerId || 0);
+    var post = opts.post || null;
+    var story = opts.story || null;
+    var storyDataUrl = opts.storyDataUrl || '';
+    var myUid = await resolveCurrentUserId();
+    if (!myUid) throw Object.assign(new Error('Not signed in'), { code: 'AUTH' });
+    if (typeof window.loadPhotogramE2ee !== 'function') {
+      throw Object.assign(new Error('E2EE unavailable'), { code: 'NETWORK' });
+    }
+    var mod = await window.loadPhotogramE2ee();
+    var client = mod.getClient(myUid);
+    await client.ensureInitialized();
+
+    var useServerKey = Boolean(story && story.imageKey);
+    var decoded = (story && !useServerKey && storyDataUrl) ? dataUrlToBytes(storyDataUrl) : null;
+    if (story && !decoded && !useServerKey) {
+      throw Object.assign(new Error('Invalid story image'), { code: 'NETWORK' });
+    }
+    var enc = await client.encryptMessage({
+      partnerUserId: partnerId,
+      text: opts.text || '',
+      fileBytes: decoded ? decoded.bytes : null,
+      fileMime: decoded ? decoded.mime : undefined,
+      mediaKind: decoded ? 'image' : undefined,
+      sharedPost: post,
+      sharedStory: story
+    });
+    var res;
+    if (enc.encryptedBlob) {
+      var fd = new FormData();
+      if (convId > 0) fd.append('conversation_id', String(convId));
+      else fd.append('target_user_id', String(partnerId));
+      fd.append('sender_device_id', String(enc.senderDeviceId));
+      fd.append('envelopes', JSON.stringify(enc.envelopes));
+      fd.append('encrypted_media', enc.encryptedBlob, 'story.enc');
+      res = await fetch('/api/messages/send', {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: fd
+      });
+    } else {
+      res = await fetch('/api/messages/send', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversation_id: convId > 0 ? convId : undefined,
+          target_user_id: partnerId,
+          sender_device_id: enc.senderDeviceId,
+          envelopes: enc.envelopes,
+          shared_post_id: post ? post.postId : undefined
+        })
+      });
+    }
+
+    var data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || !data || !data.success) {
+      var msg = res.status === 429 ? i18n.rateLimit : ((data && data.error) || i18n.networkError);
+      throw Object.assign(new Error(msg), { code: 'SERVER' });
+    }
+    if (data.message && data.message.id && typeof client.cacheSentMessage === 'function') {
+      try { await client.cacheSentMessage(Number(data.message.id), enc.payload); } catch (ce) {}
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('pg:dm-message-sent', {
+        detail: {
+          conversationId: Number(data.conversation_id || convId || 0),
+          partnerId: partnerId,
+          message: data.message || null,
+          payload: enc.payload || null,
+          localMediaUrl: story ? (storyDataUrl || (useServerKey ? '/media/' + story.imageKey : '')) : ''
+        }
+      }));
+    } catch (evErr) {}
+    return data;
+  }
+
+  window.sendStoryReply = async function(meta, text) {
+    var built = meta ? buildStoryPayload(meta) : null;
+    var cleanText = String(text || '').trim();
+    if (!built || !built.story.authorId || !cleanText) return { ok: false, error: i18n.networkError };
+    try {
+      var data = await deliverEncrypted({
+        partnerId: built.story.authorId,
+        text: cleanText,
+        story: built.story,
+        storyDataUrl: built.dataUrl
+      });
+      return { ok: true, pending: data.request_status === 'pending' };
+    } catch (err) {
+      return { ok: false, error: describeSendError(err) };
+    }
+  };
+
   async function sendPostToConversation(convId, partnerId, btnEl) {
     if ((!activePost && !activeStory) || !partnerId || sentMap[partnerId] || sendingMap[partnerId]) return;
-    var myUid = await resolveCurrentUserId();
-    if (!myUid) return;
-    sendingMap[partnerId] = true;
+    var sent = sentMap;
+    var sending = sendingMap;
+    var post = activePost;
+    sending[partnerId] = true;
     if (btnEl) {
       btnEl.disabled = true;
       btnEl.textContent = i18n.sending;
     }
 
     try {
-      if (typeof window.loadPhotogramE2ee !== 'function') {
-        throw Object.assign(new Error('E2EE unavailable'), { code: 'NETWORK' });
+      var data = await deliverEncrypted({
+        convId: convId,
+        partnerId: partnerId,
+        text: noteInput ? noteInput.value.trim().slice(0, 500) : '',
+        post: post,
+        story: activeStory,
+        storyDataUrl: activeStoryDataUrl
+      });
+      if (post && typeof data.shares_count === 'number') {
+        syncShareCountDom(post.postId, data.shares_count);
       }
-      var mod = await window.loadPhotogramE2ee();
-      var client = mod.getClient(myUid);
-      await client.ensureInitialized();
-
-      var noteText = noteInput ? noteInput.value.trim().slice(0, 500) : '';
-      var enc;
-      var res;
-      var localPreviewForEvent = '';
-
-      if (activeStory) {
-        var useServerKey = Boolean(activeStory.imageKey && activeStory.imageKey.indexOf('stories/') === 0);
-        var decoded = (!useServerKey && activeStoryDataUrl) ? dataUrlToBytes(activeStoryDataUrl) : null;
-        if (!decoded && !useServerKey) {
-          throw Object.assign(new Error('Invalid story image'), { code: 'NETWORK' });
-        }
-        localPreviewForEvent = activeStoryDataUrl || (useServerKey ? '/media/' + activeStory.imageKey : '');
-        enc = await client.encryptMessage({
-          partnerUserId: partnerId,
-          text: noteText,
-          fileBytes: decoded ? decoded.bytes : null,
-          fileMime: decoded ? decoded.mime : undefined,
-          mediaKind: decoded ? 'image' : undefined,
-          sharedStory: activeStory
-        });
-        if (enc.encryptedBlob) {
-          var fd = new FormData();
-          if (convId > 0) fd.append('conversation_id', String(convId));
-          else fd.append('target_user_id', String(partnerId));
-          fd.append('sender_device_id', String(enc.senderDeviceId));
-          fd.append('envelopes', JSON.stringify(enc.envelopes));
-          fd.append('encrypted_media', enc.encryptedBlob, 'story.enc');
-          res = await fetch('/api/messages/send', {
-            method: 'POST',
-            credentials: 'same-origin',
-            body: fd
-          });
-        } else {
-          res = await fetch('/api/messages/send', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              conversation_id: convId > 0 ? convId : undefined,
-              target_user_id: partnerId,
-              sender_device_id: enc.senderDeviceId,
-              envelopes: enc.envelopes
-            })
-          });
-        }
-      } else {
-        enc = await client.encryptMessage({
-          partnerUserId: partnerId,
-          text: noteText,
-          sharedPost: activePost
-        });
-        res = await fetch('/api/messages/send', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            conversation_id: convId > 0 ? convId : undefined,
-            target_user_id: partnerId,
-            sender_device_id: enc.senderDeviceId,
-            envelopes: enc.envelopes,
-            shared_post_id: activePost.postId
-          })
-        });
-      }
-
-      var data = null;
-      try { data = await res.json(); } catch (e) {}
-      if (!res.ok || !data || !data.success) {
-        var msg = res.status === 429 ? i18n.rateLimit : ((data && data.error) || i18n.networkError);
-        if (window.showAppToast) window.showAppToast(msg);
-        return;
-      }
-      if (data.message && data.message.id && typeof client.cacheSentMessage === 'function') {
-        try { await client.cacheSentMessage(Number(data.message.id), enc.payload); } catch (ce) {}
-      }
-      if (activePost && typeof data.shares_count === 'number') {
-        syncShareCountDom(activePost.postId, data.shares_count);
-      }
-      try {
-        window.dispatchEvent(new CustomEvent('pg:dm-message-sent', {
-          detail: {
-            conversationId: Number(data.conversation_id || convId || 0),
-            partnerId: Number(partnerId || 0),
-            message: data.message || null,
-            payload: enc.payload || null,
-            localMediaUrl: localPreviewForEvent
-          }
-        }));
-      } catch (evErr) {}
-      sentMap[partnerId] = true;
+      sent[partnerId] = true;
       if (window.showAppToast) window.showAppToast(i18n.sentToast);
     } catch (err) {
-      var code = err && err.code ? err.code : '';
-      var errMsg = code === 'PARTNER_NOT_READY' ? i18n.partnerNotReady : i18n.networkError;
-      if (window.showAppToast) window.showAppToast(errMsg);
+      if (window.showAppToast) window.showAppToast(describeSendError(err));
     } finally {
-      delete sendingMap[partnerId];
+      delete sending[partnerId];
       if (btnEl) {
-        var done = Boolean(sentMap[partnerId]);
+        var done = Boolean(sent[partnerId]);
         btnEl.disabled = done;
         btnEl.textContent = done ? i18n.sent : i18n.send;
         btnEl.className = 'btn btn-sm share-send-btn ' + (done ? 'btn-secondary is-sent' : 'btn-primary');
@@ -577,42 +635,17 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     }
 
     if (isStory) {
-      var storyId = String(meta.storyId || meta.id || '').trim();
-      var sAuthor = String(meta.authorUsername || '').trim();
-      var sDataUrl = typeof meta.dataUrl === 'string' ? meta.dataUrl.trim() : '';
-      var sImgKey = safeMediaKey(meta.imageKey, 'stories/');
-      if (!storyId || !sAuthor || (!sDataUrl && !sImgKey)) return;
-      var sCreated = Number(meta.createdAt || Date.now());
-      var sExpires = Number(meta.expiresAt || (sCreated + 24 * 3600 * 1000));
+      var built = buildStoryPayload(meta);
+      if (!built) return;
       activePost = null;
-      activeStory = {
-        storyId: storyId,
-        authorId: Math.max(0, Math.floor(Number(meta.authorId || 0))) || undefined,
-        authorUsername: sAuthor,
-        authorDisplayName: String(meta.authorDisplayName || '').trim().slice(0, 80) || undefined,
-        authorAvatar: safeMediaKey(meta.authorAvatar, 'avatars/') || undefined,
-        authorVerified: Boolean(meta.authorVerified),
-        imageKey: sImgKey || undefined,
-        createdAt: sCreated,
-        expiresAt: sExpires,
-        music: (meta.music && meta.music.id && /^[0-9]{1,18}$/.test(String(meta.music.id)))
-          ? {
-              id: String(meta.music.id),
-              title: String(meta.music.title || '').slice(0, 140),
-              artist: String(meta.music.artist || '').slice(0, 140),
-              cover_hash: String(meta.music.cover_hash || ''),
-              start: typeof meta.music.start === 'number' ? meta.music.start : 0,
-              end: typeof meta.music.end === 'number' ? meta.music.end : 15
-            }
-          : null
-      };
-      activeStoryDataUrl = sDataUrl;
+      activeStory = built.story;
+      activeStoryDataUrl = built.dataUrl;
       activeOnClose = typeof meta.onClose === 'function' ? meta.onClose : null;
       if (thumbEl) {
         thumbEl.classList.add('is-story');
-        thumbEl.src = sDataUrl || ('/media/' + sImgKey);
+        thumbEl.src = built.dataUrl || ('/media/' + built.story.imageKey);
       }
-      if (authorEl) authorEl.textContent = '@' + sAuthor;
+      if (authorEl) authorEl.textContent = '@' + built.story.authorUsername;
     } else {
       var postId = parseInt(String(meta.postId || 0), 10);
       var authorUsername = String(meta.authorUsername || '').trim();

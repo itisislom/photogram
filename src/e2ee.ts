@@ -15,6 +15,7 @@ const MAX_DEVICES_PER_USER = 5;
 const MAX_PENDING_DEVICES_PER_USER = 5;
 const MAX_PREKEYS_BATCH = 100;
 const MAX_PREKEYS_PER_DEVICE = 120;
+const PREKEY_INSERT_CHUNK = 25;
 const REGISTER_LIMIT_PER_HOUR = 30;
 const BUNDLE_LIMIT_PER_MIN = 20;
 const BUNDLE_PAIR_LIMIT_PER_5MIN = 6;
@@ -332,18 +333,14 @@ async function insertPreKeysBatch(
   deviceId: number,
   prekeys: Array<{ key_id: number; public_key: string }>,
 ): Promise<void> {
-  if (prekeys.length === 0) return;
-  const placeholders: string[] = [];
-  const params: unknown[] = [];
-  for (const pk of prekeys) {
-    placeholders.push('(?, ?, ?, ?)');
-    params.push(userId, deviceId, pk.key_id, pk.public_key);
+  for (let i = 0; i < prekeys.length; i += PREKEY_INSERT_CHUNK) {
+    const chunk = prekeys.slice(i, i + PREKEY_INSERT_CHUNK);
+    await env.DB.prepare(
+      `INSERT INTO e2ee_prekeys (user_id, device_id, key_id, public_key) VALUES ${chunk.map(() => '(?, ?, ?, ?)').join(', ')} ON CONFLICT(user_id, device_id, key_id) DO NOTHING`,
+    )
+      .bind(...chunk.flatMap((pk) => [userId, deviceId, pk.key_id, pk.public_key]))
+      .run();
   }
-  await env.DB.prepare(
-    `INSERT INTO e2ee_prekeys (user_id, device_id, key_id, public_key) VALUES ${placeholders.join(', ')} ON CONFLICT(user_id, device_id, key_id) DO NOTHING`,
-  )
-    .bind(...params)
-    .run();
 }
 
 function isUniqueConstraintError(err: unknown): boolean {
