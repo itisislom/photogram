@@ -2939,7 +2939,11 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (!msgId) return;
     var wrap = row.querySelector('.dm-msg-reactions');
     if (!wrap) return;
-    while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+    var shown = {};
+    while (wrap.firstChild) {
+      if (wrap.firstChild.getAttribute) shown[wrap.firstChild.getAttribute('data-react-emoji')] = true;
+      wrap.removeChild(wrap.firstChild);
+    }
     if (!Array.isArray(reactions) || reactions.length === 0) return;
     for (var i = 0; i < reactions.length; i++) {
       var r = reactions[i];
@@ -2960,6 +2964,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         btn.appendChild(cntSpan);
       }
       wrap.appendChild(btn);
+      if (row.isConnected && !shown[r.emoji] && window.pgPop) window.pgPop(btn);
     }
   }
 
@@ -2968,7 +2973,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (listEl.querySelector('.dm-msg-row[data-msg-id="' + m.id + '"]')) return;
     var emptyPlaceholder = document.getElementById('dmNoMsgs');
     if (emptyPlaceholder) emptyPlaceholder.remove();
-    listEl.appendChild(buildMessageRowEl(m, decryptedPayload, localMediaUrl, decReason));
+    var newRow = buildMessageRowEl(m, decryptedPayload, localMediaUrl, decReason);
+    listEl.appendChild(newRow);
+    if (window.pgRise) window.pgRise(newRow);
     if (Number(m.id) > state.lastMsgId) state.lastMsgId = Number(m.id);
     if (!state.oldestMsgId || Number(m.id) < state.oldestMsgId) state.oldestMsgId = Number(m.id);
     syncDateSeparators();
@@ -5391,9 +5398,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     function resetSwipeReply(fireReply) {
       var targetRow = swipeRow;
       var shouldReply = Boolean(fireReply && swipeTriggered && targetRow);
-      if (swipeStack) {
-        swipeStack.style.transform = '';
-      }
+      if (swipeStack) window.pgSpringBack(swipeStack);
       if (swipeHintEl && swipeHintEl.parentNode) {
         swipeHintEl.parentNode.removeChild(swipeHintEl);
       }

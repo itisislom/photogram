@@ -870,16 +870,6 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     }, 600);
   }
 
-  function animateLikeButton() {
-    if (!viewLikeBtn) return;
-    viewLikeBtn.classList.remove('animating');
-    void viewLikeBtn.offsetWidth;
-    viewLikeBtn.classList.add('animating');
-    setTimeout(function() {
-      if (viewLikeBtn) viewLikeBtn.classList.remove('animating');
-    }, 200);
-  }
-
   async function toggleLike(forceLikeOnly, x, y) {
     if (!activePostId || isLiking) return;
 
@@ -901,7 +891,6 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     gridBtn.dataset.isLiked = newLiked ? '1' : '0';
     gridBtn.dataset.likesCount = newCount;
     updateLikeUI(newLiked, newCount);
-    animateLikeButton();
     if (newLiked) {
       showLikeBurst(x, y);
     }

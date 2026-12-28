@@ -827,6 +827,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     authorQueue = [];
     queuePos = -1;
     if (card) {
+      if (!fromPop) window.pgFlingAway(card);
       card.style.transform = '';
       card.style.opacity = '';
       card.classList.remove('is-author-next', 'is-author-prev');
@@ -1315,14 +1316,15 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       var dir = swipeDx < 0 ? 1 : -1;
       var far = Math.abs(swipeDx) > 60;
       swipeDx = 0;
-      card.style.transform = '';
       if (commit && far) {
+        card.style.transform = '';
         if (moveAuthor(dir)) return;
         if (dir > 0) {
           closeViewer(false);
           return;
         }
       }
+      window.pgSpringBack(card);
       resumePlayback();
     };
 
@@ -1340,8 +1342,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       if (swipeDy > 95) {
         closeViewer(false);
       } else {
-        card.style.transform = '';
-        card.style.opacity = '';
+        window.pgSpringBack(card, true);
         resumePlayback();
       }
       swipeDy = 0;

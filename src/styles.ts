@@ -365,10 +365,6 @@ a {
   margin-top: 4px;
 }
 
-.btn:active {
-  transform: scale(0.98);
-}
-
 .btn:disabled {
   cursor: not-allowed;
   transform: none;
@@ -1088,10 +1084,6 @@ body {
   transition: opacity 0.15s ease;
 }
 
-.bottom-nav-item:active {
-  opacity: 0.78;
-}
-
 .bottom-nav-item.active {
   color: #2196F3;
 }
@@ -1101,10 +1093,6 @@ body {
   height: 24px;
   transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
-}
-
-.bottom-nav-item:active svg {
-  transform: scale(0.86);
 }
 
 .profile-grid {
@@ -1133,10 +1121,6 @@ body {
   object-fit: cover;
   display: block;
   transition: opacity 0.2s;
-}
-
-.profile-grid-item:active img {
-  opacity: 0.85;
 }
 
 .explore-mosaic-grid {
@@ -1170,10 +1154,6 @@ body {
   object-fit: cover;
   display: block;
   transition: opacity 0.2s ease;
-}
-
-.explore-grid-item:active img {
-  opacity: 0.85;
 }
 
 .explore-item-likes-badge {
@@ -1331,10 +1311,6 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-.crop-aspect-toggle:active {
-  opacity: 0.75;
-}
-
 .crop-aspect-menu {
   position: absolute;
   left: 0;
@@ -1389,10 +1365,6 @@ body {
 .crop-aspect-option.active {
   color: #FFFFFF;
   background: rgba(255, 255, 255, 0.14);
-}
-
-.crop-aspect-option:active {
-  opacity: 0.75;
 }
 
 .crop-aspect-icon {
@@ -1611,10 +1583,6 @@ body {
   flex-shrink: 0;
   transition: opacity 0.2s ease;
   -webkit-tap-highlight-color: transparent;
-}
-
-.post-view-back-btn:active {
-  opacity: 0.7;
 }
 
 .post-view-author-link {
@@ -1890,10 +1858,6 @@ html[data-nav-kind="tab"] .bottom-nav {
 
 .post-like-btn:hover {
   opacity: 0.85;
-}
-
-.post-like-btn.animating {
-  transform: scale(1.25);
 }
 
 .post-like-btn svg {
@@ -2179,10 +2143,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.explore-user-card:active {
-  transform: scale(0.98);
-}
-
 .explore-user-avatar {
   width: 54px;
   height: 54px;
@@ -2327,7 +2287,6 @@ html[data-nav-kind="tab"] .bottom-nav {
 }
 
 .pics-close-btn:active {
-  transform: scale(0.92);
   background: rgba(255, 255, 255, 0.3);
 }
 
@@ -2564,14 +2523,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   -webkit-user-select: none;
 }
 
-.pics-action-btn:active {
-  transform: scale(0.85);
-}
-
-.pics-action-btn.animating {
-  transform: scale(1.3);
-}
-
 .pics-action-btn svg {
   width: 28px;
   height: 28px;
@@ -2613,10 +2564,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
-}
-
-.pics-like-count-btn:active {
-  opacity: 0.72;
 }
 
 .explore-load-sentinel {
@@ -2816,14 +2763,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   height: 32px;
   color: var(--text-primary);
   transition: transform 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-}
-
-.feed-like-btn:active {
-  transform: scale(0.85);
-}
-
-.feed-like-btn.animating {
-  transform: scale(1.3);
 }
 
 .feed-like-btn svg {
@@ -3723,10 +3662,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   -webkit-tap-highlight-color: transparent;
 }
 
-.profile-username-switch-btn:active {
-  opacity: 0.72;
-}
-
 .profile-username-chevron {
   color: var(--text-primary);
   flex-shrink: 0;
@@ -4076,10 +4011,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   height: 32px;
   color: var(--text-primary);
   transition: transform 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-}
-
-.feed-comment-btn:active {
-  transform: scale(0.85);
 }
 
 .feed-card-comments-link {
@@ -4572,10 +4503,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   transition: opacity 0.15s ease;
 }
 
-.settings-back-btn:active {
-  opacity: 0.6;
-}
-
 .settings-title {
   font-size: 16px;
   font-weight: 700;
@@ -4782,10 +4709,6 @@ body.is-mouse-dragging * {
   transition: opacity 0.15s ease;
 }
 
-.stat-item-link:active {
-  opacity: 0.7;
-}
-
 .sublist-container {
   width: 100%;
   max-width: 600px;
@@ -4825,10 +4748,6 @@ body.is-mouse-dragging * {
   border-radius: 50%;
   transition: opacity 0.15s ease;
   -webkit-tap-highlight-color: transparent;
-}
-
-.sublist-back-btn:active {
-  opacity: 0.6;
 }
 
 .sublist-title-wrap {
@@ -5370,10 +5289,6 @@ img, a {
   -webkit-tap-highlight-color: transparent;
 }
 
-.publishpost-back-btn:active {
-  opacity: 0.6;
-}
-
 .publishpost-title {
   font-size: 17px;
   font-weight: 700;
@@ -5464,10 +5379,6 @@ img, a {
   background: var(--input-bg);
 }
 
-.publishpost-dropzone:active {
-  opacity: 0.85;
-}
-
 .publishpost-dropzone-icon {
   display: inline-flex;
   align-items: center;
@@ -5511,10 +5422,6 @@ img, a {
   white-space: nowrap;
   transition: opacity 0.2s ease;
   -webkit-tap-highlight-color: transparent;
-}
-
-.publishpost-replace-btn:active {
-  opacity: 0.7;
 }
 
 .publishpost-body {
@@ -5619,7 +5526,6 @@ img, a {
 }
 
 .post-more-btn:active {
-  opacity: 0.65;
   background: var(--input-bg);
 }
 
@@ -5663,7 +5569,6 @@ img, a {
 }
 
 .pics-more-btn:active {
-  opacity: 0.75;
   background: rgba(255, 255, 255, 0.25);
 }
 
@@ -5770,7 +5675,6 @@ button.accountlist-main:hover {
   background: var(--input-bg);
 }
 
-button.accountlist-main:active,
 .accountlist-main.is-switching {
   opacity: 0.65;
 }
@@ -5813,10 +5717,6 @@ button.accountlist-main:active,
   background: var(--input-bg);
 }
 
-.accountlist-remove-btn:active {
-  opacity: 0.65;
-}
-
 .accountlist-add-btn {
   width: 100%;
   min-height: 52px;
@@ -5840,10 +5740,6 @@ button.accountlist-main:active,
 
 .accountlist-add-btn:hover {
   background: var(--input-bg);
-}
-
-.accountlist-add-btn:active {
-  opacity: 0.75;
 }
 
 .accountlist-add-btn.is-disabled {
@@ -6268,10 +6164,6 @@ body.dm-lock-scroll {
   background: var(--input-bg);
 }
 
-.dm-thread-menu-btn:active {
-  opacity: 0.7;
-}
-
 .dm-thread-dropdown {
   position: absolute;
   top: calc(100% + 6px);
@@ -6611,10 +6503,6 @@ body.dm-lock-scroll {
   background: rgba(33, 150, 243, 0.14);
 }
 
-.dm-edit-replace-btn:not(:disabled):active {
-  opacity: 0.75;
-}
-
 .dm-edit-bar-preview-row {
   display: flex;
   align-items: center;
@@ -6884,7 +6772,6 @@ body.dm-lock-scroll {
 }
 
 .dm-attach-btn:active {
-  opacity: 0.65;
   background: var(--input-bg);
 }
 
@@ -7404,7 +7291,6 @@ body.dm-lock-scroll {
 }
 
 .top-bar-notif-btn:active {
-  opacity: 0.65;
   background: var(--input-bg);
 }
 
@@ -9282,10 +9168,6 @@ body.dm-lock-scroll {
   transition: opacity 0.15s ease;
 }
 
-.dm-e2ee-pill-btn:active {
-  opacity: 0.7;
-}
-
 .dm-e2ee-pill-btn.is-verified {
   color: #16a34a;
 }
@@ -9716,10 +9598,6 @@ body.dm-lock-scroll {
   right: 10px;
 }
 
-.publishpost-nav-btn:active {
-  opacity: 0.75;
-}
-
 .publishpost-carousel-strip {
   display: flex;
   align-items: center;
@@ -9813,10 +9691,6 @@ body.dm-lock-scroll {
   padding: 0;
   transition: opacity 0.2s ease;
   -webkit-tap-highlight-color: transparent;
-}
-
-.publishpost-add-tile:active {
-  opacity: 0.75;
 }
 
 .pg-carousel-host {
@@ -9914,11 +9788,6 @@ body.dm-lock-scroll {
   right: 10px;
 }
 
-.pg-carousel-prev:active,
-.pg-carousel-next:active {
-  opacity: 0.75;
-}
-
 .pg-carousel-dots {
   display: flex;
   align-items: center;
@@ -9942,10 +9811,11 @@ body.dm-lock-scroll {
   background: var(--text-secondary);
   opacity: 0.35;
   cursor: pointer;
-  transition: opacity 0.2s ease, background-color 0.2s ease;
+  transition: opacity 0.25s ease, background-color 0.25s ease, scale 0.4s cubic-bezier(0.3, 1.35, 0.5, 1);
 }
 
 .pg-carousel-dot.active {
+  scale: 1.25;
   background: var(--accent-color);
   opacity: 1;
 }
@@ -10278,10 +10148,6 @@ body.dm-lock-scroll {
   -webkit-tap-highlight-color: transparent;
 }
 
-.publishmenu-aspect-btn:active {
-  opacity: 0.78;
-}
-
 .publishmenu-aspect-btn-icon,
 .publishmenu-aspect-btn-chevron {
   display: inline-flex;
@@ -10339,10 +10205,6 @@ body.dm-lock-scroll {
   padding: 0;
   transition: opacity 0.2s ease;
   -webkit-tap-highlight-color: transparent;
-}
-
-.publishmenu-icon-btn:active {
-  opacity: 0.72;
 }
 
 .publishmenu-icon-btn.is-active {
@@ -10410,10 +10272,6 @@ body.dm-lock-scroll {
   display: block;
 }
 
-.publishmenu-shutter-btn:active:not(:disabled) {
-  opacity: 0.78;
-}
-
 .publishmenu-mode-bar {
   display: flex;
   align-items: center;
@@ -10466,10 +10324,6 @@ body.dm-lock-scroll {
   height: 2px;
   border-radius: 2px;
   background: #FFFFFF;
-}
-
-.publishmenu-mode-device:active {
-  opacity: 0.7;
 }
 
 .publishmenu-fallback {
@@ -12979,10 +12833,6 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
   -webkit-tap-highlight-color: transparent;
 }
 
-.publishmenu-gallery-btn:active {
-  opacity: 0.76;
-}
-
 .publishmenu-gallery-thumb {
   width: 100%;
   height: 100%;
@@ -13145,10 +12995,6 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
 .publishstories-icon-btn.is-active {
   background: var(--accent-color);
   color: #FFFFFF;
-}
-
-.publishstories-icon-btn:active {
-  opacity: 0.72;
 }
 
 .publishstories-music-chip {
@@ -13458,10 +13304,6 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
   cursor: default;
 }
 
-.publishstories-publish-btn:active:not(:disabled) {
-  opacity: 0.8;
-}
-
 .story-viewer-backdrop {
   position: fixed;
   inset: 0;
@@ -13767,10 +13609,6 @@ html[data-theme="dark"] .story-viewer-avatar {
   -webkit-tap-highlight-color: transparent;
 }
 
-.story-viewer-icon-btn:active {
-  opacity: 0.7;
-}
-
 .story-viewer-menu {
   position: absolute;
   top: calc(100% + 4px);
@@ -13862,10 +13700,6 @@ html[data-theme="dark"] .story-viewer-avatar {
 .story-views-btn svg {
   width: 24px;
   height: 24px;
-}
-
-.story-views-btn:active {
-  opacity: 0.72;
 }
 
 .story-viewers-sheet-backdrop {
@@ -14045,10 +13879,6 @@ html[data-theme="dark"] .story-reply-input::placeholder {
   filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78));
 }
 
-.story-bottom-icon-btn:active {
-  opacity: 0.72;
-}
-
 .story-like-btn.is-liked {
   color: #FF2E63;
 }
@@ -14083,6 +13913,35 @@ html[data-theme="dark"] .story-reply-input::placeholder {
   }
 }
 
+@media (max-width: 600px) {
+  .comments-sheet-backdrop.visible .comments-sheet-panel,
+  .likelist-sheet-backdrop.visible .likelist-sheet-panel,
+  .share-sheet-backdrop.visible .share-sheet-panel {
+    transition: transform 0.46s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.24s ease;
+    box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.25), 0 72px 0 var(--bg-elevated);
+  }
+
+  .share-sheet-backdrop.visible .share-sheet-panel {
+    box-shadow: 0 72px 0 var(--bg-secondary);
+  }
+}
+
+.settings-switch-slider {
+  transition: background 0.3s ease;
+}
+
+.settings-switch-slider::before {
+  transition: transform 0.38s cubic-bezier(0.3, 1.35, 0.5, 1);
+}
+
+.menu-action-btn,
+.comment-ctx-btn,
+.dm-ctx-item,
+.sublist-user-row,
+.story-viewer-list-row,
+.add-source-option {
+  transition: background-color 0.25s ease;
+}
 `;
 }
 

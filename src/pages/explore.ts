@@ -1013,16 +1013,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     }, 600);
   }
 
-  function animateBtn(btn) {
-    if (!btn) return;
-    btn.classList.remove('animating');
-    void btn.offsetWidth;
-    btn.classList.add('animating');
-    setTimeout(function() {
-      btn.classList.remove('animating');
-    }, 200);
-  }
-
   async function toggleSlideLike(slide, forceLikeOnly, x, y) {
     if (!slide || isLiking) return;
     var pid = slide.dataset.postId;
@@ -1045,7 +1035,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     if (likeBtn) {
       if (newLiked) likeBtn.classList.add('liked');
       else likeBtn.classList.remove('liked');
-      animateBtn(likeBtn);
     }
     if (countEl) countEl.textContent = newCount;
     if (newLiked) showBurst(slide, x, y);

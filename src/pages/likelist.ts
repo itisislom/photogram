@@ -414,8 +414,8 @@ export function renderLikeListScript(t: Translations = ru): string {
   function moveDrag(clientY) {
     if (!isDragging || !panel) return;
     var dy = clientY - dragStartY;
-    if (dy < 0) dy = 0;
-    if (dy > dragMaxMoved) dragMaxMoved = dy;
+    if (dy < 0) dy = window.pgRubber(dy);
+    if (Math.abs(dy) > dragMaxMoved) dragMaxMoved = Math.abs(dy);
     var now = performance.now();
     var dt = now - dragLastTime;
     if (dt > 0) {
@@ -426,7 +426,7 @@ export function renderLikeListScript(t: Translations = ru): string {
     dragCurrentY = dy;
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var panelHeight = panel.offsetHeight || 400;
-    var progress = Math.min(1, dy / panelHeight);
+    var progress = Math.max(0, Math.min(1, dy / panelHeight));
     var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     var baseAlpha = isDark ? 0.75 : 0.6;
     sheet.style.backgroundColor = 'rgba(0, 0, 0, ' + Math.max(0.05, baseAlpha * (1 - progress * 0.75)).toFixed(3) + ')';
@@ -440,13 +440,13 @@ export function renderLikeListScript(t: Translations = ru): string {
     sheet.style.transition = '';
     var wasGrabberTap = dragStartedOnGrabber && dragMaxMoved < 8;
     if (wasGrabberTap || dragCurrentY > closeThreshold || (dragCurrentY > 36 && dragVelocityY > 0.45)) {
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = window.pgSheetOut(panelHeight - dragCurrentY, dragVelocityY);
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 100%, 0)';
       window.closeLikeList(true, false);
     } else {
       sheet.style.backgroundColor = '';
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 0, 0)';
       dragCurrentY = 0;

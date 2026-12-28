@@ -1,5 +1,5 @@
 import { renderIosEmojiScript } from './emoji';
-import { renderMotionScript } from './motion';
+import { renderMotionScript, renderTouchMotionScript } from './motion';
 import { Translations, ru, renderLangScript, getSitePreviewMeta } from '../languages';
 import { SeoPageOptions, renderSeoHeadTags } from '../seo';
 import { renderLikeListHtml, renderLikeListScript } from './likelist';
@@ -45,7 +45,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261226-v101';
+export const APP_STYLE_VERSION = '20261228-v102';
 
 let activeCspNonce = '';
 
@@ -695,6 +695,7 @@ window.pgSyncMusicMarquee = function(scopeEl) {
   }
 };
 ${renderMotionScript()}
+${renderTouchMotionScript()}
 window.pgAmbient = (function() {
   var HOSTS = '.pics-image-wrap, .post-view-image-wrap, .feed-card-image-wrap';
   var IMAGES = '.pics-image, .post-view-image, .feed-card-img';
@@ -970,7 +971,10 @@ window.pgBindCarousel = function(wrap, opts) {
       dragLastX = x;
       dragPoints.push({ x: x, ts: now });
       while (dragPoints.length > 2 && now - dragPoints[0].ts > 90) dragPoints.shift();
-      track.scrollLeft = Math.max((dragBaseIdx - 1) * w, Math.min((dragBaseIdx + 1) * w, dragStartLeft - (x - dragStartX)));
+      var wanted = dragStartLeft - (x - dragStartX);
+      var over = wanted < 0 ? wanted : Math.max(0, wanted - (total - 1) * w);
+      track.scrollLeft = Math.max((dragBaseIdx - 1) * w, Math.min((dragBaseIdx + 1) * w, wanted));
+      track.style.translate = over ? -window.pgRubber(over).toFixed(1) + 'px 0' : '';
     }
 
     function lockDrag() {
@@ -980,6 +984,7 @@ window.pgBindCarousel = function(wrap, opts) {
 
     function releaseDrag() {
       if (!dragDown) return;
+      if (track.style.translate && window.pgSpringBack) window.pgSpringBack(track);
       var wasLocked = dragLocked;
       dragDown = false;
       dragLocked = false;

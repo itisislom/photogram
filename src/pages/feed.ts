@@ -580,16 +580,6 @@ ${renderCommentsSheetScript(t)}
     }, 600);
   }
 
-  function animateBtn(btn) {
-    if (!btn) return;
-    btn.classList.remove('animating');
-    void btn.offsetWidth;
-    btn.classList.add('animating');
-    setTimeout(function() {
-      btn.classList.remove('animating');
-    }, 200);
-  }
-
   var isLiking = false;
 
   async function toggleLike(postId, forceLikeOnly, x, y) {
@@ -619,7 +609,6 @@ ${renderCommentsSheetScript(t)}
     if (likeBtn) {
       if (newLiked) likeBtn.classList.add('liked');
       else likeBtn.classList.remove('liked');
-      animateBtn(likeBtn);
     }
     if (likesCountEl) {
       likesCountEl.textContent = formatLikes(newCount);

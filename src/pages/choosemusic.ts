@@ -1043,14 +1043,8 @@ export function renderChooseMusicScript(t: Translations = ru): string {
           closeModal();
         }, 190);
       } else {
-        sheet.style.transition = 'transform 0.2s ease';
-        sheet.style.transform = 'translate3d(0, 0, 0)';
-        setTimeout(function() {
-          if (sheet && !dragging && !closingBySwipe) {
-            sheet.style.transition = '';
-            sheet.style.transform = '';
-          }
-        }, 210);
+        sheet.style.transition = '';
+        window.pgSpringBack(sheet);
       }
       currentDy = 0;
     }

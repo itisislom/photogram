@@ -566,7 +566,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
   function onDragMove(clientY) {
     if (!isDragging || !panel) return;
     var dy = clientY - dragStartY;
-    if (dy < 0) dy = 0;
+    if (dy < 0) dy = window.pgRubber(dy);
     var now = performance.now();
     var dt = now - dragLastTime;
     if (dt > 0) {
@@ -588,13 +588,13 @@ export function renderGifPickerScript(t: Translations = ru): string {
     var closeThreshold = Math.min(panelHeight * 0.28, 140);
     sheet.style.transition = '';
     if (dragCurrentY > closeThreshold || (dragCurrentY > 40 && dragVelocityY > 0.55)) {
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.24s ease';
+      panel.style.transition = window.pgSheetOut(panelHeight - dragCurrentY, dragVelocityY);
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 100%, 0)';
       closeGifPicker(false, true);
     } else {
       sheet.style.opacity = '';
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 0, 0)';
       dragCurrentY = 0;

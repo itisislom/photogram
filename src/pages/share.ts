@@ -515,7 +515,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
   function moveSheetDrag(clientY) {
     if (!isDraggingSheet || !panel) return;
     var dy = clientY - sheetDragStartY;
-    if (dy < 0) dy = 0;
+    if (dy < 0) dy = window.pgRubber(dy);
     var now = performance.now();
     var dt = now - sheetLastTime;
     if (dt > 0) {
@@ -537,13 +537,13 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     var closeThreshold = Math.min(panelHeight * 0.28, 140);
     sheet.style.transition = '';
     if (sheetCurrentY > closeThreshold || (sheetCurrentY > 40 && sheetVelocityY > 0.55)) {
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.24s ease';
+      panel.style.transition = window.pgSheetOut(panelHeight - sheetCurrentY, sheetVelocityY);
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 100%, 0)';
       window.closeShareSheet(false, true);
     } else {
       sheet.style.opacity = '';
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 0, 0)';
       sheetCurrentY = 0;

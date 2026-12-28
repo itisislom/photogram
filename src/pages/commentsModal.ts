@@ -722,7 +722,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
         currentOptions = null;
       }
       sheetResetTimer = null;
-    }, fromSwipe === true ? 250 : 300);
+    }, 320);
   };
 
   function canDragSheet() {
@@ -749,7 +749,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
   function moveSheetDrag(clientY) {
     if (!isDraggingSheet || !panel) return;
     var dy = clientY - sheetDragStartY;
-    if (dy < 0) dy = 0;
+    if (dy < 0) dy = window.pgRubber(dy);
     var now = performance.now();
     var dt = now - sheetLastTime;
     if (dt > 0) {
@@ -771,7 +771,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     var closeThreshold = Math.min(panelHeight * 0.28, 140);
     if (sheetCurrentY > closeThreshold || (sheetCurrentY > 40 && sheetVelocityY > 0.55)) {
       sheet.style.transition = 'opacity 0.22s cubic-bezier(0.32, 0.72, 0, 1)';
-      panel.style.transition = 'transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease';
+      panel.style.transition = window.pgSheetOut(panelHeight - sheetCurrentY, sheetVelocityY);
       void panel.offsetHeight;
       sheet.style.opacity = '0';
       panel.style.transform = 'translate3d(0, 100%, 0)';
@@ -779,7 +779,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       window.closeCommentsSheet(true);
     } else {
       sheet.style.transition = 'opacity 0.24s cubic-bezier(0.32, 0.72, 0, 1)';
-      panel.style.transition = 'transform 0.28s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       sheet.style.opacity = '';
       panel.style.transform = 'translate3d(0, 0, 0)';
