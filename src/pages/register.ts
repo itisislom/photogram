@@ -1,10 +1,10 @@
+import { LOGO_MARK } from '../assets';
 import { layout, esc, safeJsonForScript, trustedScriptOpen, EYE_OPEN_ICON, EYE_CLOSED_ICON } from './layout';
 import { getLegalCardsHtml, renderTranslateBarHtml, getTranslateScript } from './useraccept';
 import { CLOSE_ICON } from './nav';
 import { Translations, ru, renderLangSwitcherHtml } from '../languages';
 import { getRegisterPageSeo } from '../seo';
 
-const LOGO = `<svg viewBox="0 0 24 24" fill="white"><path d="M9.4 4L7.6 6H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-3.6L14.6 4H9.4zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/><circle cx="12" cy="12" r="3"/></svg>`;
 
 export function registerPage(
   t: Translations = ru,
@@ -33,7 +33,7 @@ export function registerPage(
   <div class="auth-card">
     ${backLinkHtml}
     <div class="auth-logo">
-      <div class="auth-logo-icon">${LOGO}</div>
+      <div class="auth-logo-icon">${LOGO_MARK}</div>
       <h1>Photogram</h1>
     </div>
     <div class="auth-error" id="err"></div>

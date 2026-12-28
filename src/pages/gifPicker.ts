@@ -419,6 +419,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
     }
     sheet.style.transition = '';
     sheet.style.opacity = '';
+    sheet.style.backgroundColor = '';
     if (fromPop) {
       sheet.classList.add('pg-no-transition');
       sheet.classList.remove('visible');
@@ -440,6 +441,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
           sheet.style.display = 'none';
           sheet.style.transition = '';
           sheet.style.opacity = '';
+          sheet.style.backgroundColor = '';
           if (panel) {
             panel.style.transition = '';
             panel.style.transform = '';
@@ -477,6 +479,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
     if (clearBtn) clearBtn.style.display = 'none';
     sheet.style.transition = '';
     sheet.style.opacity = '';
+    sheet.style.backgroundColor = '';
     panel.style.transition = '';
     panel.style.transform = '';
     sheet.style.display = 'flex';
@@ -578,7 +581,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var panelHeight = panel.offsetHeight || 400;
     var progress = Math.min(1, dy / panelHeight);
-    sheet.style.opacity = String(1 - progress * 0.65);
+    window.pgSheetDim(sheet, progress);
   }
 
   function onDragEnd() {
@@ -594,6 +597,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
       closeGifPicker(false, true);
     } else {
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 0, 0)';

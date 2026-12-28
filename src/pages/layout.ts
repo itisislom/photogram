@@ -45,7 +45,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261228-v103';
+export const APP_STYLE_VERSION = '20261228-v104';
 
 let activeCspNonce = '';
 
@@ -102,7 +102,7 @@ export function layout(
 <meta name="apple-mobile-web-app-title" content="Photogram">
 <meta name="application-name" content="Photogram">
 ${seoHeadHtml}
-<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="icon" type="image/svg+xml" href="/icon.svg?v=2">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon.png">
 <link rel="shortcut icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.jpg">
@@ -2489,6 +2489,26 @@ window.pgBindPlainEditable = function(el, opts) {
   var clipStart = 0;
   var clipEnd = 0;
   var isMuted = false;
+  var soundOff = false;
+  try { soundOff = sessionStorage.getItem('pg_sound_off') === '1'; } catch (se) {}
+
+  function setSoundOff(off) {
+    soundOff = Boolean(off);
+    try {
+      if (soundOff) sessionStorage.setItem('pg_sound_off', '1');
+      else sessionStorage.removeItem('pg_sound_off');
+    } catch (se) {}
+  }
+
+  function userMute() {
+    setSoundOff(true);
+    muteInstant();
+  }
+
+  function userUnmute() {
+    setSoundOff(false);
+    unmuteInstant();
+  }
   var isHeld = false;
   var isPlaying = false;
   var isLoadingTrack = false;
@@ -3310,6 +3330,7 @@ window.pgBindPlainEditable = function(el, opts) {
       return;
     }
     var postId = opts.postId ? String(opts.postId) : String(track.id);
+    var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);
     if (
       activeTrack
       && activeTrack.id === String(track.id)
@@ -3317,7 +3338,6 @@ window.pgBindPlainEditable = function(el, opts) {
       && !opts.forceRestart
       && (isLoadingTrack || (audio && !audio.paused && !audio.ended))
     ) {
-      var wantMuted = Boolean(opts.startMuted);
       if (wantMuted && !isMuted) muteInstant();
       else if (!wantMuted && isMuted) unmuteInstant();
       return;
@@ -3364,7 +3384,7 @@ window.pgBindPlainEditable = function(el, opts) {
       end: clipEnd
     };
     activePostId = postId;
-    isMuted = Boolean(opts.startMuted);
+    isMuted = wantMuted;
     isHeld = false;
     isLoadingTrack = true;
     fadeOutStarted = false;
@@ -3534,7 +3554,7 @@ window.pgBindPlainEditable = function(el, opts) {
     if (k === 'AudioVolumeDown' || k === 'VolumeDown' || k === 'AudioVolumeMute' || k === 'VolumeMute') {
       muteInstant();
     } else if (k === 'AudioVolumeUp' || k === 'VolumeUp') {
-      unmuteInstant();
+      userUnmute();
     }
   }, true);
 
@@ -3580,7 +3600,7 @@ window.pgBindPlainEditable = function(el, opts) {
       ownsMediaKeys = st.active;
       try {
         navigator.mediaSession.setActionHandler('pause', st.active ? pauseFromOutside : null);
-        navigator.mediaSession.setActionHandler('play', st.active ? unmuteInstant : null);
+        navigator.mediaSession.setActionHandler('play', st.active ? userUnmute : null);
       } catch (e) {}
     });
   }
@@ -3609,14 +3629,16 @@ window.pgBindPlainEditable = function(el, opts) {
     play: play,
     stop: stop,
     prepareGesture: prepareGesture,
-    muteInstant: muteInstant,
-    unmuteInstant: unmuteInstant,
+    muteInstant: userMute,
+    unmuteInstant: userUnmute,
+    isSoundOff: function() { return soundOff; },
+    setSoundOff: setSoundOff,
     hold: hold,
     release: release,
     toggleMute: function() {
       if (!activeTrack) return;
-      if (isMuted || !isPlaying) unmuteInstant();
-      else muteInstant();
+      if (isMuted || !isPlaying) userUnmute();
+      else userMute();
     },
     getState: function() {
       return {
@@ -5005,12 +5027,28 @@ ${trustedScriptOpen()}
   var savedSnap = '';
   var snapsX = false;
   var caughtGlide = false;
+  var pageFrozen = false;
 
   function stopMomentum() {
     if (momentumRaf) {
       cancelAnimationFrame(momentumRaf);
       momentumRaf = null;
     }
+  }
+
+  function isPageFrozen(target) {
+    if (window.getComputedStyle(document.body).overflowY === 'hidden') return true;
+    var el = target;
+    while (el && el.nodeType === 1 && el !== document.body) {
+      if (window.getComputedStyle(el).position === 'fixed') return true;
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  function scrollPage(dx, dy) {
+    if (pageFrozen || document.body.style.overflow === 'hidden') return;
+    window.scrollBy(dx, dy);
   }
 
   function findScrollable(target, axis) {
@@ -5029,6 +5067,7 @@ ${trustedScriptOpen()}
             return el;
           }
         }
+        if (style.position === 'fixed') return null;
       }
       el = el.parentElement;
     }
@@ -5055,6 +5094,7 @@ ${trustedScriptOpen()}
     lastY = e.clientY;
     points = [{ x: e.clientX, y: e.clientY, time: performance.now() }];
 
+    pageFrozen = isPageFrozen(e.target);
     var h = findScrollable(e.target, 'x');
     var v = findScrollable(e.target, 'y');
     scrollTarget = { h: h, v: v };
@@ -5108,7 +5148,7 @@ ${trustedScriptOpen()}
     if (hEl && (Math.abs(e.clientX - startX) >= Math.abs(e.clientY - startY) || !vEl)) {
       hEl.scrollLeft -= dx;
       if (dy && !vEl) {
-        window.scrollBy(0, -dy);
+        scrollPage(0, -dy);
       } else if (dy && vEl) {
         vEl.scrollTop -= dy;
       }
@@ -5118,7 +5158,7 @@ ${trustedScriptOpen()}
         vEl.scrollLeft -= dx;
       }
     } else {
-      window.scrollBy(-dx, -dy);
+      scrollPage(-dx, -dy);
     }
   }, { passive: false });
 
@@ -5171,7 +5211,7 @@ ${trustedScriptOpen()}
             curVy *= friction;
             if (Math.abs(curVy) > 0.5) keepGoing = true;
           } else {
-            window.scrollBy(0, -curVy);
+            scrollPage(0, -curVy);
             curVy *= friction;
             if (Math.abs(curVy) > 0.5) keepGoing = true;
           }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'photogram-v12';
+const CACHE_NAME = 'photogram-v13';
 const OFFLINE_URL = '/offline';
 
 const PRECACHE_ASSETS = [

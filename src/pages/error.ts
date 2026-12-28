@@ -61,7 +61,7 @@ export function errorPage(t: Translations = ru, theme?: string): string {
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="${statusBarStyle}">
 <title>${esc(t.error.offlineTitle)} — Photogram</title>
-<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="icon" type="image/svg+xml" href="/icon.svg?v=2">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.jpg">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -124,7 +124,7 @@ html[data-theme="dark"] {
   --bg-elevated: #1C1C1E;
   --text-primary: #F5F5F5;
   --text-secondary: #A8A8A8;
-  --border-color: #262626;
+  --border-color: #232326;
   --input-bg: #262626;
   --icon-box-bg: #1E293B;
 }

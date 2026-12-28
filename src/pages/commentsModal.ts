@@ -631,6 +631,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     sheetCurrentY = 0;
     sheet.style.transition = '';
     sheet.style.opacity = '';
+    sheet.style.backgroundColor = '';
     if (panel) {
       panel.style.transition = '';
       panel.style.transform = '';
@@ -680,6 +681,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       sheet.style.display = 'none';
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -696,6 +698,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     if (fromSwipe !== true) {
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -711,6 +714,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
         sheet.style.display = 'none';
         sheet.style.transition = '';
         sheet.style.opacity = '';
+        sheet.style.backgroundColor = '';
         if (panel) {
           panel.style.transition = '';
           panel.style.transform = '';
@@ -761,7 +765,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var panelHeight = panel.offsetHeight || 400;
     var progress = Math.min(1, dy / panelHeight);
-    sheet.style.opacity = String(1 - progress * 0.65);
+    window.pgSheetDim(sheet, progress);
   }
 
   function endSheetDrag() {
@@ -782,6 +786,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       panel.style.transform = 'translate3d(0, 0, 0)';
       sheetCurrentY = 0;
       if (sheetResetTimer) clearTimeout(sheetResetTimer);

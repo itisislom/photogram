@@ -1262,7 +1262,7 @@ try {
     }
   }
   assert.ok(appCssText.includes('grid-column: 3;'), 'Flash button slot must stay pinned to column 3');
-  assert.ok(appCssText.includes('linear-gradient(135deg, #2196F3 0%, #F48FB1 50%, #FFD54F 100%)'), 'Story ring must match Photogram logo gradient');
+  assert.ok(appCssText.includes('linear-gradient(135deg, #4FB8FF 0%, #FF7A9C 55%, #FFC25C 100%)'), 'Story ring must match Photogram logo gradient');
   assert.ok(appCssText.includes('.pg-story-avatar-ring.is-seen {') && appCssText.includes('.story-ring-wrap.has-story.is-seen {'), 'Seen story ring must turn pure gray');
   assert.ok(appCssText.includes('.pg-story-avatar-ring {'), 'Global story avatar ring CSS must exist');
   const feedStoryCheck = await (
@@ -1703,7 +1703,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261228-v103', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261228-v104', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1727,7 +1727,7 @@ try {
       && stylesCssText.includes('.story-share-btn')
       && stylesCssText.includes('z-index: 22200;')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
-    '/app.css must include v103 instant navigation without slides, blurred photo background, hover-only Explore badge without image scale, story age/iTunes source styles, Explore skeleton tiles, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
+    '/app.css must include v104 instant navigation without slides, blurred photo background, hover-only Explore badge without image scale, story age/iTunes source styles, Explore skeleton tiles, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1741,7 +1741,9 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261228-v103"')
+    feedMusicHtml.includes('data-app-v="20261228-v104"')
+      && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
+      && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")
       && !/resolveNavKind|isMainTabPath|__pgSlideView/.test(feedMusicHtml)
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')

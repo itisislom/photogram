@@ -480,6 +480,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
         }
       }
     }
+    window.pgPostMusic.setSoundOff(picsFeedMuted);
     if (showCenterAnim) {
       showPicsSoundCenterIndicator(picsFeedMuted);
     }
@@ -573,7 +574,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     }
     var instantOpen = Boolean(opts && opts.instant);
     var attachOnly = Boolean(opts && opts.attachOverlay);
-    picsFeedMuted = Boolean(opts && opts.startMuted);
+    picsFeedMuted = Boolean(window.pgPostMusic && window.pgPostMusic.isSoundOff());
     if (!attachOnly) {
       pendingGridScrollY = window.scrollY || document.documentElement.scrollTop || 0;
     }
@@ -849,8 +850,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
 
   document.addEventListener('keydown', function(e) {
     if (picsModal && picsModal.classList.contains('visible')) {
-      var postMenu = document.getElementById('appPostMenuModal');
-      if (postMenu && postMenu.classList.contains('visible')) return;
+      if (window.__pgKeyInWindow) return;
       if (e.key === 'Escape') {
         closePics();
       } else if (e.key === 'ArrowDown') {
@@ -1630,7 +1630,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     return {
       kind: picsVisible ? 'explore-pics' : 'explore-grid',
       postId: activeSl ? String(activeSl.dataset.postId || '') : '',
-      picsMuted: Boolean(picsFeedMuted),
       gridHtml: gridEl ? gridEl.innerHTML : '',
       slidesHtml: picsFeed ? picsFeed.innerHTML : '',
       nextCursor: exploreNextCursor || null,
@@ -1689,8 +1688,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       window.scrollTo(0, restorePageY);
       openPics(pendingExploreSnap.postId, {
         attachOverlay: true,
-        instant: true,
-        startMuted: Boolean(pendingExploreSnap.picsMuted)
+        instant: true
       });
       if (pendingExploreSnap.commentsState && pendingExploreSnap.commentsState.visible && pendingExploreSnap.commentsState.postId && window.openCommentsSheet) {
         window.openCommentsSheet(pendingExploreSnap.commentsState.postId, {

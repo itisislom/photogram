@@ -193,6 +193,7 @@ export function renderStoryViewerListScript(t: Translations = ru): string {
       sheet.style.display = 'none';
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -202,6 +203,7 @@ export function renderStoryViewerListScript(t: Translations = ru): string {
     } else {
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (fromSwipe !== true && panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -215,6 +217,7 @@ export function renderStoryViewerListScript(t: Translations = ru): string {
           sheet.style.display = 'none';
           sheet.style.transition = '';
           sheet.style.opacity = '';
+          sheet.style.backgroundColor = '';
           if (panel) {
             panel.style.transition = '';
             panel.style.transform = '';
@@ -253,6 +256,7 @@ export function renderStoryViewerListScript(t: Translations = ru): string {
     sheet.style.display = 'flex';
     sheet.style.transition = '';
     sheet.style.opacity = '';
+    sheet.style.backgroundColor = '';
     panel.style.transition = '';
     panel.style.transform = '';
     void sheet.offsetWidth;
@@ -298,7 +302,7 @@ export function renderStoryViewerListScript(t: Translations = ru): string {
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var ph = panel.offsetHeight || 400;
     var prog = Math.min(1, dy / ph);
-    sheet.style.opacity = String(1 - prog * 0.65);
+    window.pgSheetDim(sheet, prog);
   }
 
   function endDrag() {
@@ -314,6 +318,7 @@ export function renderStoryViewerListScript(t: Translations = ru): string {
       window.closeStoryViewerList(false, true);
     } else {
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 0, 0)';

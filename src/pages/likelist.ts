@@ -427,9 +427,7 @@ export function renderLikeListScript(t: Translations = ru): string {
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var panelHeight = panel.offsetHeight || 400;
     var progress = Math.max(0, Math.min(1, dy / panelHeight));
-    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    var baseAlpha = isDark ? 0.75 : 0.6;
-    sheet.style.backgroundColor = 'rgba(0, 0, 0, ' + Math.max(0.05, baseAlpha * (1 - progress * 0.75)).toFixed(3) + ')';
+    window.pgSheetDim(sheet, progress);
   }
 
   function endDrag() {

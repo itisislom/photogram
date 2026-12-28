@@ -1,7 +1,7 @@
 import { renderSkeleton } from './motion';
 import { FeedPost, User } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
-import { renderBottomNav } from './nav';
+import { renderBottomNav, renderBrand } from './nav';
 import { COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
 import { SHARE_ICON } from './share';
 import { Translations } from '../languages/types';
@@ -298,7 +298,7 @@ export function feedPage(
   const body = `
 <div class="app-layout">
   <header class="top-bar">
-    <div class="top-bar-title">Photogram</div>
+    ${renderBrand()}
     <a href="/notifications" class="top-bar-notif-btn" id="topNotificationsBtn" aria-label="${escapeHtml(t.notifications.title)}" title="${escapeHtml(t.notifications.title)}">
       ${HEART_ICON}
       <span class="top-notif-badge" id="topNotificationsBadge" style="display:none;"></span>
@@ -1054,6 +1054,7 @@ ${renderCommentsSheetScript(t)}
       if (st && st.active && st.postId === pid) {
         window.pgPostMusic.toggleMute();
       } else {
+        window.pgPostMusic.setSoundOff(false);
         window.pgPostMusic.play(
           {
             id: mBtn.getAttribute('data-music-id') || '',

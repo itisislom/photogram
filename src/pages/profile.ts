@@ -6,7 +6,7 @@ export function formatBioHtml(bio?: string | null): string {
 
 import { ProfileData, SavedAccountItem } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, POST_SOUND_ON_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
-import { renderBottomNav, CLOSE_ICON } from './nav';
+import { renderBottomNav, renderBrand, CLOSE_ICON } from './nav';
 import { SEND_COMMENT_ICON, COMMENT_HEART_ICON, REPLY_CHEVRON_ICON, REPLY_ARROW_ICON, PIN_COMMENT_ICON, DELETE_COMMENT_ICON, AUTHOR_HEART_MINI_ICON } from './commentsModal';
 import { GIF_BUTTON_ICON } from './gifPicker';
 import { renderPostModalHtml, renderPostModalScript } from './postModal';
@@ -108,7 +108,7 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
   const body = `
 <div class="app-layout">
   <header class="top-bar">
-    <div class="top-bar-title">Photogram</div>
+    ${renderBrand()}
     ${is_owner ? `<button class="top-bar-action" id="openMenuBtn" type="button" aria-label="${escapeHtml(t.profile.menuTitle)}">${MENU_ICON}</button>` : ''}
   </header>
 

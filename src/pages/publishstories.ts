@@ -220,7 +220,7 @@ ${renderChooseMusicScript(t)}
           start: selectedMusic.start,
           end: selectedMusic.end
         },
-        { postId: 'story-draft' }
+        { postId: 'story-draft', startMuted: false }
       );
     }
   }

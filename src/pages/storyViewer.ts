@@ -864,6 +864,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       if (String(authorQueue[qi].uid) === String(stories[0].authorId || '')) { queuePos = qi; break; }
     }
     isOpen = true;
+    storyUserMuted = Boolean(window.pgPostMusic && window.pgPostMusic.isSoundOff());
     suppressNextTap = false;
     pointerDownStartedOnTapZones = false;
     modal.classList.add('visible');

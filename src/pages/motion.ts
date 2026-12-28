@@ -484,6 +484,14 @@ window.pgRubber = function(px) {
   var pull = Math.abs(px);
   return (px < 0 ? -1 : 1) * reach * (1 - 1 / (pull * 0.55 / reach + 1));
 };
+window.addEventListener('keydown', function() {
+  window.__pgKeyInWindow = Boolean(document.querySelector('.modal-backdrop.visible, .comments-sheet-backdrop.visible, .likelist-sheet-backdrop.visible, .share-sheet-backdrop.visible, .choosemusic-backdrop.visible, .story-viewer-backdrop.visible'));
+}, true);
+window.pgSheetDim = function(sheet, progress) {
+  var base = document.documentElement.getAttribute('data-theme') === 'dark' ? 0.75 : 0.6;
+  var gone = Math.max(0, Math.min(1, progress));
+  sheet.style.backgroundColor = 'rgba(0, 0, 0, ' + Math.max(0.05, base * (1 - gone * 0.75)).toFixed(3) + ')';
+};
 window.pgSheetBack = 'transform 0.42s cubic-bezier(0.22, 1.12, 0.36, 1)';
 window.pgSheetOut = function(rest, velocity) {
   var ms = Math.round(Math.max(170, Math.min(300, rest * 1.8 / Math.max(0.9, velocity))));

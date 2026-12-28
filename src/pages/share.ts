@@ -452,6 +452,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       sheet.classList.remove('visible');
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -461,6 +462,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     } else {
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (fromSwipe !== true && panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -471,6 +473,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
         if (sheet && !sheet.classList.contains('visible')) {
           sheet.style.transition = '';
           sheet.style.opacity = '';
+          sheet.style.backgroundColor = '';
           if (panel) {
             panel.style.transition = '';
             panel.style.transform = '';
@@ -527,7 +530,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var panelHeight = panel.offsetHeight || 400;
     var progress = Math.min(1, dy / panelHeight);
-    sheet.style.opacity = String(1 - progress * 0.65);
+    window.pgSheetDim(sheet, progress);
   }
 
   function endSheetDrag() {
@@ -543,6 +546,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       window.closeShareSheet(false, true);
     } else {
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 0, 0)';
@@ -569,6 +573,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     sheetCurrentY = 0;
     sheet.style.transition = '';
     sheet.style.opacity = '';
+    sheet.style.backgroundColor = '';
     if (panel) {
       panel.style.transition = '';
       panel.style.transform = '';

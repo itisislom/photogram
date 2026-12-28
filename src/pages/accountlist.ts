@@ -152,6 +152,7 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
     isDragging = false;
     sheet.style.transition = '';
     sheet.style.opacity = '';
+    sheet.style.backgroundColor = '';
     sheet.classList.remove('visible');
     sheet.setAttribute('aria-hidden', 'true');
     if (closeTimer) clearTimeout(closeTimer);
@@ -159,6 +160,7 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
       if (!sheet.classList.contains('visible')) {
         sheet.style.display = 'none';
         sheet.style.opacity = '';
+        sheet.style.backgroundColor = '';
         sheet.style.transition = '';
         panel.style.transform = '';
         panel.style.transition = '';
@@ -185,6 +187,7 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
     }
     currentY = 0;
     sheet.style.opacity = '';
+    sheet.style.backgroundColor = '';
     sheet.style.transition = '';
     panel.style.transform = '';
     panel.style.transition = '';
@@ -232,7 +235,7 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var panelHeight = panel.offsetHeight || 320;
     var progress = Math.min(1, dy / panelHeight);
-    sheet.style.opacity = String(1 - progress * 0.65);
+    window.pgSheetDim(sheet, progress);
   }
 
   function endDrag() {
@@ -248,6 +251,7 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
       closeSheet(true, false);
     } else {
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 0, 0)';
