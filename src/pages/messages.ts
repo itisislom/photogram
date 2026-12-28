@@ -479,7 +479,6 @@ export function messagesPage(
     <aside class="dm-sidebar">
       <header class="dm-sidebar-header">
         <div class="dm-sidebar-title">${escapeHtml(currentUser.username)}${currentUser.is_verified ? renderVerifiedBadge(14) : ''}</div>
-        <span class="dm-sidebar-sub">${escapeHtml(t.messages.title)}</span>
       </header>
       <div class="dm-search-wrap">
         <div class="dm-search-box">

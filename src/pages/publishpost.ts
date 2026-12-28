@@ -70,10 +70,8 @@ export function publishPostPage(
     </a>
     <h1 class="publishpost-title">${esc(pageTitle)}</h1>
     <div class="publishpost-top-actions">
-      <button type="button" class="publishpost-music-btn" id="postMusicBtn" aria-label="${esc(t.post.addMusic)}" title="${esc(t.post.addMusic)}">
-        ${MUSIC_NOTE_ICON}
-      </button>
       <button type="submit" form="publishPostForm" class="publishpost-submit-btn" id="submitPostBtn" aria-label="${esc(actionBtnLabel)}" title="${esc(actionBtnLabel)}" disabled>
+        <span class="publishpost-submit-label">${esc(actionBtnLabel)}</span>
         ${actionIcon}
       </button>
     </div>
@@ -159,6 +157,19 @@ export function publishPostPage(
       <div class="publishpost-body">
         <div class="publishpost-error" id="publishPostError" role="alert"></div>
 
+        <div class="post-caption-block">
+          <div class="post-caption-header">
+            <label for="postCaptionInput" class="post-caption-label">${esc(t.post.captionLabel)}</label>
+            <span class="post-caption-counter" id="postCaptionCounter">${initialCaption.length} / 1000</span>
+          </div>
+          <textarea id="postCaptionInput" name="caption" maxlength="1000" rows="4" class="post-caption-textarea" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="${esc(t.post.captionPlaceholder)}">${esc(initialCaption)}</textarea>
+        </div>
+
+        <button type="button" class="publishpost-music-btn" id="postMusicBtn">
+          ${MUSIC_NOTE_ICON}
+          <span>${esc(t.post.addMusic)}</span>
+        </button>
+
         <div class="publishpost-music-chip" id="postMusicChip" style="display:none;">
           <button type="button" class="publishpost-music-chip-main" id="postMusicChipMain">
             <span class="publishpost-music-chip-cover" id="postMusicChipCover">${MUSIC_NOTE_ICON}</span>
@@ -168,14 +179,6 @@ export function publishPostPage(
             </span>
           </button>
           <button type="button" class="publishpost-music-chip-remove" id="postMusicRemoveBtn" aria-label="${esc(t.post.removeMusic)}" title="${esc(t.post.removeMusic)}">×</button>
-        </div>
-
-        <div class="post-caption-block">
-          <div class="post-caption-header">
-            <label for="postCaptionInput" class="post-caption-label">${esc(t.post.captionLabel)}</label>
-            <span class="post-caption-counter" id="postCaptionCounter">${initialCaption.length} / 1000</span>
-          </div>
-          <textarea id="postCaptionInput" name="caption" maxlength="1000" rows="4" class="post-caption-textarea" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="${esc(t.post.captionPlaceholder)}">${esc(initialCaption)}</textarea>
         </div>
       </div>
     </form>

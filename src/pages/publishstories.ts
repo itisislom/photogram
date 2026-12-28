@@ -74,6 +74,7 @@ export function publishStoriesPage(
 
       <div class="publishstories-bottom-bar">
         <button type="button" class="publishstories-publish-btn" id="psPublishBtn" aria-label="${esc(t.stories.publishBtn)}" title="${esc(t.stories.publishBtn)}" disabled>
+          <span>${esc(t.post.publishBtn)}</span>
           ${PUBLISH_ARROW_ICON}
         </button>
       </div>

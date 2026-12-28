@@ -65,7 +65,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     </a>
 
     <section class="settings-group">
-      <div class="settings-group-header">${escapeHtml(t.activity.title)}</div>
       <a href="/activity" class="settings-row settings-row-interactive" id="settingsYourActivityLink">
         <div class="settings-row-left">
           <div class="settings-row-icon">${ACTIVITY_ICON}</div>
@@ -79,7 +78,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     </section>
 
     <section class="settings-group">
-      <div class="settings-group-header">${escapeHtml(t.common.theme)}</div>
       <div class="settings-row" style="flex-direction: column; align-items: stretch; gap: 10px;">
         <div style="display: flex; align-items: center; gap: 12px;">
           <div class="settings-row-icon">${PALETTE_ICON}</div>
@@ -113,7 +111,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     </section>
 
     <section class="settings-group">
-      <div class="settings-group-header">${escapeHtml(t.common.selectLanguage)}</div>
       <div class="settings-row" style="flex-direction: column; align-items: stretch; gap: 10px;">
         <div style="display: flex; align-items: center; gap: 12px;">
           <div class="settings-row-icon">${GLOBE_ICON}</div>
@@ -126,7 +123,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     </section>
 
     <section class="settings-group">
-      <div class="settings-group-header">${escapeHtml(t.notifications.settingTitle)}</div>
       <div class="settings-row settings-toggle-row">
         <div class="settings-row-left">
           <div class="settings-row-icon">${BELL_ICON}</div>
