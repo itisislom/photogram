@@ -6653,11 +6653,15 @@ body.dm-lock-scroll {
   border-bottom-left-radius: 7px;
 }
 
-.dm-msg-bubble.img-only,
-.dm-msg-row.mine .dm-msg-bubble.img-only {
-  padding: 4px;
-  background: transparent;
-  color: var(--text-primary);
+.dm-msg-bubble.img-only {
+  padding: 4px 4px 7px;
+  gap: 6px;
+}
+
+.dm-msg-bubble.img-only .dm-msg-img-btn,
+.dm-msg-bubble.img-only .dm-msg-img,
+.dm-msg-bubble.img-only .dm-msg-gif-wrap {
+  border-radius: 18px;
 }
 
 .dm-msg-text {
@@ -6755,15 +6759,8 @@ body.dm-lock-scroll {
   line-height: 1.3;
 }
 
-.dm-msg-bubble.img-only .dm-msg-time,
-.dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-time {
-  color: var(--text-secondary);
-  padding: 2px 4px 0;
-}
-
-.dm-msg-bubble.img-only .dm-msg-status.is-read,
-.dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-status.is-read {
-  color: var(--accent-color, var(--accent, #0095f6));
+.dm-msg-bubble.img-only .dm-msg-time {
+  padding: 0 10px;
 }
 
 .dm-seen-indicator {
@@ -13139,12 +13136,12 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
 }
 
 .publishstories-music-chip-text {
+  flex: 0 1 auto;
   font-size: 13px;
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   color: #FFFFFF;
 }
 
@@ -13609,7 +13606,6 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
   flex: 0 1 auto;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .story-viewer-music-source {

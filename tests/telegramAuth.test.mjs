@@ -1179,11 +1179,11 @@ try {
 
   const appCssText = fs.readFileSync(path.join(root, 'src/styles.ts'), 'utf8');
   assert.ok(
-    appCssText.includes('.dm-msg-row.mine .dm-msg-bubble.img-only {')
-      && appCssText.includes('.dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-time {'),
-    'Own textless GIF/image bubble must override .mine accent background and white timestamp color',
+    appCssText.includes('.dm-msg-bubble.img-only {')
+      && !/img-only[^{}]*\{[^}]*background: transparent/.test(appCssText),
+    'Photo and GIF messages must keep the bubble background',
   );
-  console.log('20. Own textless GIF/image bubble transparent CSS override PASSED');
+  console.log('20. Photo & GIF messages keep the bubble background PASSED');
 
   const badPostRes = await worker.fetch(new Request('https://photogramapp.com/api/posts/get?id=abc'), envTg);
   assert.equal(badPostRes.status, 400);
@@ -1705,7 +1705,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261228-v106', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261228-v107', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1743,7 +1743,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261228-v106"')
+    feedMusicHtml.includes('data-app-v="20261228-v107"')
       && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
       && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")
@@ -1782,7 +1782,6 @@ try {
       && feedMusicHtml.includes('pointerDownStartedOnTapZones')
       && feedMusicHtml.includes('forceRestart: true')
       && feedMusicHtml.includes('stopStoryMusic(true)')
-      && feedMusicHtml.includes("e.type === 'pointerup'")
       && messagesNavHtml.includes('setCoverSrcSafe'),
     'Explore must use eager grid batch loading + infinite-scroll skeleton tiles + instant thumb-to-full Pics upgrade + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
   );
@@ -1795,6 +1794,36 @@ try {
       && stylesCssText.includes('.pg-bone::after'),
     'Carousels, suggested accounts and Pics must glide without native smooth scrolling, and loading states must use skeletons',
   );
+  const lockSrc = feedMusicHtml.match(/window\.pgMenuLock = (\(function\(\) \{[\s\S]*?isOpen: function[\s\S]*?\}\)\(\));/);
+  assert.ok(lockSrc, 'pgMenuLock source must be found');
+  const lockHandlers = {};
+  let lockNow = 1000;
+  const menuLock = new Function('window', 'Date', `return ${lockSrc[1]};`)(
+    { addEventListener: (type, fn) => { lockHandlers[type] = fn; } },
+    { now: () => lockNow },
+  );
+  const fire = (type, target) => {
+    const ev = { type, target, cancelable: true, stopped: false, prevented: false };
+    ev.preventDefault = () => { ev.prevented = true; };
+    ev.stopPropagation = () => { ev.stopped = true; };
+    ev.stopImmediatePropagation = ev.stopPropagation;
+    lockHandlers[type](ev);
+    return ev;
+  };
+  const heldItem = {};
+  const lockMenuEl = { contains: () => false };
+  let lockClosed = 0;
+  menuLock.open(lockMenuEl, () => { lockClosed += 1; }, { guardMs: 220 });
+  lockNow += 900;
+  for (const type of ['contextmenu', 'pointerup', 'touchend', 'mouseup', 'click']) {
+    assert.ok(fire(type, heldItem).prevented, `${type} of the opening hold must not act on the page`);
+  }
+  assert.equal(lockClosed, 0, 'Lifting the finger after a long press must keep the menu open');
+  assert.equal(fire('click', lockMenuEl).prevented, false, 'Menu items must stay clickable');
+  fire('pointerdown', heldItem);
+  assert.equal(lockClosed, 1, 'A new tap outside must close the menu');
+  assert.ok(fire('click', heldItem).stopped, 'The closing tap must not press anything behind the menu');
+
   console.log('27. Instant navigation, For You recs, lazy Explore/Pics, pgMenuLock, voice sync, story eye UI & safety modal removal PASSED');
 
   const prevGlobalCaches = globalThis.caches;

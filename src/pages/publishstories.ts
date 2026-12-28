@@ -56,7 +56,7 @@ export function publishStoriesPage(
         <div class="publishstories-music-chip" id="psMusicChip" style="display:none;">
           <button type="button" class="publishstories-music-chip-main" id="psMusicChipMain">
             <span class="publishstories-music-chip-cover" id="psMusicChipCover">${MUSIC_NOTE_ICON}</span>
-            <span class="publishstories-music-chip-text" id="psMusicChipText"></span>
+            <span class="post-header-music-marquee publishstories-music-chip-text"><span class="post-header-music-track" id="psMusicChipText"></span></span>
           </button>
           <button type="button" class="publishstories-music-chip-remove" id="psMusicRemoveBtn" aria-label="${esc(t.stories.removeMusic)}">${CLOSE_ICON}</button>
         </div>

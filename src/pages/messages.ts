@@ -5799,6 +5799,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
   var activeLightboxMsgId = '';
   var dmLightboxHoldTimer = null;
+  var dmLightboxHoldFired = false;
   var dmLightboxHoldStartX = 0;
   var dmLightboxHoldStartY = 0;
   var suppressLightboxClickUntil = 0;
@@ -5958,11 +5959,13 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       lightboxImg.addEventListener('touchstart', function(e) {
         if (!e.touches || e.touches.length !== 1) return;
         clearDmLightboxHold();
+        dmLightboxHoldFired = false;
         dmLightboxHoldStartX = e.touches[0].clientX;
         dmLightboxHoldStartY = e.touches[0].clientY;
         dmLightboxHoldTimer = setTimeout(function() {
           dmLightboxHoldTimer = null;
           suppressLightboxClickUntil = Date.now() + 450;
+          dmLightboxHoldFired = true;
           try { if (navigator.vibrate) navigator.vibrate(15); } catch (ve) {}
           openDmLightboxDownloadMenu();
         }, 400);
@@ -5973,7 +5976,11 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         var dy = Math.abs(e.touches[0].clientY - dmLightboxHoldStartY);
         if (dx > 12 || dy > 12) clearDmLightboxHold();
       }, { passive: true });
-      lightboxImg.addEventListener('touchend', clearDmLightboxHold, { passive: true });
+      lightboxImg.addEventListener('touchend', function(e) {
+        clearDmLightboxHold();
+        if (dmLightboxHoldFired && e.cancelable) e.preventDefault();
+        dmLightboxHoldFired = false;
+      }, { passive: false });
       lightboxImg.addEventListener('touchcancel', clearDmLightboxHold, { passive: true });
     }
     lightbox.addEventListener('click', function(e) {

@@ -32,7 +32,7 @@ export function renderStoryViewerHtml(t: Translations = ru): string {
               </div>
               <a href="/explore" class="story-viewer-music-link" id="storyViewerMusicLink" style="display:none;">
                 ${POST_MUSIC_MINI_ICON}
-                <span class="story-viewer-music-text" id="storyViewerMusicText"></span>
+                <span class="post-header-music-marquee story-viewer-music-text" id="storyViewerMusicMarquee" data-marquee-max="15"><span class="post-header-music-track" id="storyViewerMusicText"></span></span>
                 <span class="story-viewer-music-source">iTunes</span>
               </a>
             </div>
@@ -98,6 +98,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var timeEl = document.getElementById('storyViewerTime');
   var musicLink = document.getElementById('storyViewerMusicLink');
   var musicText = document.getElementById('storyViewerMusicText');
+  var musicMarquee = document.getElementById('storyViewerMusicMarquee');
   var muteBtn = document.getElementById('storyViewerMuteBtn');
   var moreBtn = document.getElementById('storyViewerMoreBtn');
   var menuEl = document.getElementById('storyViewerMenu');
@@ -757,6 +758,10 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       }
       if (musicText) {
         musicText.textContent = m.artist ? (m.artist + ' • ' + m.title) : String(m.title || '');
+        if (musicMarquee) {
+          musicMarquee.classList.remove('is-marquee');
+          if (window.pgSyncMusicMarquee) window.pgSyncMusicMarquee(musicMarquee);
+        }
       }
       if (muteBtn) {
         muteBtn.style.display = 'flex';

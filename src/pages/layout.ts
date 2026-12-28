@@ -45,7 +45,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261228-v106';
+export const APP_STYLE_VERSION = '20261228-v107';
 
 let activeCspNonce = '';
 
@@ -687,7 +687,8 @@ window.pgSyncMusicMarquee = function(scopeEl) {
     box.style.removeProperty('--pg-marquee-dur');
     if (dist) {
       var scrollSec = Math.max(3.6, Math.min(14, dist / 26));
-      var totalSec = Math.round((scrollSec / 0.48) * 10) / 10;
+      var maxSec = Number(box.getAttribute('data-marquee-max')) || Infinity;
+      var totalSec = Math.min(maxSec, Math.round((scrollSec / 0.48) * 10) / 10);
       box.style.setProperty('--pg-marquee-dist', '-' + dist + 'px');
       box.style.setProperty('--pg-marquee-dur', totalSec + 's');
       box.classList.add('is-marquee');
@@ -5751,20 +5752,16 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
       e.stopPropagation();
     }
 
-    function dismissOutside(e, isPrimaryDown) {
-      if (!active) {
-        if (Date.now() < suppressClickUntil && (e.type === 'click' || e.type === 'pointerup' || e.type === 'mouseup' || e.type === 'touchend')) {
-          if (e.cancelable) e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation();
-        }
-        return;
-      }
-      if (isInside(active.menuEl, e.target)) return;
+    function swallow(e) {
       if (e.cancelable) e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      if (isPrimaryDown && Date.now() - active.openedAt < active.guardMs) return;
+    }
+
+    function onPressOutside(e) {
+      if (!active || isInside(active.menuEl, e.target)) return;
+      swallow(e);
+      if (Date.now() - active.openedAt < active.guardMs) return;
       var cb = active.onClose;
       close(active.menuEl);
       suppressClickUntil = Date.now() + 360;
@@ -5773,10 +5770,20 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
       }
     }
 
-    function onPointerDown(e) { dismissOutside(e, true); }
-    function onTouchStart(e) { dismissOutside(e, true); }
-    function onReleaseOrClick(e) { dismissOutside(e, false); }
-    function onContextMenu(e) { dismissOutside(e, true); }
+    function onReleaseOrClick(e) {
+      if (!active) {
+        if (Date.now() < suppressClickUntil) swallow(e);
+        return;
+      }
+      if (isInside(active.menuEl, e.target)) return;
+      if (e.type === 'click') swallow(e);
+      else if (e.cancelable) e.preventDefault();
+    }
+
+    function onContextMenu(e) {
+      if (active && !isInside(active.menuEl, e.target)) swallow(e);
+    }
+
     function onKeyDown(e) {
       if (!active || e.key !== 'Escape') return;
       e.preventDefault();
@@ -5794,10 +5801,10 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
       bound = true;
       window.addEventListener('wheel', onBlockScroll, { passive: false, capture: true });
       window.addEventListener('touchmove', onBlockScroll, { passive: false, capture: true });
-      window.addEventListener('pointerdown', onPointerDown, true);
+      window.addEventListener('pointerdown', onPressOutside, true);
       window.addEventListener('pointerup', onReleaseOrClick, true);
       window.addEventListener('mouseup', onReleaseOrClick, true);
-      window.addEventListener('touchstart', onTouchStart, { passive: false, capture: true });
+      window.addEventListener('touchstart', onPressOutside, { passive: false, capture: true });
       window.addEventListener('touchend', onReleaseOrClick, { passive: false, capture: true });
       window.addEventListener('click', onReleaseOrClick, true);
       window.addEventListener('contextmenu', onContextMenu, true);
