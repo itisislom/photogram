@@ -9,7 +9,7 @@ import { handleIosEmoji, isIosEmojiEnabled } from './functions/emoji';
 import { setIosEmojiEnabled } from './pages/emoji';
 import { Env, User } from './types';
 import { getStyles } from './styles';
-import { handleLogin, handleRegister, handleLogout, handleChangePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
+import { handleLogin, handleRegister, handleLogout, handleChangePassword, handlePasswordKdf, handleUpgradePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
 import { getProfileData, handleUpdateProfile, handleUploadAvatar, handleDeleteAvatar, getExploreData, handleSearchUsers, handleResolveMentions, handleToggleFollow, getFollowersList, getFollowingList } from './profile';
 import { handleCreatePost, handleUpdatePost, getEditablePostForUser, handleDeletePost, handleToggleLike, handleGetPost, handleGetPostLikes, handleGetCommentLikes, getFeedPosts, getPostsByMusicId, getPostsByHashtag, normalizeHashtag, handleGetComments, handleCreateComment, handleDeleteComment, handleToggleCommentLike, handleToggleCommentPin } from './posts';
 import { handleItunesChart, handleItunesSearch, handleItunesStream, handleItunesCover, lookupItunesTrackMeta, isValidItunesTrackId } from './functions/itunes';
@@ -1022,6 +1022,14 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/auth/logout' && method === 'POST') {
       return handleLogout(request, env);
+    }
+
+    if (pathname === '/api/auth/password-kdf' && method === 'POST') {
+      return handlePasswordKdf(request, env);
+    }
+
+    if (pathname === '/api/auth/upgrade-password' && method === 'POST') {
+      return handleUpgradePassword(request, env);
     }
 
     if (pathname === '/api/auth/change-password' && method === 'POST') {

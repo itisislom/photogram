@@ -12,6 +12,8 @@ import {
 } from '@privacyresearch/libsignal-protocol-typescript';
 import { crypto as signalCrypto } from '@privacyresearch/libsignal-protocol-typescript/lib/internal';
 import qrcode from 'qrcode-generator';
+import { passwordProblem } from '../passwordProof';
+import { loginCredential, newPasswordCredential, ownPasswordCredential, upgradePassword } from './passwordAuth';
 
 const INITIAL_PREKEY_COUNT = 50;
 const LOW_PREKEY_THRESHOLD = 15;
@@ -2742,12 +2744,13 @@ export class E2eeClient {
         signSignalEd25519(identityKp.privKey, listMsg),
       ]);
 
+      const loginKey = await ownPasswordCredential(password, this.fetchImpl);
       const res = await this.fetchImpl('/api/e2ee/devices/recover', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          password,
+          password: loginKey,
           device_id: myDeviceId,
           device_list: {
             list_version: nextVer,
@@ -3230,11 +3233,12 @@ export class E2eeClient {
   }
 
   async unlockWithPassword(password: string): Promise<DeviceStatusInfo> {
+    const loginKey = await ownPasswordCredential(password, this.fetchImpl);
     const check = await this.fetchImpl('/api/e2ee/account-key/verify-password', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ password: loginKey }),
     });
     if (!check.ok) {
       const errData = (await check.json().catch(() => ({}))) as { error?: string; code?: string };
@@ -5598,7 +5602,7 @@ export class E2eeClient {
       const ts = Date.now();
       let body: Record<string, unknown>;
       if (password) {
-        body = { password };
+        body = { password: await ownPasswordCredential(password, this.fetchImpl) };
       } else {
         const msg = `pg-backup-delete-v1|${this.userId}|${myDeviceId}|${srv.backup_version}|${ts}`;
         const signature = await this.signEcdsaP256(msg);
@@ -6542,5 +6546,12 @@ if (globalObj) {
     generateRecoveryKey,
     parseRecoveryKey,
     computeTransferCode6,
+    password: {
+      problem: passwordProblem,
+      create: newPasswordCredential,
+      forLogin: loginCredential,
+      forSession: ownPasswordCredential,
+      upgrade: upgradePassword,
+    },
   };
 }

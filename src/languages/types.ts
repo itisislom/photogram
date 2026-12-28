@@ -74,6 +74,10 @@ export interface Translations {
     errDisplayNameRequired: string;
     errPasswordMin: string;
     errPasswordWeak: string;
+    passwordHint: string;
+    passwordStrong: string;
+    weakPasswordNotice: string;
+    errPageOutdated: string;
     errTermsRequired: string;
     errTooManyRegAttempts: (mins: number) => string;
     errUsernameTaken: string;

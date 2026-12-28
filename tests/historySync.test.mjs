@@ -64,7 +64,7 @@ const fakeWindow = {
 fakeWindow.window = fakeWindow;
 fakeWindow.self = fakeWindow;
 runBrowserBundle(fakeWindow, fakeWindow, undefined, undefined, undefined, undefined, undefined, undefined);
-const { E2eeClient } = fakeWindow.PhotogramE2EE || globalThis.PhotogramE2EE;
+const { E2eeClient, password: passwordApi } = fakeWindow.PhotogramE2EE || globalThis.PhotogramE2EE;
 
 const sqlite = new DatabaseSync(':memory:');
 sqlite.exec('PRAGMA foreign_keys = ON;');
@@ -767,9 +767,11 @@ await danaPhone.syncAccountKey();
 const revokedMsg = await acctSend(erikPhone, erik, dana.id, 'AFTER_REVOKE');
 assert.ok(!revokedMsg.enc.envelopes.some((e) => Number(e.d) === Number(laptopId)));
 async function loginAgain(user) {
+  const credential = await passwordApi.forLogin(user.username, user.password, (p, init) => apiCall('', p, init));
+  assert.ok(!credential.legacy, 'Unlocking must have upgraded the account to a login key');
   const fd = new FormData();
   fd.set('login', user.username);
-  fd.set('password', user.password);
+  fd.set('password', credential.password);
   const res = await apiCall('', '/api/auth/login', { method: 'POST', body: fd });
   assert.strictEqual(res.status, 200);
   return res.headers.getSetCookie().find((c) => c.startsWith('session=')).split(';')[0];

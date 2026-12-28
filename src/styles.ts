@@ -387,6 +387,24 @@ a {
   opacity: 1;
 }
 
+.pw-hint {
+  margin-top: -6px;
+  padding: 0 4px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  transition: color 0.2s ease;
+}
+
+.pw-hint.is-bad {
+  color: #EF5350;
+}
+
+.pw-hint.is-good {
+  color: #2EA36B;
+}
+
 .auth-error {
   width: 100%;
   padding: 12px 16px;

@@ -45,7 +45,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261228-v107';
+export const APP_STYLE_VERSION = '20261228-v108';
 
 let activeCspNonce = '';
 
@@ -4382,6 +4382,44 @@ ${renderShareSheetScript(0, t)}
     });
     return window.__pgE2eeLoadPromise;
   };
+
+  window.loadPhotogramPassword = function() {
+    return window.loadPhotogramE2ee().then(function(mod) { return mod.password; });
+  };
+
+  window.bindPasswordHint = function(input, hint, getUsername) {
+    if (!input || !hint) return;
+    var api = null;
+    function sync() {
+      var val = input.value;
+      if (!val || !api) {
+        hint.className = 'pw-hint';
+        hint.textContent = ${safeJsonForScript(t.auth.passwordHint)};
+        return;
+      }
+      var problem = api.problem(val, getUsername ? getUsername() : '');
+      hint.className = 'pw-hint ' + (problem ? 'is-bad' : 'is-good');
+      hint.textContent = problem === 'short'
+        ? ${safeJsonForScript(t.auth.errPasswordMin)}
+        : problem === 'weak'
+          ? ${safeJsonForScript(t.auth.errPasswordWeak)}
+          : ${safeJsonForScript(t.auth.passwordStrong)};
+    }
+    input.addEventListener('input', sync);
+    input.addEventListener('focus', function() {
+      if (api) return;
+      window.loadPhotogramPassword().then(function(loaded) { api = loaded; sync(); }).catch(function() {});
+    });
+  };
+
+  try {
+    if (sessionStorage.getItem('pgWeakPassword')) {
+      sessionStorage.removeItem('pgWeakPassword');
+      setTimeout(function() {
+        window.showAppToast(${safeJsonForScript(t.auth.weakPasswordNotice)}, 9000);
+      }, 1200);
+    }
+  } catch (e) {}
 
   var devPromptI18n = ${safeJsonForScript({
     codeLabel: t.security.deviceCodeLabel,

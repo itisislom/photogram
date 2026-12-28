@@ -299,15 +299,16 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
           </button>
         </div>
         <div class="input-field">
-          <input type="text" id="newPasswordInput" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" minlength="8" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+          <input type="text" id="newPasswordInput" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
           <label for="newPasswordInput">${escapeHtml(t.auth.newPassword)}</label>
           <button type="button" class="password-toggle-btn" data-toggle-pw="newPasswordInput" aria-label="${escapeHtml(t.auth.showPassword)}" title="${escapeHtml(t.auth.showPassword)}">
             ${EYE_OPEN_ICON}
             ${EYE_CLOSED_ICON}
           </button>
         </div>
+        <div class="pw-hint" id="newPasswordHint" aria-live="polite">${escapeHtml(t.auth.passwordHint)}</div>
         <div class="input-field">
-          <input type="text" id="confirmPasswordInput" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" minlength="8" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+          <input type="text" id="confirmPasswordInput" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
           <label for="confirmPasswordInput">${escapeHtml(t.auth.confirmNewPassword)}</label>
           <button type="button" class="password-toggle-btn" data-toggle-pw="confirmPasswordInput" aria-label="${escapeHtml(t.auth.showPassword)}" title="${escapeHtml(t.auth.showPassword)}">
             ${EYE_OPEN_ICON}
@@ -989,6 +990,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     success: t.auth.changePasswordSuccess,
     errCurrentRequired: t.auth.errCurrentPasswordRequired,
     errMin: t.auth.errPasswordMin,
+    errWeak: t.auth.errPasswordWeak,
     errMismatch: t.auth.errPasswordsMismatch,
     errSame: t.auth.errPasswordSame
   })};
@@ -1099,6 +1101,10 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     });
   }
 
+  window.bindPasswordHint(newPwInput, document.getElementById('newPasswordHint'), function() {
+    return ${safeJsonForScript(currentUser.username)};
+  });
+
   if (changePwForm) {
     changePwForm.addEventListener('submit', async function(e) {
       e.preventDefault();
@@ -1112,11 +1118,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
 
       if (!cur) {
         changePwError.textContent = pwI18n.errCurrentRequired;
-        changePwError.classList.add('visible');
-        return;
-      }
-      if (next.length < 8) {
-        changePwError.textContent = pwI18n.errMin;
         changePwError.classList.add('visible');
         return;
       }
@@ -1134,13 +1135,19 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
       submitChangePwBtn.disabled = true;
       submitChangePwBtn.textContent = pwI18n.saving;
       try {
+        var pwApi = await window.loadPhotogramPassword();
+        var pwProblem = pwApi.problem(next, ${safeJsonForScript(currentUser.username)});
+        if (pwProblem) throw { userMessage: pwProblem === 'weak' ? pwI18n.errWeak : pwI18n.errMin };
+        var curKey = await pwApi.forSession(cur);
+        var nextKey = await pwApi.create(next);
         var res = await fetch('/api/auth/change-password', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            current_password: cur,
-            new_password: next,
-            confirm_password: conf
+            current_password: curKey,
+            new_password: nextKey.password,
+            confirm_password: nextKey.password,
+            password_kdf: nextKey.password_kdf
           })
         });
         var data = await res.json();
@@ -1161,7 +1168,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
           changePwError.classList.add('visible');
         }
       } catch (err) {
-        changePwError.textContent = pwI18n.networkError;
+        changePwError.textContent = (err && err.userMessage) || pwI18n.networkError;
         changePwError.classList.add('visible');
       } finally {
         submitChangePwBtn.disabled = false;
@@ -1384,10 +1391,11 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
       submitDeleteAccBtn.disabled = true;
       submitDeleteAccBtn.textContent = deleteAccI18n.deleting;
       try {
+        var delKey = await (await window.loadPhotogramPassword()).forSession(pw);
         var res = await fetch('/api/auth/delete-account', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password: pw })
+          body: JSON.stringify({ password: delKey })
         });
         var data = {};
         try { data = await res.json(); } catch (pe) {}
@@ -1408,7 +1416,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
         deleteAccError.textContent = (data && data.error) || deleteAccI18n.networkError;
         deleteAccError.classList.add('visible');
       } catch (err) {
-        deleteAccError.textContent = deleteAccI18n.networkError;
+        deleteAccError.textContent = (err && err.userMessage) || deleteAccI18n.networkError;
         deleteAccError.classList.add('visible');
       }
       submitDeleteAccBtn.disabled = false;

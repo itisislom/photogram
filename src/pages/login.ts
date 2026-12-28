@@ -132,11 +132,20 @@ document.getElementById('form').addEventListener('submit', async function(e) {
     var loginInput = document.getElementById('login');
     var pwVal = passwordInput ? passwordInput.value : '';
     var fd = new FormData();
-    fd.append('login', loginInput ? loginInput.value : '');
-    fd.append('password', pwVal);
+    var loginVal = (loginInput ? loginInput.value : '').trim().toLowerCase();
+    var pwApi = await window.loadPhotogramPassword();
+    var credential = await pwApi.forLogin(loginVal, pwVal);
+    fd.append('login', loginVal);
+    fd.append('password', credential.password);
     var res = await fetch('/api/auth/login', { method: 'POST', body: fd });
     var data = await res.json();
     if (res.ok) {
+      if (credential.legacy) {
+        try { await pwApi.upgrade(pwVal); } catch (upErr) {}
+      }
+      try {
+        if (pwApi.problem(pwVal, loginVal.split('@')[0])) sessionStorage.setItem('pgWeakPassword', '1');
+      } catch (wkErr) {}
       if (data && data.user_id && pwVal && window.loadPhotogramE2ee) {
         try {
           var e2Mod = await window.loadPhotogramE2ee();
@@ -156,7 +165,7 @@ document.getElementById('form').addEventListener('submit', async function(e) {
       err.classList.add('visible');
     }
   } catch (x) {
-    err.textContent = ${safeJsonForScript(t.common.networkError)};
+    err.textContent = (x && x.userMessage) || ${safeJsonForScript(t.common.networkError)};
     err.classList.add('visible');
   }
   btn.disabled = false;

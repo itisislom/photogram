@@ -8,7 +8,7 @@ import {
   hashPassword,
   isSecure,
   isUniqueConstraintError,
-  isWeakPassword,
+  checkNewPassword,
   MAX_SAVED_ACCOUNTS,
   parseCookie,
   PasswordConfigError,
@@ -26,8 +26,6 @@ const BOT_USERNAME_RE = /^[A-Za-z0-9_]{3,64}$/;
 const TELEGRAM_ID_RE = /^[1-9][0-9]{0,19}$/;
 const HASH_HEX_RE = /^[a-f0-9]{64}$/i;
 const USERNAME_RE = /^[a-z0-9_]{3,24}$/;
-const MIN_PASSWORD_LEN = 8;
-const MAX_PASSWORD_LEN = 256;
 const MAX_DISPLAY_NAME_LEN = 40;
 const MAX_BIO_LEN = 150;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -509,11 +507,9 @@ export async function handleTelegramComplete(request: Request, env: Env): Promis
   if (!terms) {
     return jsonResp({ error: t.auth.errTermsRequired }, 400);
   }
-  if (password.length < MIN_PASSWORD_LEN || password.length > MAX_PASSWORD_LEN) {
-    return jsonResp({ error: t.auth.errPasswordMin }, 400);
-  }
-  if (isWeakPassword(password, username)) {
-    return jsonResp({ error: t.auth.errPasswordWeak }, 400);
+  const newPw = checkNewPassword(password, form.get('password_kdf'), username);
+  if (newPw.problem) {
+    return jsonResp({ error: newPw.problem === 'weak' ? t.auth.errPasswordWeak : t.auth.errPasswordMin }, 400);
   }
 
   const existingTg = await env.DB.prepare('SELECT id FROM users WHERE telegram_id = ?')
@@ -538,7 +534,7 @@ export async function handleTelegramComplete(request: Request, env: Env): Promis
 
   let pwHash: string;
   try {
-    pwHash = await hashPassword(password, env);
+    pwHash = await hashPassword(password, env, newPw.kdf);
   } catch (err) {
     if (err instanceof PasswordConfigError) {
       console.error('[auth:telegram] PASSWORD_PEPPER is not configured');

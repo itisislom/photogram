@@ -2,6 +2,13 @@ import { Env, User, SavedAccountItem } from './types';
 import { detectLanguage, getTranslations } from './languages';
 import { isBlockedUsername } from './blockedUsernames';
 import { revokeUserRealtimeSessions } from './realtime';
+import {
+  derivePasswordProof,
+  formatPasswordKdf,
+  isPasswordKdf,
+  isPasswordProof,
+  passwordProblem,
+} from './passwordProof';
 import { invalidateRecommendationCaches } from './recommendations';
 import {
   checkContentLength,
@@ -24,7 +31,6 @@ const SESSION_MAX_AGE = 2_592_000;
 export const NEW_DEVICE_ACTION_COOLDOWN_SECONDS = 3600;
 const USERNAME_RE = /^[a-z0-9_]{3,24}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MIN_PASSWORD_LEN = 8;
 const MAX_PASSWORD_LEN = 256;
 const MAX_DISPLAY_NAME_LEN = 40;
 const MAX_EMAIL_LEN = 254;
@@ -37,45 +43,11 @@ const REG_ATTEMPT_WINDOW_SEC = 900;
 const REG_SUCCESS_LIMIT = 5;
 const REG_SUCCESS_WINDOW_SEC = 3600;
 
-const COMMON_WEAK_PASSWORDS = new Set([
-  '12345678', '123456789', '1234567890', '0123456789', '987654321', '87654321',
-  '11111111', '00000000', '22222222', '33333333', '44444444', '55555555',
-  '66666666', '77777777', '88888888', '99999999', '12121212', '12312312',
-  '123123123', '12341234', '11223344', '00001111', 'password', 'password1',
-  'password12', 'password123', 'password1234', 'passw0rd', 'p@ssword', 'p@ssw0rd',
-  'qwerty12', 'qwerty123', 'qwerty1234', 'qwerty12345', 'qwertyui', 'qwertyuiop',
-  'asdfghjk', 'asdfghjkl', 'zxcvbnm1', 'zxcvbnm123', '1q2w3e4r', '1q2w3e4r5t',
-  '1qaz2wsx', 'zaq12wsx', 'q1w2e3r4', 'qazwsxedc', '1234qwer', 'qwer1234',
-  'abcd1234', 'abc12345', 'a1b2c3d4', 'admin123', 'admin1234', 'administrator',
-  'letmein1', 'letmein123', 'welcome1', 'welcome123', 'iloveyou', 'iloveyou1',
-  'sunshine', 'princess', 'football', 'baseball', 'dragon12', 'monkey12',
-  'master12', 'shadow12', 'superman', 'trustno1', 'photogram', 'photogram123',
-  'instagram', 'telegram', 'parol123', 'parol1234',
-]);
-
 export class PasswordConfigError extends Error {
   constructor() {
     super('PASSWORD_PEPPER is not configured');
     this.name = 'PasswordConfigError';
   }
-}
-
-export function isWeakPassword(password: string, username: string): boolean {
-  const pwLower = (password || '').trim().toLowerCase();
-  if (!pwLower) return true;
-  if (/^(.)\1+$/.test(pwLower)) return true;
-  const userLower = (username || '').trim().toLowerCase();
-  const pwCompact = pwLower.replace(/[^a-z0-9]/g, '');
-  const userCompact = userLower.replace(/[^a-z0-9]/g, '');
-  if (userLower.length > 0) {
-    if (pwLower === userLower) return true;
-    if (userCompact.length >= 3 && pwCompact === userCompact) return true;
-    if (userLower.length >= 3 && pwLower === userLower.split('').reverse().join('')) return true;
-  }
-  if (COMMON_WEAK_PASSWORDS.has(pwLower) || (pwCompact.length >= 8 && COMMON_WEAK_PASSWORDS.has(pwCompact))) {
-    return true;
-  }
-  return false;
 }
 
 export function isUniqueConstraintError(err: unknown): boolean {
@@ -250,8 +222,8 @@ function jsonResponse(
   });
 }
 
-function jsonError(message: string, status: number): Response {
-  return jsonResponse({ error: message }, status);
+function jsonError(message: string, status: number, code?: string): Response {
+  return jsonResponse(code ? { error: message, code } : { error: message }, status);
 }
 
 async function applyPasswordPepper(password: string, pepper: string): Promise<Uint8Array> {
@@ -287,27 +259,58 @@ async function deriveKey(
   return new Uint8Array(bits);
 }
 
-export async function hashPassword(password: string, env: Pick<Env, 'PASSWORD_PEPPER'>): Promise<string> {
+export function splitStoredPassword(stored: string): { kdf: string; hash: string } {
+  const value = typeof stored === 'string' ? stored : '';
+  if (!value.startsWith('c1:')) return { kdf: '', hash: value };
+  const end = value.indexOf(':', 3);
+  return end > 3 ? { kdf: value.slice(3, end), hash: value.slice(end + 1) } : { kdf: '', hash: '' };
+}
+
+function isOutdatedPasswordFormat(password: string, stored: string): boolean {
+  return Boolean(splitStoredPassword(stored).kdf) && !isPasswordProof(password);
+}
+
+export function checkNewPassword(
+  password: string,
+  kdfValue: unknown,
+  username: string,
+): { problem: '' | 'short' | 'weak' | 'invalid'; kdf: string } {
+  const kdf = typeof kdfValue === 'string' ? kdfValue : '';
+  if (kdf || isPasswordProof(password)) {
+    return { problem: isPasswordProof(password) && isPasswordKdf(kdf) ? '' : 'invalid', kdf };
+  }
+  if (password.length > MAX_PASSWORD_LEN) return { problem: 'short', kdf: '' };
+  return { problem: passwordProblem(password, username), kdf: '' };
+}
+
+export async function hashPassword(
+  password: string,
+  env: Pick<Env, 'PASSWORD_PEPPER'>,
+  kdf: string = '',
+): Promise<string> {
   const pepper = getPasswordPepper(env);
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const peppered = await applyPasswordPepper(password, pepper);
   const hash = await deriveKey(peppered, salt, PBKDF2_ITERATIONS);
-  return `v2:${PBKDF2_ITERATIONS}:${hex(salt)}:${hex(hash)}`;
+  const stored = `v2:${PBKDF2_ITERATIONS}:${hex(salt)}:${hex(hash)}`;
+  return kdf ? `c1:${kdf}:${stored}` : stored;
 }
 
 export function needsPasswordRehash(stored: string): boolean {
-  if (typeof stored !== 'string' || !stored.startsWith('v2:')) return true;
-  const parts = stored.split(':');
+  const { hash } = splitStoredPassword(stored);
+  if (!hash.startsWith('v2:')) return true;
+  const parts = hash.split(':');
   return parts.length !== 4 || parseInt(parts[1], 10) !== PBKDF2_ITERATIONS;
 }
 
 export async function verifyPassword(
   password: string,
-  stored: string,
+  storedValue: string,
   env: Pick<Env, 'PASSWORD_PEPPER'>,
 ): Promise<boolean> {
   const pepper = getPasswordPepper(env);
-  if (typeof stored !== 'string' || !stored) return false;
+  const { kdf, hash: stored } = splitStoredPassword(storedValue);
+  if (!stored || Boolean(kdf) !== isPasswordProof(password)) return false;
   const parts = stored.split(':');
   if (parts.length === 4 && parts[0] === 'v2') {
     const iterations = parseInt(parts[1], 10);
@@ -620,12 +623,9 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
     return jsonError(t.auth.errTermsRequired, 400);
   }
 
-  if (password.length < MIN_PASSWORD_LEN || password.length > MAX_PASSWORD_LEN) {
-    return jsonError(t.auth.errPasswordMin, 400);
-  }
-
-  if (isWeakPassword(password, username)) {
-    return jsonError(t.auth.errPasswordWeak, 400);
+  const newPw = checkNewPassword(password, form.get('password_kdf'), username);
+  if (newPw.problem) {
+    return jsonError(newPw.problem === 'weak' ? t.auth.errPasswordWeak : t.auth.errPasswordMin, 400);
   }
 
   try {
@@ -663,7 +663,7 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
 
     let pwHash: string;
     try {
-      pwHash = await hashPassword(password, env);
+      pwHash = await hashPassword(password, env, newPw.kdf);
     } catch (err) {
       if (err instanceof PasswordConfigError) {
         console.error('[auth:register] PASSWORD_PEPPER is not configured');
@@ -788,6 +788,10 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
     .bind(login, login)
     .first<{ id: number; password_hash: string }>();
 
+  if (user && isOutdatedPasswordFormat(password, user.password_hash)) {
+    return jsonError(t.auth.errPageOutdated, 409, 'CLIENT_OUTDATED');
+  }
+
   let valid = false;
   try {
     if (user) {
@@ -817,7 +821,7 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
 
   if (needsPasswordRehash(user.password_hash)) {
     try {
-      const upgradedHash = await hashPassword(password, env);
+      const upgradedHash = await hashPassword(password, env, splitStoredPassword(user.password_hash).kdf);
       await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
         .bind(upgradedHash, user.id)
         .run();
@@ -934,6 +938,7 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     current_password?: unknown;
     new_password?: unknown;
     confirm_password?: unknown;
+    password_kdf?: unknown;
   }>(request, 8192);
   if (!parsed.ok) {
     return jsonError(t.common.networkError, parsed.status);
@@ -952,10 +957,6 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     return jsonError(t.auth.errPasswordMin, 400);
   }
 
-  if (newPassword.length < MIN_PASSWORD_LEN) {
-    return jsonError(t.auth.errPasswordMin, 400);
-  }
-
   if (newPassword !== confirmPassword) {
     return jsonError(t.auth.errPasswordsMismatch, 400);
   }
@@ -964,8 +965,9 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     return jsonError(t.auth.errPasswordSame, 400);
   }
 
-  if (isWeakPassword(newPassword, currentUser.username)) {
-    return jsonError(t.auth.errPasswordWeak, 400);
+  const newPw = checkNewPassword(newPassword, body?.password_kdf, currentUser.username);
+  if (newPw.problem) {
+    return jsonError(newPw.problem === 'weak' ? t.auth.errPasswordWeak : t.auth.errPasswordMin, 400);
   }
 
   const userRow = await env.DB.prepare('SELECT id, password_hash FROM users WHERE id = ?')
@@ -974,6 +976,9 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
 
   if (!userRow) {
     return jsonError(t.common.authRequired, 401);
+  }
+  if (isOutdatedPasswordFormat(currentPassword, userRow.password_hash)) {
+    return jsonError(t.auth.errPageOutdated, 409, 'CLIENT_OUTDATED');
   }
 
   let valid = false;
@@ -1001,7 +1006,7 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
 
   let newHash: string;
   try {
-    newHash = await hashPassword(newPassword, env);
+    newHash = await hashPassword(newPassword, env, newPw.kdf);
   } catch (err) {
     if (err instanceof PasswordConfigError) {
       console.error('[auth:change-password] PASSWORD_PEPPER is not configured');
@@ -1036,6 +1041,88 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     sessionCookie(token, secure),
     buildAccountsCookie(updatedTokens, secure),
   ]);
+}
+
+export async function handlePasswordKdf(request: Request, env: Env): Promise<Response> {
+  const t = getTranslations(detectLanguage(request));
+  const ip = getClientIp(request) || 'unknown';
+  if (!(await consumeRateLimitAtomic(env, `pwkdf:ip:${ip}`, 60, 600))) {
+    return jsonError(t.auth.errTooManyIpAttempts(10), 429);
+  }
+  const parsed = await readJsonWithLimit<{ login?: unknown }>(request, 2048);
+  if (!parsed.ok) return jsonError(t.common.networkError, parsed.status);
+  const login = typeof parsed.data?.login === 'string' ? parsed.data.login.toLowerCase().trim() : '';
+  if (login.length > MAX_EMAIL_LEN) return jsonError(t.auth.errInvalidCredentials, 400);
+
+  let row: { password_hash: string } | null;
+  if (login) {
+    row = await env.DB.prepare('SELECT password_hash FROM users WHERE username = ? OR email = ?')
+      .bind(login, login)
+      .first<{ password_hash: string }>();
+  } else {
+    const user = await getUserFromRequest(env, request);
+    if (!user) return jsonError(t.common.authRequired, 401);
+    row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?')
+      .bind(user.id)
+      .first<{ password_hash: string }>();
+  }
+  const noStore = { 'Cache-Control': 'no-store' };
+  if (row) {
+    const { kdf } = splitStoredPassword(row.password_hash);
+    return jsonResponse(kdf ? { kdf, legacy: false } : { kdf: '', legacy: true }, 200, noStore);
+  }
+  try {
+    const salt = await applyPasswordPepper(`pg-unknown-login|${login}`, getPasswordPepper(env));
+    return jsonResponse({ kdf: formatPasswordKdf(salt), legacy: false }, 200, noStore);
+  } catch (err) {
+    if (err instanceof PasswordConfigError) return jsonError(t.auth.errServerConfig, 500);
+    throw err;
+  }
+}
+
+export async function handleUpgradePassword(request: Request, env: Env): Promise<Response> {
+  const t = getTranslations(detectLanguage(request));
+  const user = await getUserFromRequest(env, request);
+  if (!user) return jsonError(t.common.authRequired, 401);
+  if (!(await consumeRateLimitAtomic(env, `pwupgrade:user:${user.id}`, 5, 900))) {
+    return jsonError(t.auth.errTooManyPwChangeAttempts(15), 429);
+  }
+  const parsed = await readJsonWithLimit<{ password?: unknown; new_password?: unknown; password_kdf?: unknown }>(
+    request,
+    4096,
+  );
+  if (!parsed.ok) return jsonError(t.common.networkError, parsed.status);
+  const password = typeof parsed.data?.password === 'string' ? parsed.data.password : '';
+  const proof = typeof parsed.data?.new_password === 'string' ? parsed.data.new_password : '';
+  const kdf = typeof parsed.data?.password_kdf === 'string' ? parsed.data.password_kdf : '';
+  if (!password || password.length > MAX_PASSWORD_LEN || !isPasswordProof(proof) || !isPasswordKdf(kdf)) {
+    return jsonError(t.common.networkError, 400, 'INVALID_PAYLOAD');
+  }
+
+  const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?')
+    .bind(user.id)
+    .first<{ password_hash: string }>();
+  if (!row) return jsonError(t.common.authRequired, 401);
+  if (splitStoredPassword(row.password_hash).kdf) return jsonError(t.common.networkError, 409, 'ALREADY_UPGRADED');
+
+  let nextHash: string;
+  try {
+    if (!(await verifyPassword(password, row.password_hash, env))) {
+      return jsonError(t.auth.errCurrentPasswordWrong, 403, 'INVALID_PASSWORD');
+    }
+    if ((await derivePasswordProof(password, kdf)) !== proof) {
+      return jsonError(t.common.networkError, 400, 'PROOF_MISMATCH');
+    }
+    nextHash = await hashPassword(proof, env, kdf);
+  } catch (err) {
+    if (err instanceof PasswordConfigError) return jsonError(t.auth.errServerConfig, 500);
+    throw err;
+  }
+  const saved = await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?')
+    .bind(nextHash, user.id, row.password_hash)
+    .run();
+  if (Number(saved?.meta?.changes || 0) !== 1) return jsonError(t.common.networkError, 409, 'ALREADY_UPGRADED');
+  return jsonResponse({ success: true }, 200);
 }
 
 export async function handleSwitchAccount(request: Request, env: Env): Promise<Response> {
@@ -1187,6 +1274,9 @@ export async function handleDeleteAccount(request: Request, env: Env): Promise<R
 
   if (!userRow) {
     return jsonError(t.common.authRequired, 401);
+  }
+  if (isOutdatedPasswordFormat(password, userRow.password_hash)) {
+    return jsonError(t.auth.errPageOutdated, 409, 'CLIENT_OUTDATED');
   }
 
   let valid = false;
