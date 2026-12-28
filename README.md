@@ -11,7 +11,7 @@
 - **Server-rendered edge HTML** paired with lightweight DOM micro-controllers and SPA-style in-place navigation.
 - **Global edge execution** on **Cloudflare Pages Functions / Workers** with a dedicated **Cloudflare Durable Objects (`UserHub`)** WebSocket Hibernation realtime worker (`workers/realtime`).
 - **Serverless relational persistence** on **Neon PostgreSQL** (`@neondatabase/serverless`, with local SQLite/D1 schema parity) and zero-egress media storage on **Cloudflare R2**.
-- **Seamless End-to-End Encrypted (E2EE) Messenger** built on the Signal Protocol (`@privacyresearch/libsignal-protocol-typescript`), strict Trust On First Use (TOFU), cryptographic multi-device approval, versioned signed device lists, official 60-digit Safety Numbers with QR verification, and AES-256-GCM encrypted photos and voice messages.
+- **Seamless End-to-End Encrypted (E2EE) Messenger** built on the Signal Protocol (`@privacyresearch/libsignal-protocol-typescript`), strict Trust On First Use (TOFU), an account-level encryption key that opens chats on every device you sign in to with your password, versioned signed device lists, official 60-digit Safety Numbers with QR verification, and AES-256-GCM encrypted photos and voice messages.
 - **Personalized recommendation & telemetry pipeline** across Feed, Explore, Profile, and Pics Mode.
 
 ---
@@ -53,9 +53,16 @@
 ### 1. Seamless End-to-End Encrypted Messenger
 - **Signal Protocol (`src/client/e2ee.ts`, `src/e2ee.ts`)**: X3DH + Double Ratchet encryption for text, photos, voice notes, KLIPY GIFs, replies, message edits, and shared posts. Private keys and plaintext never leave the client device.
 - **Strict TOFU & Account Isolation**: `isTrustedIdentity` enforces Trust On First Use without silent key overwrites; per-account IndexedDB databases (`pg_signal_e2ee_u_<userId>`) isolate keys across saved accounts.
+- **Account Encryption Key (`src/accountKey.ts`, `src/client/e2ee.ts`)**:
+  - Each account owns an ECDSA P-256 signing key and an ECDH P-256 key. Their private halves are created in the browser, encrypted with a key derived from the `Account History Key` (itself locked with the password) and stored in `e2ee_account_keys`, so the server only ever holds ciphertext.
+  - Signing in with the password on a new device unlocks the key, checks the current signed device list and joins it by itself (`/api/e2ee/account-key/join`), up to 10 devices, even while every other device is offline. Open sessions on other devices show a notice about the new login.
+  - Every message also carries one envelope sealed to the recipient's account key (ephemeral ECDH + HKDF-SHA-256 + AES-256-GCM, signed by the sending device), so a new device can read messages that arrived while the older ones were switched off.
+  - Contacts accept an account key only when a device they already trust has signed it, so a key swapped in the database is refused instead of receiving messages.
+  - A stolen session alone cannot join or read chats without the password. Removing a device ends its login, and logins older than the removal must enter the password again before they can rejoin. Changing the password signs out every other session.
+  - Trade-off: anyone who knows the account password can open its chats, so password strength matters. The account envelope has no forward secrecy, unlike the per-device Signal sessions.
 - **Cryptographic Multi-Device Approval & Signed Device Lists**:
   - Atomic primary first-device registration enforced by partial unique index (`idx_e2ee_devices_one_primary`).
-  - Adding a new device requires proof-of-possession via an ECDSA P-256 signature over a single-use server challenge (`nonce`, 5-minute TTL, atomic `used_at` replay protection) from an already-trusted device, surfaced automatically via a global real-time 1-click approval modal (`#appDeviceApproveModal`) on any open page of an approved device while keeping emergency lost-device recovery secondary.
+  - A device that cannot unlock the account key is approved manually: this requires proof-of-possession via an ECDSA P-256 signature over a single-use server challenge (`nonce`, 5-minute TTL, atomic `used_at` replay protection) from an already-trusted device, surfaced automatically via a global real-time 1-click approval modal (`#appDeviceApproveModal`) on any open page of an approved device while keeping emergency lost-device recovery secondary.
   - Monotonically versioned device lists (`e2ee_device_lists`) are dual-signed (ECDSA P-256 verified on the edge worker + Signal Curve25519 XEdDSA verified directly on peer clients against TOFU-pinned keys) and committed inside shared atomic database transactions (`DB.batch` / Neon `sql.transaction`) alongside approval, revocation, recovery, and unregister operations. A list left behind by a signed-out signer (`list_stale`) is re-signed by the next trusted device, and a client never signs own-device keys that differ from its pinned keys, the signed list, or the verification code shown on screen.
   - Server-side `approval_status = 'approved'` enforcement on `/api/messages/send` and `/api/messages/edit` (`403 DEVICE_PENDING`) plus ECDSA P-256 proof-of-possession on `/api/e2ee/keys/unregister`.
   - Existing legacy devices are preserved in-place (`trust_origin = 'legacy'`) without wiping keys or falsely marking them code-verified, while UI honestly distinguishes pre-device messages (`NOT_FOR_THIS_DEVICE`, `SENT_FROM_OTHER_DEVICE`), `KEY_CHANGED`, and `DECRYPT_ERROR`.
@@ -91,7 +98,7 @@
 - Post music keeps playing when the user switches to another browser tab on desktop (one Photogram tab at a time, media keys supported); on phones it pauses when the app is hidden and resumes on return, and an open Story pauses together with its music.
 - Hashtag and music pages (`/exploretag`, `/exploremusic`) always start with the very first post that used the tag or track, marked with an `ORIGINAL` badge translated into all 4 languages; the rest are ordered by popularity (likes + 2 × comments, newer first on a tie).
 - Fast GIFs: the still frame (about 8 KB) appears first and the animation fades in over it, light files are chosen for sending, the picker shows skeleton tiles and opens instantly from the last trending list, and size + still-frame hints travel in the URL fragment (`#498x280/still.jpg`), so chats and comments do not jump.
-- Ambient photo background (`window.pgAmbient`): photos that do not fill the frame in Pics Mode, the post modal, and Feed get a softly blurred, slowly drifting glow of the same photo instead of black bars (static with `prefers-reduced-motion`).
+- Ambient photo background (`window.pgAmbient`): photos that do not fill the frame in Pics Mode, the post modal, and Feed get a softly blurred, slowly drifting glow of the same photo instead of black bars (static with `prefers-reduced-motion`). The Story editor uses the same background around photos that do not fill the screen and saves it into the published Story.
 - Optional iOS-style emoji on non-Apple devices, off by default and enabled with `IOS_EMOJI=on` (`src/pages/emoji.ts`, `/emoji/ios/*` proxy in `src/functions/emoji`) that keep the original text for copy and edit, falling back to native emoji; Apple emoji artwork is © Apple Inc. and is not covered by this repository's license.
 - Mobile-first Instagram-grade UI in Light and Dark themes with consistent desktop vertical column borders across Feed, Profile, ExploreMusic, ExploreTag, and sublist views, instant page and chat switching without slide animations, universal exact-origin SPA Back navigation restoring open Pics Mode slides, Profile post modals, Comments sheets, loaded grids, and scroll positions, and a shared in-place post modal (`src/pages/postModal.ts`, backed by `GET /api/posts/get`) with flicker-free opening (the already loaded thumbnail stays until the full photo is decoded) and synchronous track cover resets (`setCoverSrcSafe`) so opening a post from Messages, Notifications, Activity, ExploreMusic, or ExploreTag renders directly over the current page without navigating away. Bottom sheets fade out smoothly when swiped down, post action icons share one 2px stroke in Feed, Pics, and the post modal, carousels, suggested accounts and Pics (mouse drag, wheel, arrow keys) glide with their own easing even when the OS turns browser smooth scrolling off, one swipe moves a carousel by exactly one photo, long track names scroll in every post header, and lists, photos and pages load behind shared animated skeletons (`src/pages/motion.ts`).
 - One sound choice for the whole app: muting music in Feed, Pics, a post or a Story keeps it muted everywhere until it is turned back on, and any open window freezes the page behind it, including mouse dragging and Pics arrow keys.
@@ -164,7 +171,8 @@ Photogram/
 │   │   │   ├── 2026-12-06_telegram_auth.sql
 │   │   │   ├── 2026-12-06_link_previews_default_on.sql
 │   │   │   ├── 2026-12-18_message_requests.sql
-│   │   │   └── 2026-12-20_stories.sql
+│   │   │   ├── 2026-12-20_stories.sql
+│   │   │   └── 2026-12-28_account_keys.sql
 │   ├── functions/
 │   │   ├── itunes/
 │   │   │   └── index.ts                # iTunes chart/search/lookup/stream/cover handlers
@@ -185,6 +193,7 @@ Photogram/
 │   │   ├── activity.ts / accountlist.ts / notifications.ts
 │   │   ├── choosemusic.ts / commentsModal.ts / postModal.ts / gifPicker.ts / likelist.ts / share.ts / publishmenu.ts / publishpost.ts / publishstories.ts / storyViewer.ts / storyViewerList.ts / editprofile.ts
 │   │   ├── sublist.ts / subslist.ts / nav.ts / login.ts / register.ts / telegramComplete.ts / useraccept.ts / error.ts
+│   ├── accountKey.ts                   # Account encryption key, password unlock & joining new devices
 │   ├── activity.ts / auth.ts / telegramAuth.ts / backup.ts / blockedUsernames.ts / e2ee.ts / historySync.ts / seo.ts / stories.ts
 │   ├── index.ts                        # Main Cloudflare Pages Worker router
 │   ├── linkPreview.ts                  # Opt-in SSRF-hardened link metadata & image proxy

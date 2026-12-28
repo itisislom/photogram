@@ -12958,6 +12958,7 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  isolation: isolate;
 }
 
 .publishstories-img {
@@ -13481,7 +13482,6 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
   height: 18%;
   pointer-events: none;
   z-index: 2;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.52) 0%, rgba(0, 0, 0, 0.2) 52%, rgba(0, 0, 0, 0) 100%);
 }
 
 .story-viewer-media-wrap::before {
@@ -13491,7 +13491,7 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
 
 .story-viewer-media-wrap::after {
   bottom: 0;
-  background: linear-gradient(to top, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.18) 52%, rgba(255, 255, 255, 0) 100%);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.52) 0%, rgba(0, 0, 0, 0.2) 52%, rgba(0, 0, 0, 0) 100%);
 }
 
 .story-viewer-img {

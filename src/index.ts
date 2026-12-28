@@ -1,3 +1,10 @@
+import {
+  handleGetAccountKey,
+  handleJoinWithAccountKey,
+  handleSaveAccountKey,
+  handleSignAccountDeviceList,
+  handleVerifyAccountPassword,
+} from './accountKey';
 import { handleIosEmoji, isIosEmojiEnabled } from './functions/emoji';
 import { setIosEmojiEnabled } from './pages/emoji';
 import { Env, User } from './types';
@@ -1561,6 +1568,26 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/e2ee/backup/status' && method === 'GET') {
       return handleGetBackupStatus(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key' && method === 'GET') {
+      return handleGetAccountKey(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key' && method === 'POST') {
+      return handleSaveAccountKey(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key/sign-list' && method === 'POST') {
+      return handleSignAccountDeviceList(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key/join' && method === 'POST') {
+      return handleJoinWithAccountKey(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key/verify-password' && method === 'POST') {
+      return handleVerifyAccountPassword(request, env);
     }
 
     if (pathname === '/api/e2ee/history-key' && method === 'GET') {

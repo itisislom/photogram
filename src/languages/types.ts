@@ -541,6 +541,13 @@ export interface Translations {
     deviceCheckStatusBtn: string;
     deviceStillPendingToast: string;
     deviceLostOldBtn: string;
+    accountUnlockBanner: string;
+    accountUnlockBtn: string;
+    accountUnlockTitle: string;
+    accountUnlockDesc: string;
+    accountUnlockSuccess: string;
+    accountUnlockLocked: string;
+    accountNewLoginToast: string;
     deviceRecoverTitle: string;
     deviceRecoverDesc: string;
     deviceRecoverWarning: string;

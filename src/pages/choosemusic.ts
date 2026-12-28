@@ -936,7 +936,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     }
   }
 
-  function closeModal() {
+  function closeModal(swipedAway) {
     trimMode = false;
     trimTrack = null;
     stopPreview();
@@ -949,7 +949,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       abortCtrl = null;
     }
     reqSeq++;
-    if (sheet) {
+    if (sheet && swipedAway !== true) {
       sheet.style.transition = '';
       sheet.style.transform = '';
     }
@@ -989,7 +989,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     }
   };
 
-  window.closeChooseMusicModal = closeModal;
+  window.closeChooseMusicModal = function() { closeModal(); };
 
   (function bindSheetSwipe() {
     if (!sheet || !headerEl) return;
@@ -998,10 +998,9 @@ export function renderChooseMusicScript(t: Translations = ru): string {
     var startY = 0;
     var currentDy = 0;
     var startTs = 0;
-    var closingBySwipe = false;
 
     function beginDrag(y, fromList) {
-      if (closingBySwipe || !modal.classList.contains('visible')) return;
+      if (!modal.classList.contains('visible')) return;
       dragging = true;
       dragFromList = Boolean(fromList);
       startY = y;
@@ -1034,14 +1033,10 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       var elapsed = Math.max(1, Date.now() - startTs);
       var velocity = currentDy / elapsed;
       if (currentDy > 90 || (currentDy > 35 && velocity > 0.45)) {
-        closingBySwipe = true;
-        stopPreview();
-        sheet.style.transition = 'transform 0.2s cubic-bezier(0.32, 0.72, 0, 1)';
+        sheet.__pgFlung = true;
+        sheet.style.transition = window.pgSheetOut(Math.max(0, sheet.offsetHeight - currentDy), velocity);
         sheet.style.transform = 'translate3d(0, 100%, 0)';
-        setTimeout(function() {
-          closingBySwipe = false;
-          closeModal();
-        }, 190);
+        closeModal(true);
       } else {
         sheet.style.transition = '';
         window.pgSpringBack(sheet);
@@ -1100,7 +1095,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
   })();
 
   if (closeBtn) {
-    closeBtn.addEventListener('click', closeModal);
+    closeBtn.addEventListener('click', function() { closeModal(); });
   }
   modal.addEventListener('click', function(e) {
     if (e.target === modal) closeModal();

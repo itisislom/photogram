@@ -599,6 +599,24 @@ export function messagesPage(
     </div>
   </div>
 
+  <div class="modal-backdrop" id="dmUnlockModal" aria-hidden="true">
+    <div class="modal-content" style="max-width: 440px;">
+      <div class="modal-header">
+        <h3 class="modal-title">${escapeHtml(t.security.accountUnlockTitle)}</h3>
+        <button class="modal-close" id="closeDmUnlockBtn" type="button" aria-label="${escapeHtml(t.common.close)}">${CLOSE_ICON}</button>
+      </div>
+      <p class="pg-recover-desc">${escapeHtml(t.security.accountUnlockDesc)}</p>
+      <div class="auth-error" id="dmUnlockError"></div>
+      <form id="dmUnlockForm" class="auth-form" autocomplete="off">
+        <div class="input-field">
+          <input type="password" id="dmUnlockPwInput" placeholder=" " required autocomplete="current-password">
+          <label for="dmUnlockPwInput">${escapeHtml(t.security.deviceRecoverPasswordLabel)}</label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm" id="dmUnlockSubmitBtn" style="width:100%;">${escapeHtml(t.security.accountUnlockBtn)}</button>
+      </form>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="dmRecoverModal" aria-hidden="true">
     <div class="modal-content" style="max-width: 440px;">
       <div class="modal-header">
@@ -1872,6 +1890,38 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     showBanner(msg, true, state.secI18n.deviceCheckStatusBtn, state.secI18n.deviceLostOldBtn, 'device_pending');
   }
 
+  function unlockSnoozeKey() {
+    return 'pg_unlock_later_u_' + String(state.currentUserId || 0);
+  }
+
+  async function syncDeviceBanner(c) {
+    if (!c || typeof c.getDeviceStatus !== 'function' || !state.secI18n) return;
+    var st = await c.getDeviceStatus();
+    var hasKey = await c.hasHistoryKey();
+    var isPending = Boolean(st) && st.approvalStatus === 'pending';
+    if (isPending && hasKey) {
+      var joinRes = await c.syncAccountKey();
+      if (joinRes && joinRes.reason === 'PASSWORD_REQUIRED') hasKey = false;
+      st = await c.getDeviceStatus();
+      isPending = Boolean(st) && st.approvalStatus === 'pending';
+    }
+    if (!hasKey) {
+      var snoozedUntil = 0;
+      try { snoozedUntil = Number(localStorage.getItem(unlockSnoozeKey()) || 0); } catch (e) {}
+      if (isPending || Date.now() > snoozedUntil) {
+        showBanner(
+          state.secI18n.accountUnlockBanner,
+          isPending,
+          state.secI18n.accountUnlockBtn,
+          isPending ? state.secI18n.deviceLostOldBtn : state.secI18n.devicePromptLaterBtn,
+          isPending ? 'account_unlock_pending' : 'account_unlock'
+        );
+      }
+      return;
+    }
+    if (isPending) showPendingDeviceBanner(st.verificationCode || '');
+  }
+
   async function syncSafetyPillStatus() {
   }
 
@@ -1933,12 +1983,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     await c.ensureInitialized();
     e2eeClient = c;
     try {
-      if (typeof c.getDeviceStatus === 'function') {
-        var st = await c.getDeviceStatus();
-        if (st && st.approvalStatus === 'pending') {
-          showPendingDeviceBanner(st.verificationCode || '');
-        }
-      }
+      await syncDeviceBanner(c);
     } catch (e) {}
     syncSafetyPillStatus();
     if (typeof c.onSyncEvent === 'function') {
@@ -2141,7 +2186,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     metaRow.appendChild(durEl);
 
     var unheardDot = null;
-    if (!vIsListened) {
+    if (!vIsMine && !vIsListened) {
       unheardDot = document.createElement('span');
       unheardDot.className = 'dm-voice-unheard-dot';
       unheardDot.setAttribute('aria-hidden', 'true');
@@ -3428,6 +3473,68 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     });
   }
 
+  var dmUnlockModal = document.getElementById('dmUnlockModal');
+  var dmUnlockForm = document.getElementById('dmUnlockForm');
+  var dmUnlockPwInput = document.getElementById('dmUnlockPwInput');
+  var dmUnlockError = document.getElementById('dmUnlockError');
+  var dmUnlockSubmitBtn = document.getElementById('dmUnlockSubmitBtn');
+  var closeDmUnlockBtn = document.getElementById('closeDmUnlockBtn');
+
+  function showDmUnlockError(text) {
+    if (!dmUnlockError) return;
+    dmUnlockError.textContent = text || '';
+    dmUnlockError.classList.toggle('visible', Boolean(text));
+  }
+
+  function openDmUnlockModal() {
+    if (!dmUnlockModal) return;
+    showDmUnlockError('');
+    if (dmUnlockForm) dmUnlockForm.reset();
+    dmUnlockModal.classList.add('visible');
+    dmUnlockModal.setAttribute('aria-hidden', 'false');
+    if (dmUnlockPwInput) dmUnlockPwInput.focus();
+  }
+
+  function closeDmUnlockModal() {
+    if (!dmUnlockModal) return;
+    dmUnlockModal.classList.remove('visible');
+    dmUnlockModal.setAttribute('aria-hidden', 'true');
+    if (dmUnlockForm) dmUnlockForm.reset();
+  }
+
+  if (closeDmUnlockBtn) closeDmUnlockBtn.addEventListener('click', closeDmUnlockModal);
+  if (dmUnlockModal) {
+    dmUnlockModal.addEventListener('click', function(e) {
+      if (e.target === dmUnlockModal) closeDmUnlockModal();
+    });
+  }
+  if (dmUnlockForm) {
+    dmUnlockForm.addEventListener('submit', async function(e) {
+      e.preventDefault();
+      var unlockPw = dmUnlockPwInput ? dmUnlockPwInput.value : '';
+      if (!unlockPw || dmUnlockSubmitBtn.disabled) return;
+      showDmUnlockError('');
+      dmUnlockSubmitBtn.disabled = true;
+      try {
+        var uc = e2eeClient || await ensureE2eeReady();
+        if (!uc) throw new Error(state.networkError);
+        await uc.unlockWithPassword(unlockPw);
+        closeDmUnlockModal();
+        hideBanner();
+        await syncDeviceBanner(uc);
+        if (!bannerMode && window.showAppToast) window.showAppToast(state.secI18n.accountUnlockSuccess);
+      } catch (err) {
+        showDmUnlockError(
+          err && err.code === 'DECRYPT_FAILED'
+            ? state.secI18n.accountUnlockLocked
+            : (err && err.message) || state.networkError
+        );
+      } finally {
+        dmUnlockSubmitBtn.disabled = false;
+      }
+    });
+  }
+
   syncRenderedMsgClocks();
   hydratePlainTextMentions();
   if (scrollEl && (!pendingScrollRestore || pendingScrollRestore.wasPinnedToBottom)) {
@@ -3440,14 +3547,21 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
   if (e2eeBannerSecondaryBtn) {
     e2eeBannerSecondaryBtn.addEventListener('click', function() {
-      if (bannerMode === 'device_pending') {
+      if (bannerMode === 'device_pending' || bannerMode === 'account_unlock_pending') {
         openDmRecoverModal();
+      } else if (bannerMode === 'account_unlock') {
+        try { localStorage.setItem(unlockSnoozeKey(), String(Date.now() + 7 * 24 * 60 * 60 * 1000)); } catch (e) {}
+        hideBanner();
       }
     });
   }
 
   if (e2eeBannerBtn) {
     e2eeBannerBtn.addEventListener('click', async function() {
+      if (bannerMode === 'account_unlock' || bannerMode === 'account_unlock_pending') {
+        openDmUnlockModal();
+        return;
+      }
       if (bannerMode === 'device_pending') {
         if (e2eeBannerBtn.disabled) return;
         e2eeBannerBtn.disabled = true;
@@ -7679,13 +7793,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     cancelEditMode();
     clearPendingFile();
     hideBanner();
-    if (e2eeClient && typeof e2eeClient.getDeviceStatus === 'function') {
-      e2eeClient.getDeviceStatus().then(function(stOpen) {
-        if (stOpen && stOpen.approvalStatus === 'pending' && Number(state.activeConversationId) === targetConvId) {
-          showPendingDeviceBanner(stOpen.verificationCode || '');
-        }
-      }).catch(function() {});
-    }
+    if (e2eeClient) syncDeviceBanner(e2eeClient).catch(function() {});
     if (inputEl) inputEl.value = '';
     syncSendState();
 

@@ -1246,6 +1246,8 @@ try {
       await worker.fetch(new Request('https://photogramapp.com/publishstories', { headers: { Cookie: langCookie } }), envTg)
     ).text();
     assert.ok(pubStoryHtml.includes('id="psStage"'), `/publishstories (${langCode}) must render #psStage`);
+    assert.ok(pubStoryHtml.includes('id="psAmbient"') && pubStoryHtml.includes('ctx.drawImage(ambientCanvas'), `/publishstories (${langCode}) must fill empty space with a blurred photo in preview and export`);
+    assert.ok(pubStoryHtml.includes('closeModal(true)'), `/publishstories (${langCode}) must close the swiped music sheet from where it is`);
     assert.ok(pubStoryHtml.includes('id="psPublishBtn"'), `/publishstories (${langCode}) must render #psPublishBtn`);
     assert.ok(pubStoryHtml.includes('id="psMusicBtn"'), `/publishstories (${langCode}) must render #psMusicBtn`);
     assert.ok(pubStoryHtml.includes('id="psTextBtn"'), `/publishstories (${langCode}) must render #psTextBtn`);
@@ -1703,7 +1705,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261228-v105', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261228-v106', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1741,7 +1743,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261228-v105"')
+    feedMusicHtml.includes('data-app-v="20261228-v106"')
       && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
       && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")

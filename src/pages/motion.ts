@@ -401,16 +401,16 @@ export function renderTouchMotionScript(): string {
     if (!el.matches(WINDOWS)) return;
     var card = el.firstElementChild;
     if (!card || (open && num(window.getComputedStyle(el).opacity, 1) === 1)) return;
+    if (card.__pgFlung) {
+      card.__pgFlung = false;
+      if (!open) return;
+    }
     if (el.matches('.choosemusic-backdrop') && window.innerWidth < 640) {
-      if (open || !card.style.transform) slide(card, open);
+      slide(card, open);
       return;
     }
     var story = el.matches('.story-viewer-backdrop');
     var zoomed = el.matches(ZOOMED);
-    if (card.__pgFlung) {
-      card.__pgFlung = false;
-      return;
-    }
     if (open) popIn(card, story ? 0.3 : (zoomed ? 0.86 : 0.9), zoomed);
     else popOut(card, story ? 0.55 : (zoomed ? 0.9 : 0.95), 200);
   }

@@ -6,15 +6,18 @@ import {
   newDeviceCooldownResponse,
   PasswordConfigError,
   verifyPassword,
+  getSessionCreatedAtMs,
 } from './auth';
 import { detectLanguage, getTranslations } from './languages';
 import { consumeRateLimitAtomic, parsePositiveId, readJsonWithLimit } from './security';
+import { getPublicAccountKey } from './accountKey';
 import { emitUserEvent, revokeUserRealtimeSessions } from './realtime';
 
-const MAX_DEVICES_PER_USER = 5;
+export const MAX_DEVICES_PER_USER = 10;
 const MAX_PENDING_DEVICES_PER_USER = 5;
 const MAX_PREKEYS_BATCH = 100;
 const MAX_PREKEYS_PER_DEVICE = 120;
+const PREKEY_INSERT_CHUNK = 20;
 const REGISTER_LIMIT_PER_HOUR = 30;
 const BUNDLE_LIMIT_PER_MIN = 20;
 const BUNDLE_PAIR_LIMIT_PER_5MIN = 6;
@@ -57,7 +60,7 @@ interface DeviceRow {
   updated_at: string;
 }
 
-function jsonResponse(body: Record<string, unknown>, status: number): Response {
+export function jsonResponse(body: Record<string, unknown>, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -67,7 +70,7 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
   });
 }
 
-function jsonError(message: string, status: number, code?: string): Response {
+export function jsonError(message: string, status: number, code?: string): Response {
   return jsonResponse(code ? { error: message, code } : { error: message }, status);
 }
 
@@ -90,12 +93,12 @@ function isValidSignalPublicKey(b64: string): boolean {
   return (bytes.length === 33 && bytes[0] === 0x05) || bytes.length === 32;
 }
 
-function isValidSignature(b64: string): boolean {
+export function isValidSignature(b64: string): boolean {
   const bytes = decodeBase64Strict(b64);
   return Boolean(bytes && bytes.length === 64);
 }
 
-function isValidSpkiEcdsaPub(b64: string): boolean {
+export function isValidSpkiEcdsaPub(b64: string): boolean {
   const bytes = decodeBase64Strict(b64, 256);
   return Boolean(bytes && bytes.length >= 64 && bytes.length <= 128);
 }
@@ -156,7 +159,7 @@ export function buildUnregisterDeviceMsg(
   return `pg-e2ee-unreg-v1|${userId}|${deviceId}|${timestamp}`;
 }
 
-function batchRowCount(item: unknown): number {
+export function batchRowCount(item: unknown): number {
   if (Array.isArray(item)) return item.length;
   if (item && typeof item === 'object') {
     const obj = item as { results?: unknown[]; meta?: { changes?: number } };
@@ -166,7 +169,7 @@ function batchRowCount(item: unknown): number {
   return 0;
 }
 
-async function execDbBatch(env: Env, stmts: unknown[]): Promise<unknown[]> {
+export async function execDbBatch(env: Env, stmts: unknown[]): Promise<unknown[]> {
   return (env.DB as unknown as { batch(queries: unknown[]): Promise<unknown[]> }).batch(stmts);
 }
 
@@ -198,7 +201,7 @@ export async function verifyEcdsaP256(
   }
 }
 
-function normalizeDeviceListEntries(raw: unknown): SignedDeviceListEntry[] | null {
+export function normalizeDeviceListEntries(raw: unknown): SignedDeviceListEntry[] | null {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_DEVICES_PER_USER) return null;
   const out: SignedDeviceListEntry[] = [];
   const seen = new Set<number>();
@@ -216,7 +219,7 @@ function normalizeDeviceListEntries(raw: unknown): SignedDeviceListEntry[] | nul
   return out;
 }
 
-function deviceListsEqual(a: SignedDeviceListEntry[], b: SignedDeviceListEntry[]): boolean {
+export function deviceListsEqual(a: SignedDeviceListEntry[], b: SignedDeviceListEntry[]): boolean {
   if (a.length !== b.length) return false;
   const sa = [...a].sort((x, y) => x.device_id - y.device_id);
   const sb = [...b].sort((x, y) => x.device_id - y.device_id);
@@ -354,23 +357,73 @@ async function insertPreKeysBatch(
   prekeys: Array<{ key_id: number; public_key: string }>,
 ): Promise<void> {
   if (prekeys.length === 0) return;
-  const placeholders: string[] = [];
-  const params: unknown[] = [];
-  for (const pk of prekeys) {
-    placeholders.push('(?, ?, ?, ?)');
-    params.push(userId, deviceId, pk.key_id, pk.public_key);
+  const stmts: unknown[] = [];
+  for (let i = 0; i < prekeys.length; i += PREKEY_INSERT_CHUNK) {
+    const chunk = prekeys.slice(i, i + PREKEY_INSERT_CHUNK);
+    const placeholders = chunk.map(() => '(?, ?, ?, ?)').join(', ');
+    const params = chunk.flatMap((pk) => [userId, deviceId, pk.key_id, pk.public_key]);
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO e2ee_prekeys (user_id, device_id, key_id, public_key) VALUES ${placeholders} ON CONFLICT(user_id, device_id, key_id) DO NOTHING`,
+      ).bind(...params),
+    );
   }
-  await env.DB.prepare(
-    `INSERT INTO e2ee_prekeys (user_id, device_id, key_id, public_key) VALUES ${placeholders.join(', ')} ON CONFLICT(user_id, device_id, key_id) DO NOTHING`,
-  )
-    .bind(...params)
-    .run();
+  await execDbBatch(env, stmts);
 }
 
-function isUniqueConstraintError(err: unknown): boolean {
+export function isUniqueConstraintError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err || '');
   const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
   return code === '23505' || /unique|duplicate key|constraint failed/i.test(msg);
+}
+
+async function linkDeviceSession(env: Env, request: Request, userId: number, deviceId: number): Promise<void> {
+  try {
+    const tokenHash = await getSessionHashFromRequest(request);
+    if (!tokenHash) return;
+    const row = await env.DB.prepare(
+      'SELECT token_hash FROM e2ee_device_sessions WHERE user_id = ? AND device_id = ?',
+    )
+      .bind(userId, deviceId)
+      .first<{ token_hash: string }>();
+    if (row?.token_hash === tokenHash) return;
+    await execDbBatch(env, [
+      env.DB.prepare(
+        "UPDATE e2ee_device_sessions SET token_hash = '' WHERE user_id = ? AND token_hash = ? AND device_id != ?",
+      ).bind(userId, tokenHash, deviceId),
+      env.DB.prepare(
+        `INSERT INTO e2ee_device_sessions (user_id, device_id, token_hash) VALUES (?, ?, ?)
+         ON CONFLICT (user_id, device_id) DO UPDATE SET token_hash = EXCLUDED.token_hash`,
+      ).bind(userId, deviceId, tokenHash),
+    ]);
+  } catch (err) {
+    console.error('[e2ee:device-session] link failed', err);
+  }
+}
+
+async function endDeviceSession(env: Env, request: Request, userId: number, deviceId: number): Promise<void> {
+  const row = await env.DB.prepare('SELECT token_hash FROM e2ee_device_sessions WHERE user_id = ? AND device_id = ?')
+    .bind(userId, deviceId)
+    .first<{ token_hash: string }>();
+  const tokenHash = row?.token_hash || '';
+  if (!tokenHash || tokenHash === (await getSessionHashFromRequest(request))) return;
+  await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash = ?').bind(userId, tokenHash).run();
+  await revokeUserRealtimeSessions(env, userId, { sessionKey: tokenHash.slice(0, 32) });
+}
+
+export async function getSessionOlderThanDeviceRemoval(
+  env: Env,
+  request: Request,
+  userId: number,
+): Promise<string | null> {
+  const row = await env.DB.prepare('SELECT MAX(revoked_at) AS last FROM e2ee_device_sessions WHERE user_id = ?')
+    .bind(userId)
+    .first<{ last: string | null }>();
+  const removedMs = row?.last ? Date.parse(row.last) : 0;
+  if (!removedMs) return null;
+  const tokenHash = (await getSessionHashFromRequest(request)) || '';
+  const createdMs = tokenHash ? await getSessionCreatedAtMs(env, tokenHash, userId) : null;
+  return createdMs !== null && createdMs > removedMs ? null : tokenHash;
 }
 
 export async function handleRegisterE2eeKeys(request: Request, env: Env): Promise<Response> {
@@ -447,6 +500,8 @@ export async function handleRegisterE2eeKeys(request: Request, env: Env): Promis
       is_primary: number;
       device_label: string;
     }>();
+
+  await linkDeviceSession(env, request, user.id, deviceId);
 
   let approvalStatus = 'pending';
   let trustOrigin = 'pending';
@@ -736,6 +791,7 @@ export async function handlePreKeyCount(request: Request, env: Env, url: URL): P
       .bind(user.id)
       .first<{ list_version: number }>(),
     isDeviceListStale(env, user.id),
+    linkDeviceSession(env, request, user.id, deviceId),
   ]);
 
   return jsonResponse(
@@ -922,11 +978,13 @@ export async function handleGetIdentities(request: Request, env: Env, url: URL):
           .all<DeviceRow>()
       : Promise.resolve(null);
 
-  const [res, selfRes, deviceList, selfDeviceList] = await Promise.all([
+  const [res, selfRes, deviceList, selfDeviceList, accountKey, selfAccountKey] = await Promise.all([
     partnerPromise,
     selfPromise,
     getLatestDeviceList(env, targetUserId),
     includeSelf && targetUserId !== user.id ? getLatestDeviceList(env, user.id) : Promise.resolve(null),
+    getPublicAccountKey(env, targetUserId),
+    includeSelf && targetUserId !== user.id ? getPublicAccountKey(env, user.id) : Promise.resolve(null),
   ]);
 
   const mapRows = (rows?: DeviceRow[]) =>
@@ -945,8 +1003,10 @@ export async function handleGetIdentities(request: Request, env: Env, url: URL):
     user_id: targetUserId,
     devices: mapRows(res.results),
     device_list: deviceList,
+    account_key: accountKey,
   };
   if (includeSelf) {
+    payload.self_account_key = targetUserId === user.id ? accountKey : selfAccountKey;
     payload.self_devices = targetUserId === user.id ? payload.devices : mapRows(selfRes?.results);
     payload.self_device_list = targetUserId === user.id ? deviceList : selfDeviceList;
   }
@@ -1539,9 +1599,16 @@ export async function handleRevokeE2eeDevice(request: Request, env: Env): Promis
     await env.DB.prepare('DELETE FROM e2ee_prekeys WHERE user_id = ? AND device_id = ?')
       .bind(user.id, targetDeviceId)
       .run();
-    await env.DB.prepare("DELETE FROM e2ee_devices WHERE user_id = ? AND device_id = ? AND approval_status = 'pending'")
-      .bind(user.id, targetDeviceId)
-      .run();
+    await execDbBatch(env, [
+      env.DB.prepare(
+        `INSERT INTO e2ee_device_sessions (user_id, device_id, token_hash, revoked_at) VALUES (?, ?, '', ?)
+         ON CONFLICT (user_id, device_id) DO UPDATE SET revoked_at = EXCLUDED.revoked_at`,
+      ).bind(user.id, targetDeviceId, new Date().toISOString()),
+      env.DB.prepare(
+        "DELETE FROM e2ee_devices WHERE user_id = ? AND device_id = ? AND approval_status = 'pending'",
+      ).bind(user.id, targetDeviceId),
+    ]);
+    await endDeviceSession(env, request, user.id, targetDeviceId);
     try {
       await emitUserEvent(env, user.id, { type: 'e2ee.device_revoked', device_id: targetDeviceId });
     } catch {}
@@ -1668,6 +1735,12 @@ export async function handleRevokeE2eeDevice(request: Request, env: Env): Promis
   const revokeStmts = [
     revListStmt,
     env.DB.prepare(
+      `INSERT INTO e2ee_device_sessions (user_id, device_id, token_hash, revoked_at)
+       SELECT ?, ?, '', ?
+       WHERE EXISTS (SELECT 1 FROM e2ee_device_lists WHERE user_id = ? AND list_version = ? AND ecdsa_signature = ?)
+       ON CONFLICT (user_id, device_id) DO UPDATE SET revoked_at = EXCLUDED.revoked_at`,
+    ).bind(user.id, targetDeviceId, new Date().toISOString(), user.id, listVersion, ecdsaSig),
+    env.DB.prepare(
       `DELETE FROM e2ee_prekeys
        WHERE user_id = ? AND device_id = ?
          AND EXISTS (SELECT 1 FROM e2ee_device_lists WHERE user_id = ? AND list_version = ? AND ecdsa_signature = ?)`,
@@ -1703,6 +1776,7 @@ export async function handleRevokeE2eeDevice(request: Request, env: Env): Promis
   if (batchRowCount(revBatchRes[0]) !== 1) {
     return jsonError(t.common.networkError, 409, 'LIST_VERSION_CONFLICT');
   }
+  await endDeviceSession(env, request, user.id, targetDeviceId);
 
   try {
     await emitUserEvent(env, user.id, {

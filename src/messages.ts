@@ -36,7 +36,8 @@ import {
 } from './security';
 
 const MAX_DM_ENC_MEDIA_SIZE = 6 * 1024 * 1024;
-const MAX_ENVELOPES_PER_MSG = 15;
+const MAX_ENVELOPES_PER_MSG = 24;
+const ACCOUNT_ENVELOPE_TYPE = 9;
 const MAX_CIPHERTEXT_B64_LEN = 32768;
 const SEND_LIMIT_PER_MIN = 30;
 const EDIT_LIMIT_PER_MIN = 30;
@@ -69,8 +70,9 @@ function validateEnvelopes(
     const t = Number(rec.t);
     const b = typeof rec.b === 'string' ? rec.b.trim() : '';
     if (!Number.isInteger(u) || !allowedUserIds.has(u)) return null;
-    if (!Number.isInteger(d) || d <= 0 || d > 2147483647) return null;
-    if (t !== 1 && t !== 3) return null;
+    const forAccount = d === 0 && t === ACCOUNT_ENVELOPE_TYPE;
+    if (!Number.isInteger(d) || d < 0 || d > 2147483647) return null;
+    if (!forAccount && (d === 0 || (t !== 1 && t !== 3))) return null;
     if (!b || b.length > MAX_CIPHERTEXT_B64_LEN || !/^[A-Za-z0-9+/]+={0,2}$/.test(b)) return null;
     const key = `${u}:${d}`;
     if (seen.has(key)) continue;
@@ -1274,7 +1276,7 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
 
   const allowedRecipients = new Set<number>([recipientUserId, user.id]);
   const envelopes = validateEnvelopes(rawEnvelopes, allowedRecipients);
-  if (!envelopes || !envelopes.some((e) => e.u === recipientUserId)) {
+  if (!envelopes || !envelopes.some((e) => e.u === recipientUserId && e.d > 0)) {
     return jsonError(t.messages.e2eeRequired, 400);
   }
 
@@ -1293,8 +1295,10 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
   for (const r of selfDevRows.results || []) {
     validDevicePairs.add(`${user.id}:${Number(r.device_id)}`);
   }
-  const verifiedEnvelopes = envelopes.filter((e) => validDevicePairs.has(`${e.u}:${e.d}`));
-  if (!verifiedEnvelopes.some((e) => e.u === recipientUserId)) {
+  const verifiedEnvelopes = envelopes.filter(
+    (e) => validDevicePairs.has(`${e.u}:${e.d}`) || (e.d === 0 && e.u === recipientUserId),
+  );
+  if (!verifiedEnvelopes.some((e) => e.u === recipientUserId && e.d > 0)) {
     return jsonError(t.messages.e2eeRequired, 400);
   }
 
@@ -2397,7 +2401,7 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
   const recipientUserId = Number(msg.user1_id) === Number(user.id) ? Number(msg.user2_id) : Number(msg.user1_id);
   const allowedRecipients = new Set<number>([recipientUserId, Number(user.id)]);
   const envelopes = validateEnvelopes(rawEnvelopes, allowedRecipients);
-  if (!envelopes || !envelopes.some((e) => e.u === recipientUserId)) {
+  if (!envelopes || !envelopes.some((e) => e.u === recipientUserId && e.d > 0)) {
     return jsonError(t.messages.e2eeRequired, 400);
   }
 
@@ -2416,8 +2420,10 @@ export async function handleEditMessage(request: Request, env: Env, ctx?: Execut
   for (const r of selfDevRows.results || []) {
     validDevicePairs.add(`${user.id}:${Number(r.device_id)}`);
   }
-  const verifiedEnvelopes = envelopes.filter((e) => validDevicePairs.has(`${e.u}:${e.d}`));
-  if (!verifiedEnvelopes.some((e) => e.u === recipientUserId)) {
+  const verifiedEnvelopes = envelopes.filter(
+    (e) => validDevicePairs.has(`${e.u}:${e.d}`) || (e.d === 0 && e.u === recipientUserId),
+  );
+  if (!verifiedEnvelopes.some((e) => e.u === recipientUserId && e.d > 0)) {
     return jsonError(t.messages.e2eeRequired, 400);
   }
 

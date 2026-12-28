@@ -45,7 +45,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261228-v105';
+export const APP_STYLE_VERSION = '20261228-v106';
 
 let activeCspNonce = '';
 
@@ -786,6 +786,27 @@ window.pgAmbient = (function() {
     host.__pgAmbientKey = '';
   }
 
+  function swap(layer, next) {
+    var prev = layer.querySelectorAll('canvas');
+    layer.appendChild(next);
+    void next.offsetWidth;
+    next.className = 'is-front';
+    setTimeout(function() {
+      prev.forEach(function(el) { el.remove(); });
+    }, 650);
+  }
+
+  function fill(layer, img) {
+    var next;
+    try {
+      next = render(img);
+    } catch (e) {
+      return null;
+    }
+    swap(layer, next);
+    return next;
+  }
+
   function paint(host) {
     var img = activeImage(host);
     if (!img || !img.complete || !img.naturalWidth) return;
@@ -815,13 +836,7 @@ window.pgAmbient = (function() {
       layer.appendChild(next);
     } else {
       layer.classList.remove('is-paused');
-      var prev = layer.querySelectorAll('canvas');
-      layer.appendChild(next);
-      void next.offsetWidth;
-      next.className = 'is-front';
-      setTimeout(function() {
-        prev.forEach(function(el) { el.remove(); });
-      }, 650);
+      swap(layer, next);
     }
     host.__pgAmbientKey = key;
   }
@@ -855,7 +870,7 @@ window.pgAmbient = (function() {
   });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scan);
   else scan();
-  return { refresh: refresh, clear: clear };
+  return { refresh: refresh, clear: clear, fill: fill };
 })();
 window.pgSwapImage = function(img, src, isCurrent) {
   var pre = new Image();
@@ -3763,7 +3778,7 @@ window.showAppConfirm = function(opts) {
   }
 
   var toastTimer = null;
-  window.showAppToast = function(message) {
+  window.showAppToast = function(message, durationMs) {
     var toast = document.getElementById('appBottomToast');
     if (!toast || !message) return;
     toast.textContent = String(message);
@@ -3771,7 +3786,7 @@ window.showAppConfirm = function(opts) {
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function() {
       toast.classList.remove('visible');
-    }, 2600);
+    }, Number(durationMs) || 2600);
   };
 
 ${renderLikeListScript(t)}
@@ -3986,14 +4001,16 @@ ${renderShareSheetScript(0, t)}
           return;
         }
         if (ev.type === 'e2ee.device_pending') {
-          if (window.checkPendingE2eeDevices) {
-            window.checkPendingE2eeDevices({ force: false, triggeredDeviceId: Number(ev.device_id || 0) });
-          }
+          setTimeout(function() {
+            if (window.checkPendingE2eeDevices) {
+              window.checkPendingE2eeDevices({ force: false, triggeredDeviceId: Number(ev.device_id || 0) });
+            }
+          }, 5000);
           return;
         }
         if (ev.type === 'e2ee.device_approved' || ev.type === 'e2ee.device_revoked') {
           if (window.handleE2eeDeviceResolved) {
-            window.handleE2eeDeviceResolved(Number(ev.device_id || 0), ev.type);
+            window.handleE2eeDeviceResolved(Number(ev.device_id || 0), ev.type, Boolean(ev.by_account));
           }
           return;
         }
@@ -4374,6 +4391,7 @@ ${renderShareSheetScript(0, t)}
     errUnverified: t.security.deviceErrUnverified,
     rejectBtn: t.security.devicePromptRejectBtn,
     revokeSuccess: t.security.deviceRevokeSuccess,
+    newLoginToast: t.security.accountNewLoginToast,
     networkError: t.common.networkError
   })};
 
@@ -4418,7 +4436,7 @@ ${renderShareSheetScript(0, t)}
     }
   };
 
-  window.handleE2eeDeviceResolved = function(deviceId, evType) {
+  window.handleE2eeDeviceResolved = function(deviceId, evType, byAccount) {
     var did = Number(deviceId || 0);
     if (did > 0 && devApproveList) {
       var card = devApproveList.querySelector('.pg-device-card[data-device-id="' + did + '"]');
@@ -4434,6 +4452,9 @@ ${renderShareSheetScript(0, t)}
           if (!mod || !mod.getClient) return;
           var c = mod.getClient(Number(window.__pgE2eeUserId));
           return c.refreshDeviceStatus().then(function(st) {
+            if (byAccount && st && did > 0 && Number(st.deviceId) !== did && window.showAppToast) {
+              window.showAppToast(devPromptI18n.newLoginToast, 9000);
+            }
             if (st && st.approvalStatus === 'approved' && did > 0 && Number(st.deviceId) === did && typeof c.requestAutoHistoryTransfer === 'function') {
               return c.requestAutoHistoryTransfer();
             }

@@ -167,6 +167,13 @@ export type NewDeviceCooldownResult =
   | { allowed: true }
   | { allowed: false; remainingSeconds: number; remainingMinutes: number };
 
+export async function getSessionCreatedAtMs(env: Env, tokenHash: string, userId: number): Promise<number | null> {
+  const row = await env.DB.prepare('SELECT created_at FROM sessions WHERE token_hash = ? AND user_id = ?')
+    .bind(tokenHash, userId)
+    .first<{ created_at?: string | Date | null }>();
+  return parseSessionTimestampMs(row?.created_at);
+}
+
 export async function checkNewDeviceSessionCooldown(
   env: Env,
   request: Request,

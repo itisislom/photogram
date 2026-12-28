@@ -378,6 +378,10 @@ export function requestsPage(
         try {
           var ds = await client.getDeviceStatus();
           if (ds && ds.approvalStatus === 'pending') {
+            await client.syncAccountKey();
+            ds = await client.getDeviceStatus();
+          }
+          if (ds && ds.approvalStatus === 'pending') {
             var code = ds.verificationCode || '';
             bannerTxt.textContent = (st.devicePendingBanner || '') + (code ? (' (' + (st.devicePendingCodePrefix || '') + ': ' + code + ')') : '');
             bannerEl.classList.add('visible', 'is-warn');
