@@ -1,6 +1,7 @@
+import { renderSkeleton } from './motion';
 import { FeedPost, User } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
-import { renderBottomNav } from './nav';
+import { renderBottomNav, renderBrand } from './nav';
 import { COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
 import { SHARE_ICON } from './share';
 import { Translations } from '../languages/types';
@@ -280,6 +281,7 @@ export function feedPage(
       ${whoToFollowHtml}
       ${suggestedPosts.map((p, idx) => renderFeedPostCard(p, t, true, isAdmin, currentUser.id, canAdminEdit, followedPosts.length === 0 && idx < 2)).join('')}
       <div id="feedLoadSentinel" style="height: 1px;"></div>
+      <div id="feedLoadSkeleton" hidden>${renderSkeleton('post', 1)}</div>
     </div>`
     : `
     <div class="feed-container" id="feedContainer">
@@ -296,7 +298,7 @@ export function feedPage(
   const body = `
 <div class="app-layout">
   <header class="top-bar">
-    <div class="top-bar-title">Photogram</div>
+    ${renderBrand()}
     <a href="/notifications" class="top-bar-notif-btn" id="topNotificationsBtn" aria-label="${escapeHtml(t.notifications.title)}" title="${escapeHtml(t.notifications.title)}">
       ${HEART_ICON}
       <span class="top-notif-badge" id="topNotificationsBadge" style="display:none;"></span>
@@ -578,16 +580,6 @@ ${renderCommentsSheetScript(t)}
     }, 600);
   }
 
-  function animateBtn(btn) {
-    if (!btn) return;
-    btn.classList.remove('animating');
-    void btn.offsetWidth;
-    btn.classList.add('animating');
-    setTimeout(function() {
-      btn.classList.remove('animating');
-    }, 200);
-  }
-
   var isLiking = false;
 
   async function toggleLike(postId, forceLikeOnly, x, y) {
@@ -617,7 +609,6 @@ ${renderCommentsSheetScript(t)}
     if (likeBtn) {
       if (newLiked) likeBtn.classList.add('liked');
       else likeBtn.classList.remove('liked');
-      animateBtn(likeBtn);
     }
     if (likesCountEl) {
       likesCountEl.textContent = formatLikes(newCount);
@@ -917,6 +908,7 @@ ${renderCommentsSheetScript(t)}
       el.removeAttribute('data-music-observed');
     });
     feedSentinel = document.getElementById('feedLoadSentinel');
+    setFeedSkeleton(false);
     feedNextCursor = pendingFeedSnap.nextCursor || null;
     feedHasMore = Boolean(pendingFeedSnap.hasMore && feedNextCursor);
   }
@@ -987,6 +979,11 @@ ${renderCommentsSheetScript(t)}
     if (window.initTelemetryObserver) window.initTelemetryObserver();
   }
 
+  function setFeedSkeleton(on) {
+    var el = document.getElementById('feedLoadSkeleton');
+    if (el) el.hidden = !on;
+  }
+
   async function loadNextFeedPage() {
     if (feedLoading || !feedHasMore || !feedNextCursor) return;
     feedLoading = true;
@@ -994,10 +991,12 @@ ${renderCommentsSheetScript(t)}
       var data = prefetchedFeed;
       prefetchedFeed = null;
       if (!data && prefetchFeedPromise) {
+        setFeedSkeleton(true);
         data = await prefetchFeedPromise;
         prefetchedFeed = null;
       }
       if (!data) {
+        setFeedSkeleton(true);
         data = await fetchFeedPage(feedNextCursor);
       }
       if (!data || !Array.isArray(data.posts)) {
@@ -1012,6 +1011,7 @@ ${renderCommentsSheetScript(t)}
         prefetchNextFeedPage();
       }
     } finally {
+      setFeedSkeleton(false);
       feedLoading = false;
     }
   }
@@ -1026,11 +1026,6 @@ ${renderCommentsSheetScript(t)}
     }
     if (remaining < 700) {
       loadNextFeedPage();
-    }
-    if (window.pgSyncMusicMarquee) {
-      requestAnimationFrame(function() {
-        window.pgSyncMusicMarquee(scope);
-      });
     }
   }
 
@@ -1059,6 +1054,7 @@ ${renderCommentsSheetScript(t)}
       if (st && st.active && st.postId === pid) {
         window.pgPostMusic.toggleMute();
       } else {
+        window.pgPostMusic.setSoundOff(false);
         window.pgPostMusic.play(
           {
             id: mBtn.getAttribute('data-music-id') || '',

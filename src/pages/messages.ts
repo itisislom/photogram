@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { ConversationItem, DirectMessage, MessageReaction, User } from '../types';
 import { ALLOWED_DM_REACTIONS } from '../messages';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, POST_MUSIC_MINI_ICON } from './layout';
@@ -478,7 +479,6 @@ export function messagesPage(
     <aside class="dm-sidebar">
       <header class="dm-sidebar-header">
         <div class="dm-sidebar-title">${escapeHtml(currentUser.username)}${currentUser.is_verified ? renderVerifiedBadge(14) : ''}</div>
-        <span class="dm-sidebar-sub">${escapeHtml(t.messages.title)}</span>
       </header>
       <div class="dm-search-wrap">
         <div class="dm-search-box">
@@ -596,6 +596,24 @@ export function messagesPage(
         <button type="button" class="dm-delete-action-btn" id="dmDeleteChatCancelBtn">${escapeHtml(t.common.cancel)}</button>
         <button type="button" class="dm-delete-action-btn dm-delete-action-danger" id="dmDeleteChatConfirmBtn">${escapeHtml(t.common.delete)}</button>
       </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="dmUnlockModal" aria-hidden="true">
+    <div class="modal-content" style="max-width: 440px;">
+      <div class="modal-header">
+        <h3 class="modal-title">${escapeHtml(t.security.accountUnlockTitle)}</h3>
+        <button class="modal-close" id="closeDmUnlockBtn" type="button" aria-label="${escapeHtml(t.common.close)}">${CLOSE_ICON}</button>
+      </div>
+      <p class="pg-recover-desc">${escapeHtml(t.security.accountUnlockDesc)}</p>
+      <div class="auth-error" id="dmUnlockError"></div>
+      <form id="dmUnlockForm" class="auth-form" autocomplete="off">
+        <div class="input-field">
+          <input type="password" id="dmUnlockPwInput" placeholder=" " required autocomplete="current-password">
+          <label for="dmUnlockPwInput">${escapeHtml(t.security.deviceRecoverPasswordLabel)}</label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm" id="dmUnlockSubmitBtn" style="width:100%;">${escapeHtml(t.security.accountUnlockBtn)}</button>
+      </form>
     </div>
   </div>
 
@@ -1872,6 +1890,38 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     showBanner(msg, true, state.secI18n.deviceCheckStatusBtn, state.secI18n.deviceLostOldBtn, 'device_pending');
   }
 
+  function unlockSnoozeKey() {
+    return 'pg_unlock_later_u_' + String(state.currentUserId || 0);
+  }
+
+  async function syncDeviceBanner(c) {
+    if (!c || typeof c.getDeviceStatus !== 'function' || !state.secI18n) return;
+    var st = await c.getDeviceStatus();
+    var hasKey = await c.hasHistoryKey();
+    var isPending = Boolean(st) && st.approvalStatus === 'pending';
+    if (isPending && hasKey) {
+      var joinRes = await c.syncAccountKey();
+      if (joinRes && joinRes.reason === 'PASSWORD_REQUIRED') hasKey = false;
+      st = await c.getDeviceStatus();
+      isPending = Boolean(st) && st.approvalStatus === 'pending';
+    }
+    if (!hasKey) {
+      var snoozedUntil = 0;
+      try { snoozedUntil = Number(localStorage.getItem(unlockSnoozeKey()) || 0); } catch (e) {}
+      if (isPending || Date.now() > snoozedUntil) {
+        showBanner(
+          state.secI18n.accountUnlockBanner,
+          isPending,
+          state.secI18n.accountUnlockBtn,
+          isPending ? state.secI18n.deviceLostOldBtn : state.secI18n.devicePromptLaterBtn,
+          isPending ? 'account_unlock_pending' : 'account_unlock'
+        );
+      }
+      return;
+    }
+    if (isPending) showPendingDeviceBanner(st.verificationCode || '');
+  }
+
   async function syncSafetyPillStatus() {
   }
 
@@ -1933,12 +1983,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     await c.ensureInitialized();
     e2eeClient = c;
     try {
-      if (typeof c.getDeviceStatus === 'function') {
-        var st = await c.getDeviceStatus();
-        if (st && st.approvalStatus === 'pending') {
-          showPendingDeviceBanner(st.verificationCode || '');
-        }
-      }
+      await syncDeviceBanner(c);
     } catch (e) {}
     syncSafetyPillStatus();
     if (typeof c.onSyncEvent === 'function') {
@@ -2141,7 +2186,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     metaRow.appendChild(durEl);
 
     var unheardDot = null;
-    if (!vIsListened) {
+    if (!vIsMine && !vIsListened) {
       unheardDot = document.createElement('span');
       unheardDot.className = 'dm-voice-unheard-dot';
       unheardDot.setAttribute('aria-hidden', 'true');
@@ -2750,18 +2795,18 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (hasGif) {
       var gifWrap = document.createElement('div');
       gifWrap.className = 'dm-msg-gif-wrap';
-      var gifImg = document.createElement('img');
-      gifImg.className = 'dm-msg-gif';
-      gifImg.src = gifUrl;
-      gifImg.alt = (payload && payload.gif && payload.gif.title) ? String(payload.gif.title) : state.gifLabel;
-      gifImg.loading = 'lazy';
-      gifImg.decoding = 'async';
-      gifImg.addEventListener('load', function() {
+      gifWrap.innerHTML = window.pgGifHtml(gifUrl, 'dm-msg-gif', {
+        width: payload.gif.width,
+        height: payload.gif.height,
+        posterUrl: payload.gif.previewUrl,
+        alt: payload.gif.title || state.gifLabel
+      });
+      var gifImg = gifWrap.querySelector('.dm-msg-gif');
+      if (gifImg) gifImg.addEventListener('load', function() {
         if (isPinnedToBottom || Date.now() < kbOpeningUntil) {
           pinScrollBottomNow();
         }
       });
-      gifWrap.appendChild(gifImg);
       bubble.appendChild(gifWrap);
     }
 
@@ -2938,7 +2983,11 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (!msgId) return;
     var wrap = row.querySelector('.dm-msg-reactions');
     if (!wrap) return;
-    while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+    var shown = {};
+    while (wrap.firstChild) {
+      if (wrap.firstChild.getAttribute) shown[wrap.firstChild.getAttribute('data-react-emoji')] = true;
+      wrap.removeChild(wrap.firstChild);
+    }
     if (!Array.isArray(reactions) || reactions.length === 0) return;
     for (var i = 0; i < reactions.length; i++) {
       var r = reactions[i];
@@ -2959,6 +3008,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         btn.appendChild(cntSpan);
       }
       wrap.appendChild(btn);
+      if (row.isConnected && !shown[r.emoji] && window.pgPop) window.pgPop(btn);
     }
   }
 
@@ -2967,7 +3017,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (listEl.querySelector('.dm-msg-row[data-msg-id="' + m.id + '"]')) return;
     var emptyPlaceholder = document.getElementById('dmNoMsgs');
     if (emptyPlaceholder) emptyPlaceholder.remove();
-    listEl.appendChild(buildMessageRowEl(m, decryptedPayload, localMediaUrl, decReason));
+    var newRow = buildMessageRowEl(m, decryptedPayload, localMediaUrl, decReason);
+    listEl.appendChild(newRow);
+    if (window.pgRise) window.pgRise(newRow);
     if (Number(m.id) > state.lastMsgId) state.lastMsgId = Number(m.id);
     if (!state.oldestMsgId || Number(m.id) < state.oldestMsgId) state.oldestMsgId = Number(m.id);
     syncDateSeparators();
@@ -3421,6 +3473,68 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     });
   }
 
+  var dmUnlockModal = document.getElementById('dmUnlockModal');
+  var dmUnlockForm = document.getElementById('dmUnlockForm');
+  var dmUnlockPwInput = document.getElementById('dmUnlockPwInput');
+  var dmUnlockError = document.getElementById('dmUnlockError');
+  var dmUnlockSubmitBtn = document.getElementById('dmUnlockSubmitBtn');
+  var closeDmUnlockBtn = document.getElementById('closeDmUnlockBtn');
+
+  function showDmUnlockError(text) {
+    if (!dmUnlockError) return;
+    dmUnlockError.textContent = text || '';
+    dmUnlockError.classList.toggle('visible', Boolean(text));
+  }
+
+  function openDmUnlockModal() {
+    if (!dmUnlockModal) return;
+    showDmUnlockError('');
+    if (dmUnlockForm) dmUnlockForm.reset();
+    dmUnlockModal.classList.add('visible');
+    dmUnlockModal.setAttribute('aria-hidden', 'false');
+    if (dmUnlockPwInput) dmUnlockPwInput.focus();
+  }
+
+  function closeDmUnlockModal() {
+    if (!dmUnlockModal) return;
+    dmUnlockModal.classList.remove('visible');
+    dmUnlockModal.setAttribute('aria-hidden', 'true');
+    if (dmUnlockForm) dmUnlockForm.reset();
+  }
+
+  if (closeDmUnlockBtn) closeDmUnlockBtn.addEventListener('click', closeDmUnlockModal);
+  if (dmUnlockModal) {
+    dmUnlockModal.addEventListener('click', function(e) {
+      if (e.target === dmUnlockModal) closeDmUnlockModal();
+    });
+  }
+  if (dmUnlockForm) {
+    dmUnlockForm.addEventListener('submit', async function(e) {
+      e.preventDefault();
+      var unlockPw = dmUnlockPwInput ? dmUnlockPwInput.value : '';
+      if (!unlockPw || dmUnlockSubmitBtn.disabled) return;
+      showDmUnlockError('');
+      dmUnlockSubmitBtn.disabled = true;
+      try {
+        var uc = e2eeClient || await ensureE2eeReady();
+        if (!uc) throw new Error(state.networkError);
+        await uc.unlockWithPassword(unlockPw);
+        closeDmUnlockModal();
+        hideBanner();
+        await syncDeviceBanner(uc);
+        if (!bannerMode && window.showAppToast) window.showAppToast(state.secI18n.accountUnlockSuccess);
+      } catch (err) {
+        showDmUnlockError(
+          err && err.code === 'DECRYPT_FAILED'
+            ? state.secI18n.accountUnlockLocked
+            : (err && err.message) || state.networkError
+        );
+      } finally {
+        dmUnlockSubmitBtn.disabled = false;
+      }
+    });
+  }
+
   syncRenderedMsgClocks();
   hydratePlainTextMentions();
   if (scrollEl && (!pendingScrollRestore || pendingScrollRestore.wasPinnedToBottom)) {
@@ -3433,14 +3547,21 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
   if (e2eeBannerSecondaryBtn) {
     e2eeBannerSecondaryBtn.addEventListener('click', function() {
-      if (bannerMode === 'device_pending') {
+      if (bannerMode === 'device_pending' || bannerMode === 'account_unlock_pending') {
         openDmRecoverModal();
+      } else if (bannerMode === 'account_unlock') {
+        try { localStorage.setItem(unlockSnoozeKey(), String(Date.now() + 7 * 24 * 60 * 60 * 1000)); } catch (e) {}
+        hideBanner();
       }
     });
   }
 
   if (e2eeBannerBtn) {
     e2eeBannerBtn.addEventListener('click', async function() {
+      if (bannerMode === 'account_unlock' || bannerMode === 'account_unlock_pending') {
+        openDmUnlockModal();
+        return;
+      }
       if (bannerMode === 'device_pending') {
         if (e2eeBannerBtn.disabled) return;
         e2eeBannerBtn.disabled = true;
@@ -5390,9 +5511,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     function resetSwipeReply(fireReply) {
       var targetRow = swipeRow;
       var shouldReply = Boolean(fireReply && swipeTriggered && targetRow);
-      if (swipeStack) {
-        swipeStack.style.transform = '';
-      }
+      if (swipeStack) window.pgSpringBack(swipeStack);
       if (swipeHintEl && swipeHintEl.parentNode) {
         swipeHintEl.parentNode.removeChild(swipeHintEl);
       }
@@ -5680,6 +5799,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
   var activeLightboxMsgId = '';
   var dmLightboxHoldTimer = null;
+  var dmLightboxHoldFired = false;
   var dmLightboxHoldStartX = 0;
   var dmLightboxHoldStartY = 0;
   var suppressLightboxClickUntil = 0;
@@ -5839,11 +5959,13 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       lightboxImg.addEventListener('touchstart', function(e) {
         if (!e.touches || e.touches.length !== 1) return;
         clearDmLightboxHold();
+        dmLightboxHoldFired = false;
         dmLightboxHoldStartX = e.touches[0].clientX;
         dmLightboxHoldStartY = e.touches[0].clientY;
         dmLightboxHoldTimer = setTimeout(function() {
           dmLightboxHoldTimer = null;
           suppressLightboxClickUntil = Date.now() + 450;
+          dmLightboxHoldFired = true;
           try { if (navigator.vibrate) navigator.vibrate(15); } catch (ve) {}
           openDmLightboxDownloadMenu();
         }, 400);
@@ -5854,7 +5976,11 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         var dy = Math.abs(e.touches[0].clientY - dmLightboxHoldStartY);
         if (dx > 12 || dy > 12) clearDmLightboxHold();
       }, { passive: true });
-      lightboxImg.addEventListener('touchend', clearDmLightboxHold, { passive: true });
+      lightboxImg.addEventListener('touchend', function(e) {
+        clearDmLightboxHold();
+        if (dmLightboxHoldFired && e.cancelable) e.preventDefault();
+        dmLightboxHoldFired = false;
+      }, { passive: false });
       lightboxImg.addEventListener('touchcancel', clearDmLightboxHold, { passive: true });
     }
     lightbox.addEventListener('click', function(e) {
@@ -6519,6 +6645,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         if (sidebarTabsBar) sidebarTabsBar.style.display = 'none';
         convListEl.style.display = 'none';
         searchResults.style.display = 'flex';
+        if (!searchResults.firstChild) searchResults.innerHTML = ${safeJsonForScript(renderSkeleton('users', 5))};
         clearTimeout(searchTimer);
         searchTimer = setTimeout(async function() {
           if (searchAbort) searchAbort.abort();
@@ -7419,29 +7546,12 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   var CONV_PRELOAD_TTL_MS = 35000;
   var dmSwitchSeq = 0;
   var dmSwitchAbort = null;
-  var dmAnimEnterTimer = null;
-  var dmAnimLeaveTimer = null;
 
   function invalidateConvPreload(convId) {
     var cid = Number(convId || 0);
     if (cid > 0) {
       delete convApiPreload[cid];
       delete threadFragCache[cid];
-    }
-  }
-
-  function clearDmThreadAnimTimers() {
-    if (dmAnimEnterTimer) {
-      clearTimeout(dmAnimEnterTimer);
-      dmAnimEnterTimer = null;
-    }
-    if (dmAnimLeaveTimer) {
-      clearTimeout(dmAnimLeaveTimer);
-      dmAnimLeaveTimer = null;
-    }
-    if (dmShellEl) {
-      dmShellEl.classList.remove('dm-thread-entering');
-      dmShellEl.classList.remove('dm-thread-leaving');
     }
   }
 
@@ -7633,10 +7743,9 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     cancelEditMode();
     clearPendingFile();
     hideBanner();
-    var isMobileSlide = window.innerWidth <= 768 && dmShellEl && dmShellEl.classList.contains('has-active-chat');
     if (pushHist) {
       try {
-        history.pushState({ spa: true, dmInPlace: true, pgNavKind: 'pop' }, '', '/messages');
+        history.pushState({ spa: true, dmInPlace: true }, '', '/messages');
       } catch (e) {}
     }
     if (convListEl) {
@@ -7645,7 +7754,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       });
     }
     function finalizeCloseUi() {
-      clearDmThreadAnimTimers();
       saveCurrentThreadToCache();
       state.activeConversationId = 0;
       state.activePartnerId = 0;
@@ -7660,29 +7768,17 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       document.documentElement.classList.remove('dm-lock-scroll');
       document.body.classList.remove('dm-lock-scroll');
     }
-    if (isMobileSlide && dmShellEl) {
-      clearDmThreadAnimTimers();
-      dmShellEl.classList.add('dm-thread-leaving');
-      dmAnimLeaveTimer = setTimeout(function() {
-        finalizeCloseUi();
-      }, 185);
-      return;
-    }
     finalizeCloseUi();
   }
 
   async function openConversationInPlace(partner, pushHist) {
     if (!partner || !partner.convId || !partner.username) return false;
     var targetConvId = Number(partner.convId);
-    if (targetConvId === Number(state.activeConversationId || 0) && dmActiveWrapEl && dmActiveWrapEl.style.display !== 'none' && !(dmShellEl && dmShellEl.classList.contains('dm-thread-leaving'))) {
+    if (targetConvId === Number(state.activeConversationId || 0) && dmActiveWrapEl && dmActiveWrapEl.style.display !== 'none') {
       if (dmPageLayoutEl) dmPageLayoutEl.classList.add('dm-mobile-in-chat');
       if (dmShellEl) dmShellEl.classList.add('has-active-chat');
       return true;
     }
-
-    var wasLeaving = Boolean(dmShellEl && dmShellEl.classList.contains('dm-thread-leaving'));
-    var hadActiveChat = Boolean(dmShellEl && dmShellEl.classList.contains('has-active-chat')) && !wasLeaving;
-    clearDmThreadAnimTimers();
 
     var mySeq = ++dmSwitchSeq;
     if (dmSwitchAbort) {
@@ -7704,13 +7800,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     cancelEditMode();
     clearPendingFile();
     hideBanner();
-    if (e2eeClient && typeof e2eeClient.getDeviceStatus === 'function') {
-      e2eeClient.getDeviceStatus().then(function(stOpen) {
-        if (stOpen && stOpen.approvalStatus === 'pending' && Number(state.activeConversationId) === targetConvId) {
-          showPendingDeviceBanner(stOpen.verificationCode || '');
-        }
-      }).catch(function() {});
-    }
+    if (e2eeClient) syncDeviceBanner(e2eeClient).catch(function() {});
     if (inputEl) inputEl.value = '';
     syncSendState();
 
@@ -7728,16 +7818,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (dmActiveWrapEl) dmActiveWrapEl.style.display = '';
     if (dmPageLayoutEl) dmPageLayoutEl.classList.add('dm-mobile-in-chat');
     if (dmShellEl) {
-      if (window.innerWidth <= 768 && !hadActiveChat) {
-        dmShellEl.classList.add('has-active-chat');
-        dmShellEl.classList.add('dm-thread-entering');
-        dmAnimEnterTimer = setTimeout(function() {
-          dmAnimEnterTimer = null;
-          if (dmShellEl) dmShellEl.classList.remove('dm-thread-entering');
-        }, 240);
-      } else {
-        dmShellEl.classList.add('has-active-chat');
-      }
+      dmShellEl.classList.add('has-active-chat');
     }
     if (window.innerWidth <= 768) {
       document.documentElement.classList.add('dm-lock-scroll');
@@ -7761,7 +7842,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     var nextPath = '/messages/' + encodeURIComponent(partner.username);
     if (pushHist) {
       try {
-        history.pushState({ spa: true, dmInPlace: true, pgNavKind: 'push' }, '', nextPath);
+        history.pushState({ spa: true, dmInPlace: true }, '', nextPath);
       } catch (e) {}
     }
 
@@ -7803,8 +7884,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         loadingTimer = setTimeout(function() {
           if (mySeq !== dmSwitchSeq || !listEl || listEl.firstChild) return;
           var ld = document.createElement('div');
-          ld.className = 'dm-no-msgs dm-thread-loading';
-          ld.textContent = state.e2eeInitializing || '';
+          ld.className = 'dm-thread-loading';
+          ld.innerHTML = ${safeJsonForScript(renderSkeleton('chat', 7))};
           listEl.appendChild(ld);
         }, 120);
       }
@@ -8083,7 +8164,6 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
   extraCleanups.push(function() {
     window.removeEventListener('pg:dm-message-sent', onExternalDmSent);
-    clearDmThreadAnimTimers();
     threadFragCache = {};
     convApiPreload = {};
     window.__pgHandleDmPopstate = null;

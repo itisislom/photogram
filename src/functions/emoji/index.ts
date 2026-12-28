@@ -15,7 +15,7 @@ function missing(cacheControl: string): Response {
 }
 
 export function isIosEmojiEnabled(env: Env): boolean {
-  return !/^(off|0|false|no)$/i.test(String(env.IOS_EMOJI || '').trim());
+  return /^(on|1|true|yes)$/i.test(String(env.IOS_EMOJI || '').trim());
 }
 
 export async function handleIosEmoji(

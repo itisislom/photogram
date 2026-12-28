@@ -34,7 +34,7 @@ export function renderStoryViewerHtml(t: Translations = ru): string {
               </div>
               <a href="/explore" class="story-viewer-music-link" id="storyViewerMusicLink" style="display:none;">
                 ${POST_MUSIC_MINI_ICON}
-                <span class="story-viewer-music-text" id="storyViewerMusicText"></span>
+                <span class="post-header-music-marquee story-viewer-music-text" id="storyViewerMusicMarquee" data-marquee-max="15"><span class="post-header-music-track" id="storyViewerMusicText"></span></span>
                 <span class="story-viewer-music-source">iTunes</span>
               </a>
             </div>
@@ -105,6 +105,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var timeEl = document.getElementById('storyViewerTime');
   var musicLink = document.getElementById('storyViewerMusicLink');
   var musicText = document.getElementById('storyViewerMusicText');
+  var musicMarquee = document.getElementById('storyViewerMusicMarquee');
   var muteBtn = document.getElementById('storyViewerMuteBtn');
   var moreBtn = document.getElementById('storyViewerMoreBtn');
   var menuEl = document.getElementById('storyViewerMenu');
@@ -642,6 +643,20 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (replyInput) replyInput.value = replyDrafts[replyAuthorKey(stories[0])] || '';
   }
 
+  var pausedByHiddenTab = false;
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden) {
+      if (isOpen && !paused) {
+        pausedByHiddenTab = true;
+        pausePlayback();
+      }
+      return;
+    }
+    if (!pausedByHiddenTab) return;
+    pausedByHiddenTab = false;
+    resumePlayback();
+  });
+
   function syncLikeBtn(liked) {
     if (!likeBtn) return;
     likeBtn.classList.toggle('is-liked', Boolean(liked));
@@ -770,6 +785,10 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       }
       if (musicText) {
         musicText.textContent = m.artist ? (m.artist + ' • ' + m.title) : String(m.title || '');
+        if (musicMarquee) {
+          musicMarquee.classList.remove('is-marquee');
+          if (window.pgSyncMusicMarquee) window.pgSyncMusicMarquee(musicMarquee);
+        }
       }
       if (muteBtn) {
         muteBtn.style.display = 'flex';
@@ -840,6 +859,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     authorQueue = [];
     queuePos = -1;
     if (card) {
+      if (!fromPop) window.pgFlingAway(card);
       card.style.transform = '';
       card.style.opacity = '';
       card.classList.remove('is-author-next', 'is-author-prev');
@@ -878,6 +898,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       if (String(authorQueue[qi].uid) === String(stories[0].authorId || '')) { queuePos = qi; break; }
     }
     isOpen = true;
+    storyUserMuted = Boolean(window.pgPostMusic && window.pgPostMusic.isSoundOff());
     suppressNextTap = false;
     pointerDownStartedOnTapZones = false;
     modal.classList.add('visible');
@@ -1389,14 +1410,15 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       var dir = swipeDx < 0 ? 1 : -1;
       var far = Math.abs(swipeDx) > 60;
       swipeDx = 0;
-      card.style.transform = '';
       if (commit && far) {
+        card.style.transform = '';
         if (moveAuthor(dir)) return;
         if (dir > 0) {
           closeViewer(false);
           return;
         }
       }
+      window.pgSpringBack(card);
       resumePlayback();
     };
 
@@ -1414,8 +1436,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       if (swipeDy > 95) {
         closeViewer(false);
       } else {
-        card.style.transform = '';
-        card.style.opacity = '';
+        window.pgSpringBack(card, true);
         resumePlayback();
       }
       swipeDy = 0;

@@ -64,7 +64,7 @@ const fakeWindow = {
 fakeWindow.window = fakeWindow;
 fakeWindow.self = fakeWindow;
 runBrowserBundle(fakeWindow, fakeWindow, undefined, undefined, undefined, undefined, undefined, undefined);
-const { E2eeClient } = fakeWindow.PhotogramE2EE || globalThis.PhotogramE2EE;
+const { E2eeClient, password: passwordApi } = fakeWindow.PhotogramE2EE || globalThis.PhotogramE2EE;
 
 const sqlite = new DatabaseSync(':memory:');
 sqlite.exec('PRAGMA foreign_keys = ON;');
@@ -634,5 +634,189 @@ await legacyNewPc.close();
 await legacyDevice3.close();
 await oldPhoneFreshRestart.close();
 console.log('6. Zero-click approval E2EE history handoff (including old outgoing without historyKey), cloud backfill, non-approver block & upward infinite scroll PASSED');
+const acctMigration = fs.readFileSync(path.join(root, 'src/db/migrations/2026-12-28_account_keys.sql'), 'utf8');
+for (const sqlText of [pgSchema, sqliteSchema, acctMigration]) {
+  assert.ok(sqlText.includes('CREATE TABLE IF NOT EXISTS e2ee_account_keys'), 'Missing e2ee_account_keys table');
+  assert.ok(sqlText.includes('CREATE TABLE IF NOT EXISTS e2ee_device_sessions'), 'Missing e2ee_device_sessions table');
+}
+assert.ok(!/\bDROP\s+TABLE\b|\bTRUNCATE\b/i.test(acctMigration), 'Account key migration must be non-destructive');
+
+sqlite.exec('DELETE FROM auth_rate_limits');
+const dana = await registerUser('dana_acc', 'DanaPass123!');
+const erik = await registerUser('erik_acc', 'ErikPass123!');
+const danaPhone = makeClient(dana.id, dana.cookie);
+const erikPhone = makeClient(erik.id, erik.cookie);
+assert.strictEqual((await danaPhone.syncAccountKey()).reason, 'NO_HISTORY_KEY');
+for (const [c, u] of [[danaPhone, dana], [erikPhone, erik]]) {
+  await c.ensureInitialized();
+  assert.strictEqual((await c.ensureHistoryKeyWithPassword(u.password)).ok, true);
+  assert.deepStrictEqual(await c.syncAccountKey(), { ok: true });
+  assert.deepStrictEqual(await c.syncAccountKey(), { ok: true });
+}
+const acctStart = await apiCall(erik.cookie, '/api/messages/start', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ user_id: dana.id }),
+});
+const acctConv = Number((await acctStart.json()).conversation_id);
+const jsonPost = (cookie, url, body) =>
+  apiCall(cookie, url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function acctSend(client, user, toId, text) {
+  const enc = await client.encryptMessage({ partnerUserId: toId, text });
+  const res = await jsonPost(user.cookie, '/api/messages/send', {
+    conversation_id: acctConv,
+    sender_device_id: enc.senderDeviceId,
+    envelopes: enc.envelopes,
+  });
+  assert.strictEqual(res.status, 201);
+  const id = Number((await res.json()).message.id);
+  await client.cacheSentMessage(id, enc.payload, 0);
+  await client.flushHistoryCopyUploads();
+  return { id, enc };
+}
+const acctList = async (user) =>
+  (await (await apiCall(user.cookie, `/api/messages/list?conversation_id=${acctConv}`)).json()).messages;
+
+await jsonPost(dana.cookie, '/api/messages/start', { user_id: erik.id });
+const unseen = await acctSend(erikPhone, erik, dana.id, 'SENT_WHILE_PHONE_OFF');
+assert.strictEqual(unseen.enc.envelopes.filter((e) => e.d === 0 && e.t === 9 && e.u === dana.id).length, 1);
+
+const thief = makeClient(dana.id, dana.cookie);
+await thief.ensureInitialized();
+assert.strictEqual((await thief.syncAccountKey()).reason, 'NO_HISTORY_KEY');
+assert.strictEqual((await thief.getDeviceStatus()).approvalStatus, 'pending', 'A stolen session without the password must stay locked');
+assert.strictEqual((await thief.decryptMessage((await acctList(dana)).find((m) => Number(m.id) === unseen.id))).ok, false);
+await assert.rejects(() => thief.encryptMessage({ partnerUserId: erik.id, text: 'x' }), (e) => e.code === 'DEVICE_PENDING');
+await assert.rejects(() => thief.unlockWithPassword('WrongPass123!'), (e) => e.code === 'INVALID_PASSWORD');
+assert.strictEqual(await thief.hasHistoryKey(), false);
+const thiefId = await thief.getDeviceId();
+const danaDevs = await (await apiCall(dana.cookie, '/api/e2ee/devices')).json();
+const listNow = danaDevs.device_list;
+const thiefRow = danaDevs.devices.find((d) => Number(d.device_id) === thiefId);
+const fakeSig = Buffer.alloc(64, 7).toString('base64');
+const forgedJoin = await jsonPost(dana.cookie, '/api/e2ee/account-key/join', {
+  device_id: thiefId,
+  account_signature: fakeSig,
+  device_list: {
+    list_version: listNow.list_version + 1,
+    devices: [...listNow.devices, { device_id: thiefId, identity_key_pub: thiefRow.identity_key_pub, signing_key_pub: thiefRow.signing_key_pub }],
+    ecdsa_signature: fakeSig,
+    signal_signature: fakeSig,
+  },
+});
+assert.strictEqual(forgedJoin.status, 403, 'Joining without the account key must be refused');
+assert.strictEqual(
+  sqlite.prepare("SELECT COUNT(*) AS n FROM e2ee_devices WHERE user_id = ? AND approval_status = 'approved'").get(dana.id).n,
+  1,
+);
+
+const danaLaptop = makeClient(dana.id, dana.cookie);
+await danaLaptop.ensureHistoryKeyWithPassword(dana.password);
+await danaLaptop.ensureInitialized();
+assert.deepStrictEqual(await danaLaptop.syncAccountKey(), { ok: true });
+const laptopSt = await danaLaptop.getDeviceStatus();
+assert.strictEqual(laptopSt.approvalStatus, 'approved', 'The password must be enough to join, with the old phone switched off');
+assert.strictEqual((await danaLaptop.refreshDeviceStatus()).trustOrigin, 'account_key');
+
+const readOld = await danaLaptop.decryptMessage((await acctList(dana)).find((m) => Number(m.id) === unseen.id));
+assert.strictEqual(readOld.ok, true, 'A new device must read messages the old phone never opened');
+assert.strictEqual(readOld.payload.text, 'SENT_WHILE_PHONE_OFF');
+
+const reply = await acctSend(danaLaptop, dana, erik.id, 'REPLY_FROM_LAPTOP');
+const erikGot = await erikPhone.decryptMessage((await acctList(erik)).find((m) => Number(m.id) === reply.id));
+assert.strictEqual(erikGot.payload.text, 'REPLY_FROM_LAPTOP');
+const laptopId = await danaLaptop.getDeviceId();
+const toBoth = await acctSend(erikPhone, erik, dana.id, 'TO_BOTH_DEVICES');
+assert.ok(toBoth.enc.envelopes.some((e) => Number(e.d) === Number(laptopId)), 'Contacts must accept the new device without a key warning');
+for (const c of [danaPhone, danaLaptop]) {
+  const got = await c.decryptMessage((await acctList(dana)).find((m) => Number(m.id) === toBoth.id));
+  assert.strictEqual(got.payload.text, 'TO_BOTH_DEVICES');
+}
+const fromPhone = await acctSend(danaPhone, dana, erik.id, 'PHONE_STILL_WORKS');
+assert.ok(fromPhone.enc.envelopes.some((e) => Number(e.u) === dana.id && Number(e.d) === Number(laptopId)));
+
+const target = await acctSend(erikPhone, erik, dana.id, 'ORIGINAL_TEXT');
+const rogue = await sealedCopyFrom(target.enc);
+const danaTablet = makeClient(dana.id, dana.cookie);
+await danaTablet.ensureHistoryKeyWithPassword(dana.password);
+await danaTablet.ensureInitialized();
+assert.deepStrictEqual(await danaTablet.syncAccountKey(), { ok: true });
+const targetMsg = (await acctList(dana)).find((m) => Number(m.id) === target.id);
+for (const forged of [
+  { ...targetMsg, history_copy: null, ciphertext_envelope: JSON.stringify([{ ...rogue, b: flipLastByte(rogue.b) }]) },
+  { ...targetMsg, history_copy: null, sender_id: alice.id, ciphertext_envelope: JSON.stringify([rogue]) },
+  { ...targetMsg, history_copy: null, edit_version: 1, ciphertext_envelope: JSON.stringify([rogue]) },
+]) {
+  assert.strictEqual((await danaTablet.decryptMessage({ ...forged })).ok, false, 'Tampered, re-attributed or replayed envelopes must be refused');
+}
+assert.strictEqual((await danaTablet.decryptMessage({ ...targetMsg, history_copy: null })).payload.text, 'ORIGINAL_TEXT');
+
+const swapped = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+const swappedPub = Buffer.from(await crypto.subtle.exportKey('raw', swapped.publicKey)).toString('base64');
+const realPub = sqlite.prepare('SELECT box_pub FROM e2ee_account_keys WHERE user_id = ?').get(dana.id).box_pub;
+sqlite.prepare('UPDATE e2ee_account_keys SET box_pub = ? WHERE user_id = ?').run(swappedPub, dana.id);
+await assert.rejects(
+  () => erikPhone.encryptMessage({ partnerUserId: dana.id, text: 'NOT_FOR_SERVER' }),
+  (e) => e.code === 'KEY_CHANGED',
+  'A key swapped in the database must stop sending instead of receiving messages',
+);
+sqlite.prepare('UPDATE e2ee_account_keys SET box_pub = ? WHERE user_id = ?').run(realPub, dana.id);
+
+await danaPhone.revokeDevice(laptopId);
+await danaPhone.syncAccountKey();
+const revokedMsg = await acctSend(erikPhone, erik, dana.id, 'AFTER_REVOKE');
+assert.ok(!revokedMsg.enc.envelopes.some((e) => Number(e.d) === Number(laptopId)));
+async function loginAgain(user) {
+  const credential = await passwordApi.forLogin(user.username, user.password, (p, init) => apiCall('', p, init));
+  assert.ok(!credential.legacy, 'Unlocking must have upgraded the account to a login key');
+  const fd = new FormData();
+  fd.set('login', user.username);
+  fd.set('password', credential.password);
+  const res = await apiCall('', '/api/auth/login', { method: 'POST', body: fd });
+  assert.strictEqual(res.status, 200);
+  return res.headers.getSetCookie().find((c) => c.startsWith('session=')).split(';')[0];
+}
+const danaPc = makeClient(dana.id, dana.cookie);
+await danaPc.ensureHistoryKeyWithPassword(dana.password);
+await danaPc.ensureInitialized();
+assert.strictEqual(
+  (await danaPc.syncAccountKey()).reason,
+  'PASSWORD_REQUIRED',
+  'After a removal, logins older than it must not rejoin with a saved key alone',
+);
+assert.strictEqual((await danaPc.unlockWithPassword(dana.password)).approvalStatus, 'approved');
+
+const lostCookie = await loginAgain(dana);
+const lostPhone = makeClient(dana.id, lostCookie);
+await lostPhone.ensureHistoryKeyWithPassword(dana.password);
+await lostPhone.ensureInitialized();
+assert.deepStrictEqual(await lostPhone.syncAccountKey(), { ok: true }, 'A fresh login must join right after a removal');
+await danaPhone.refreshDeviceStatus();
+await danaPhone.revokeDevice(await lostPhone.getDeviceId());
+assert.strictEqual((await apiCall(lostCookie, '/api/e2ee/devices')).status, 401, 'Removing a device must end its login');
+assert.strictEqual((await apiCall(dana.cookie, '/api/e2ee/devices')).status, 200);
+await lostPhone.close();
+const acctDump = JSON.stringify(sqlite.prepare('SELECT * FROM e2ee_account_keys').all()) + JSON.stringify(sqlite.prepare('SELECT * FROM messages').all());
+for (const secret of ['SENT_WHILE_PHONE_OFF', 'TO_BOTH_DEVICES', 'AFTER_REVOKE', dana.password]) {
+  assert.ok(!acctDump.includes(secret), 'The server must store only ciphertext');
+}
+for (const c of [danaPhone, erikPhone, thief, danaLaptop, danaTablet, danaPc]) await c.close();
+
+function sealedCopyFrom(enc) {
+  return enc.envelopes.find((e) => e.d === 0);
+}
+function flipLastByte(b64) {
+  const buf = Buffer.from(b64, 'base64');
+  buf[buf.length - 1] ^= 1;
+  return buf.toString('base64');
+}
+const acctPageHtml = await (await apiCall(dana.cookie, `/messages/${erik.username}`)).text();
+assert.ok(
+  acctPageHtml.includes('id="dmUnlockModal"') &&
+    acctPageHtml.includes('syncDeviceBanner(c)') &&
+    acctPageHtml.includes('if (!vIsMine && !vIsListened)'),
+  'Messenger must offer the password unlock and show the unheard dot only on incoming voice messages',
+);
+console.log('7. Account key: join by password, offline messages, no contact warnings, stolen session, forged envelopes & swapped keys PASSED');
 console.log('ALL_HISTORY_SYNC_TESTS_PASSED');
 process.exit(0);

@@ -3,6 +3,7 @@ import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_I
 import { renderBottomNav, CLOSE_ICON } from './nav';
 import { COMMENT_ICON, MINI_COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
 import { SHARE_ICON } from './share';
+import { renderSkeleton } from './motion';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { formatLocalizedFullDate, formatLocalizedTime, getClientDateFormat, formatCompactCount } from '../languages';
@@ -213,7 +214,7 @@ export function explorePage(
   <main id="exploreDefaultContent" class="explore-content">
     ${postsGridHtml}
     <div id="exploreLoadSentinel" class="explore-load-sentinel" aria-live="polite">
-      <div id="exploreLoadSpinner" class="explore-load-spinner" aria-hidden="true"></div>
+      <div id="exploreLoadSkeleton" class="explore-load-skeleton" aria-hidden="true">${renderSkeleton('grid', 6)}</div>
     </div>
   </main>
 
@@ -349,7 +350,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       var res = await fetch('/api/users/search?q=' + encodeURIComponent(query), {
         signal: currentAbort.signal
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error('search');
       var data = await res.json();
       renderUsers(data.users || []);
     } catch (err) {
@@ -367,6 +368,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       searchResults.style.display = 'flex';
 
       clearTimeout(debounceTimer);
+      if (!searchResults.firstChild) searchResults.innerHTML = ${safeJsonForScript(renderSkeleton('users', 6))};
       debounceTimer = setTimeout(function() {
         performSearch(q);
       }, 250);
@@ -478,6 +480,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
         }
       }
     }
+    window.pgPostMusic.setSoundOff(picsFeedMuted);
     if (showCenterAnim) {
       showPicsSoundCenterIndicator(picsFeedMuted);
     }
@@ -571,7 +574,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     }
     var instantOpen = Boolean(opts && opts.instant);
     var attachOnly = Boolean(opts && opts.attachOverlay);
-    picsFeedMuted = Boolean(opts && opts.startMuted);
+    picsFeedMuted = Boolean(window.pgPostMusic && window.pgPostMusic.isSoundOff());
     if (!attachOnly) {
       pendingGridScrollY = window.scrollY || document.documentElement.scrollTop || 0;
     }
@@ -667,15 +670,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       im.setAttribute('src', nextSrc);
       return;
     }
-    var pre = new Image();
-    pre.decoding = 'async';
-    pre.onload = function() {
-      im.setAttribute('src', nextSrc);
-    };
-    pre.onerror = function() {
-      im.setAttribute('src', nextSrc);
-    };
-    pre.src = nextSrc;
+    window.pgSwapImage(im, nextSrc);
   }
 
   function hydrateNearbyPicsMedia(centerSlide) {
@@ -841,18 +836,29 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     });
   }
 
+  function currentPicsIndex() {
+    var slideH = picsFeed.clientHeight || window.innerHeight || 1;
+    var heading = window.pgGlide.target(picsFeed);
+    return Math.round((heading === null ? picsFeed.scrollTop : heading) / slideH);
+  }
+
+  function glideToPicsSlide(index, velocity) {
+    var slideH = picsFeed.clientHeight || window.innerHeight || 1;
+    var last = picsFeed.querySelectorAll('.pics-slide').length - 1;
+    window.pgGlide(picsFeed, 'y', Math.max(0, Math.min(last, index)) * slideH, { velocity: velocity, snap: '', keepOnWheel: true });
+  }
+
   document.addEventListener('keydown', function(e) {
     if (picsModal && picsModal.classList.contains('visible')) {
-      var postMenu = document.getElementById('appPostMenuModal');
-      if (postMenu && postMenu.classList.contains('visible')) return;
+      if (window.__pgKeyInWindow) return;
       if (e.key === 'Escape') {
         closePics();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        picsFeed.scrollBy({ top: window.innerHeight, behavior: 'smooth' });
+        if (!e.repeat || !picsFeed.__pgGlide) glideToPicsSlide(currentPicsIndex() + 1, 0);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        picsFeed.scrollBy({ top: -window.innerHeight, behavior: 'smooth' });
+        if (!e.repeat || !picsFeed.__pgGlide) glideToPicsSlide(currentPicsIndex() - 1, 0);
       }
     }
   });
@@ -864,6 +870,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     var feedLastY = 0;
     var feedStartTime = 0;
     var feedStartScrollTop = 0;
+    var feedBaseIndex = 0;
     var hasFeedDragged = false;
     var wheelCooldown = false;
 
@@ -882,6 +889,11 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       feedLastY = e.clientY;
       feedStartInCarousel = Boolean(e.target && e.target.closest && e.target.closest('.pg-carousel-track'));
       feedStartTime = performance.now();
+      feedBaseIndex = currentPicsIndex();
+      if (picsFeed.__pgGlide) {
+        window.pgGlide.stop(picsFeed);
+        picsFeed.style.scrollSnapType = 'none';
+      }
       feedStartScrollTop = picsFeed.scrollTop;
     });
 
@@ -893,6 +905,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       if (!isFeedDragging) {
         if (feedStartInCarousel && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 6) {
           isFeedDown = false;
+          glideToPicsSlide(feedBaseIndex, 0);
           return;
         }
         if (Math.abs(dy) > 6) {
@@ -913,29 +926,23 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     function endFeedDrag() {
       if (!isFeedDown) return;
       isFeedDown = false;
+      if (!isFeedDragging) glideToPicsSlide(feedBaseIndex, 0);
 
       if (isFeedDragging) {
         document.body.classList.remove('is-mouse-dragging');
-        picsFeed.style.scrollSnapType = '';
 
         var dy = feedLastY - feedStartY;
         var dt = performance.now() - feedStartTime;
         var v = dt > 10 ? dy / dt : 0;
-        var slideH = picsFeed.clientHeight || window.innerHeight;
-        var currentSlide = Math.round(feedStartScrollTop / slideH);
-        var totalSlides = picsFeed.querySelectorAll('.pics-slide').length;
-        var targetIndex = currentSlide;
+        var targetIndex = feedBaseIndex;
 
         if (dy < -60 || (dy < -20 && v < -0.35)) {
-          targetIndex = Math.min(totalSlides - 1, currentSlide + 1);
+          targetIndex = feedBaseIndex + 1;
         } else if (dy > 60 || (dy > 20 && v > 0.35)) {
-          targetIndex = Math.max(0, currentSlide - 1);
+          targetIndex = feedBaseIndex - 1;
         }
 
-        picsFeed.scrollTo({
-          top: targetIndex * slideH,
-          behavior: 'smooth'
-        });
+        glideToPicsSlide(targetIndex, -v);
 
         setTimeout(function() {
           hasFeedDragged = false;
@@ -965,21 +972,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       e.preventDefault();
       wheelCooldown = true;
 
-      var slideH = picsFeed.clientHeight || window.innerHeight;
-      var currentSlide = Math.round(picsFeed.scrollTop / slideH);
-      var totalSlides = picsFeed.querySelectorAll('.pics-slide').length;
-      var targetIndex = currentSlide;
-
-      if (delta > 0) {
-        targetIndex = Math.min(totalSlides - 1, currentSlide + 1);
-      } else {
-        targetIndex = Math.max(0, currentSlide - 1);
-      }
-
-      picsFeed.scrollTo({
-        top: targetIndex * slideH,
-        behavior: 'smooth'
-      });
+      glideToPicsSlide(currentPicsIndex() + (delta > 0 ? 1 : -1), 0);
 
       setTimeout(function() {
         wheelCooldown = false;
@@ -1020,16 +1013,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     }, 600);
   }
 
-  function animateBtn(btn) {
-    if (!btn) return;
-    btn.classList.remove('animating');
-    void btn.offsetWidth;
-    btn.classList.add('animating');
-    setTimeout(function() {
-      btn.classList.remove('animating');
-    }, 200);
-  }
-
   async function toggleSlideLike(slide, forceLikeOnly, x, y) {
     if (!slide || isLiking) return;
     var pid = slide.dataset.postId;
@@ -1052,7 +1035,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     if (likeBtn) {
       if (newLiked) likeBtn.classList.add('liked');
       else likeBtn.classList.remove('liked');
-      animateBtn(likeBtn);
     }
     if (countEl) countEl.textContent = newCount;
     if (newLiked) showBurst(slide, x, y);
@@ -1587,7 +1569,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     var newUrl = '/explore' + (currentExploreTag === 'all' ? '' : '?tag=' + encodeURIComponent(currentExploreTag));
     history.pushState(null, '', newUrl);
 
-    setExploreLoaderVisible(true);
+    if (defaultContent) defaultContent.classList.add('pg-refreshing');
     try {
       var data = await fetchExplorePage(currentExploreTag, null);
       if (epochAtStart !== exploreEpoch) return;
@@ -1603,6 +1585,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     finally {
       if (epochAtStart === exploreEpoch) {
         setExploreLoaderVisible(false);
+        if (defaultContent) defaultContent.classList.remove('pg-refreshing');
       }
     }
   }
@@ -1647,7 +1630,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     return {
       kind: picsVisible ? 'explore-pics' : 'explore-grid',
       postId: activeSl ? String(activeSl.dataset.postId || '') : '',
-      picsMuted: Boolean(picsFeedMuted),
       gridHtml: gridEl ? gridEl.innerHTML : '',
       slidesHtml: picsFeed ? picsFeed.innerHTML : '',
       nextCursor: exploreNextCursor || null,
@@ -1706,8 +1688,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       window.scrollTo(0, restorePageY);
       openPics(pendingExploreSnap.postId, {
         attachOverlay: true,
-        instant: true,
-        startMuted: Boolean(pendingExploreSnap.picsMuted)
+        instant: true
       });
       if (pendingExploreSnap.commentsState && pendingExploreSnap.commentsState.visible && pendingExploreSnap.commentsState.postId && window.openCommentsSheet) {
         window.openCommentsSheet(pendingExploreSnap.commentsState.postId, {

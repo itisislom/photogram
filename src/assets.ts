@@ -3,28 +3,35 @@ import { ICON_PNG_BASE64 } from './iconPngBase64';
 
 export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="photogram-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#2196F3"/>
-      <stop offset="50%" stop-color="#F48FB1"/>
-      <stop offset="100%" stop-color="#FFD54F"/>
+    <linearGradient id="photogram-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4FB8FF"/>
+      <stop offset="1" stop-color="#1F6BF0"/>
     </linearGradient>
+    <radialGradient id="photogram-glow" cx="1" cy="1" r="1.05">
+      <stop offset="0" stop-color="#FFC25C"/>
+      <stop offset=".42" stop-color="#FF7A9C"/>
+      <stop offset="1" stop-color="#FF7A9C" stop-opacity="0"/>
+    </radialGradient>
   </defs>
   <circle cx="256" cy="256" r="256" fill="url(#photogram-gradient)"/>
-  <svg x="116" y="116" width="280" height="280" viewBox="0 0 24 24" fill="#FFFFFF">
-    <path d="M9.4 4L7.6 6H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-3.6L14.6 4H9.4zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/>
-    <circle cx="12" cy="12" r="3"/>
-  </svg>
+  <circle cx="256" cy="256" r="256" fill="url(#photogram-glow)"/>
+  <g fill="#FFFFFF" transform="translate(256 256) scale(0.86) translate(-256 -266)">
+    <path fill-rule="evenodd" d="M203 132h106c13 0 25 7 32 18l13 22h18c35 0 60 25 60 60v108c0 35-25 60-60 60H140c-35 0-60-25-60-60V232c0-35 25-60 60-60h18l13-22c7-11 19-18 32-18zM256 206a78 78 0 1 0 0 156 78 78 0 0 0 0-156z"/>
+    <circle cx="256" cy="284" r="42"/>
+  </g>
 </svg>`;
 
-export const PUSH_BADGE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96">
+export const LOGO_MARK = `<svg viewBox="64 74 384 384" fill="#FFFFFF" aria-hidden="true"><path fill-rule="evenodd" d="M203 132h106c13 0 25 7 32 18l13 22h18c35 0 60 25 60 60v108c0 35-25 60-60 60H140c-35 0-60-25-60-60V232c0-35 25-60 60-60h18l13-22c7-11 19-18 32-18zM256 206a78 78 0 1 0 0 156 78 78 0 0 0 0-156z"/><circle cx="256" cy="284" r="42"/></svg>`;
+
+export const PUSH_BADGE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="64 74 384 384" width="96" height="96">
   <style>
     .pg-cam { fill: #111111; }
     @media (prefers-color-scheme: dark) {
       .pg-cam { fill: #FFFFFF; }
     }
   </style>
-  <path class="pg-cam" d="M9.4 4L7.6 6H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-3.6L14.6 4H9.4zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/>
-  <circle class="pg-cam" cx="12" cy="12" r="3"/>
+  <path class="pg-cam" fill-rule="evenodd" d="M203 132h106c13 0 25 7 32 18l13 22h18c35 0 60 25 60 60v108c0 35-25 60-60 60H140c-35 0-60-25-60-60V232c0-35 25-60 60-60h18l13-22c7-11 19-18 32-18zM256 206a78 78 0 1 0 0 156 78 78 0 0 0 0-156z"/>
+  <circle class="pg-cam" cx="256" cy="284" r="42"/>
 </svg>`;
 
 function decodeBase64Bytes(b64: string): Uint8Array {
@@ -89,7 +96,7 @@ export function getManifestJson(theme?: string): string {
 
 export const MANIFEST_JSON = getManifestJson('dark');
 
-export const SW_JS = `const CACHE_NAME = 'photogram-v12';
+export const SW_JS = `const CACHE_NAME = 'photogram-v13';
 const OFFLINE_URL = '/offline';
 
 const PRECACHE_ASSETS = [

@@ -1179,11 +1179,11 @@ try {
 
   const appCssText = fs.readFileSync(path.join(root, 'src/styles.ts'), 'utf8');
   assert.ok(
-    appCssText.includes('.dm-msg-row.mine .dm-msg-bubble.img-only {')
-      && appCssText.includes('.dm-msg-row.mine .dm-msg-bubble.img-only .dm-msg-time {'),
-    'Own textless GIF/image bubble must override .mine accent background and white timestamp color',
+    appCssText.includes('.dm-msg-bubble.img-only {')
+      && !/img-only[^{}]*\{[^}]*background: transparent/.test(appCssText),
+    'Photo and GIF messages must keep the bubble background',
   );
-  console.log('20. Own textless GIF/image bubble transparent CSS override PASSED');
+  console.log('20. Photo & GIF messages keep the bubble background PASSED');
 
   const badPostRes = await worker.fetch(new Request('https://photogramapp.com/api/posts/get?id=abc'), envTg);
   assert.equal(badPostRes.status, 400);
@@ -1246,6 +1246,8 @@ try {
       await worker.fetch(new Request('https://photogramapp.com/publishstories', { headers: { Cookie: langCookie } }), envTg)
     ).text();
     assert.ok(pubStoryHtml.includes('id="psStage"'), `/publishstories (${langCode}) must render #psStage`);
+    assert.ok(pubStoryHtml.includes('id="psAmbient"') && pubStoryHtml.includes('ctx.drawImage(ambientCanvas'), `/publishstories (${langCode}) must fill empty space with a blurred photo in preview and export`);
+    assert.ok(pubStoryHtml.includes('closeModal(true)'), `/publishstories (${langCode}) must close the swiped music sheet from where it is`);
     assert.ok(pubStoryHtml.includes('id="psPublishBtn"'), `/publishstories (${langCode}) must render #psPublishBtn`);
     assert.ok(pubStoryHtml.includes('id="psMusicBtn"'), `/publishstories (${langCode}) must render #psMusicBtn`);
     assert.ok(pubStoryHtml.includes('id="psTextBtn"'), `/publishstories (${langCode}) must render #psTextBtn`);
@@ -1262,7 +1264,7 @@ try {
     }
   }
   assert.ok(appCssText.includes('grid-column: 3;'), 'Flash button slot must stay pinned to column 3');
-  assert.ok(appCssText.includes('linear-gradient(135deg, #2196F3 0%, #F48FB1 50%, #FFD54F 100%)'), 'Story ring must match Photogram logo gradient');
+  assert.ok(appCssText.includes('linear-gradient(135deg, #4FB8FF 0%, #FF7A9C 55%, #FFC25C 100%)'), 'Story ring must match Photogram logo gradient');
   assert.ok(appCssText.includes('.pg-story-avatar-ring.is-seen {') && appCssText.includes('.story-ring-wrap.has-story.is-seen {'), 'Seen story ring must turn pure gray');
   assert.ok(appCssText.includes('.pg-story-avatar-ring {'), 'Global story avatar ring CSS must exist');
   const feedStoryCheck = await (
@@ -1703,34 +1705,31 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261226-v97', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261228-v109', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
+  assert.match(stylesCssRes.headers.get('Cache-Control') || '', /immutable/);
+  const otherCssRes = await worker.fetch(new Request('https://photogramapp.com/app.css?v=another-version'), envTg);
+  assert.equal(otherCssRes.headers.get('Cache-Control'), 'no-store', 'CSS of another version must never be cached');
   const stylesCssText = await stylesCssRes.text();
   assert.ok(
     stylesCssText.includes('html[data-nav-kind="tab"]')
-      && stylesCssText.includes('pgNavPushIn')
-      && /\.pg-view-pop \{[^}]*pgNavPopIn[^}]*!important/.test(stylesCssText)
-      && !stylesCssText.includes('html[data-nav-kind="push"] #appPageRoot {')
-      && !stylesCssText.includes('html[data-nav-kind="pop"] #appPageRoot {')
-      && stylesCssText.includes('html[data-nav-kind="push"] #appPageRoot > .app-layout > :not(.bottom-nav)')
-      && stylesCssText.includes('html[data-nav-kind="push"] .bottom-nav')
-      && !/@keyframes pgNav(?:Push|Pop)In \{\s*from \{\s*opacity/.test(stylesCssText)
+      && !/pgNav(?:Push|Pop)In|data-nav-kind="(?:push|pop)"|dmThreadSlide|pg-view-/.test(stylesCssText)
+      && stylesCssText.includes('.pg-ambient canvas')
       && !stylesCssText.includes('.explore-grid-item:hover img')
       && stylesCssText.includes('@media (hover: hover)')
       && stylesCssText.includes('.story-viewer-time')
       && stylesCssText.includes('.story-viewer-music-source')
-      && stylesCssText.includes('.explore-load-spinner')
-      && stylesCssText.includes('pgExploreSpin')
-      && stylesCssText.includes('dmThreadSlideIn')
-      && stylesCssText.includes('.bottom-nav-item:active svg')
+      && stylesCssText.includes('.explore-load-skeleton')
+      && !stylesCssText.includes('pgExploreSpin')
+      && !/:active[^{}]*\{[^}]*(?:opacity|transform):/.test(stylesCssText)
       && stylesCssText.includes('max-height: 18px')
       && stylesCssText.includes('.pics-like-count-btn')
       && stylesCssText.includes('.story-share-btn')
       && stylesCssText.includes('z-index: 22200;')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
-    '/app.css must include v97 navigation, hover-only Explore badge without image scale, story age/iTunes source styles, Explore circular spinner, mobile slide, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
+    '/app.css must include v104 instant navigation without slides, blurred photo background, hover-only Explore badge without image scale, story age/iTunes source styles, Explore skeleton tiles, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1744,9 +1743,11 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261226-v97"')
+    feedMusicHtml.includes('data-app-v="20261228-v109"')
+      && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
+      && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")
-      && feedMusicHtml.includes('function isMainTabPath(')
+      && !/resolveNavKind|isMainTabPath|__pgSlideView/.test(feedMusicHtml)
       && feedMusicHtml.includes('function revalidateCacheEntryInBg(')
       && feedMusicHtml.includes('function stepWarmMainTabs(')
       && feedMusicHtml.includes('nextNav.parentNode.replaceChild(liveNav, nextNav)')
@@ -1762,15 +1763,14 @@ try {
       && messagesNavHtml.includes('function markMessageListenedLocal(')
       && messagesNavHtml.includes('function persistMessageListened(')
       && messagesNavHtml.includes('ensureHistorySyncOnApprovedDevice')
-      && messagesNavHtml.includes('dm-thread-entering')
-      && messagesNavHtml.includes('dm-thread-leaving')
+      && !/dm-thread-(?:entering|leaving)/.test(messagesNavHtml)
       && !messagesNavHtml.includes('id="dmSafetyModal"')
       && !messagesNavHtml.includes('id="dmSafetyCheckBtn"'),
     '/messages must calibrate Telegram voice waveforms, sync voice listened state, trigger approved-device history sync, lock open menus, and omit the removed safety modal',
   );
   assert.ok(
     exploreCrossfadeHtml.includes('id="exploreLoadSentinel"')
-      && exploreCrossfadeHtml.includes('id="exploreLoadSpinner"')
+      && exploreCrossfadeHtml.includes('id="exploreLoadSkeleton"')
       && exploreCrossfadeHtml.includes('function hydrateNearbyPicsMedia(')
       && exploreCrossfadeHtml.includes('function upgradePicsImg(')
       && exploreCrossfadeHtml.includes('btn.onpointerdown = function()')
@@ -1782,10 +1782,48 @@ try {
       && feedMusicHtml.includes('pointerDownStartedOnTapZones')
       && feedMusicHtml.includes('forceRestart: true')
       && feedMusicHtml.includes('stopStoryMusic(true)')
-      && feedMusicHtml.includes("e.type === 'pointerup'")
       && messagesNavHtml.includes('setCoverSrcSafe'),
-    'Explore must use eager grid batch loading + circular infinite-scroll spinner + instant thumb-to-full Pics upgrade + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
+    'Explore must use eager grid batch loading + infinite-scroll skeleton tiles + instant thumb-to-full Pics upgrade + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
   );
+  assert.ok(
+    exploreCrossfadeHtml.includes('window.pgGlide = (function()')
+      && exploreCrossfadeHtml.includes('function glideToPicsSlide(')
+      && !exploreCrossfadeHtml.includes("scrollTo({ left: idx * w, behavior: 'smooth' })")
+      && feedMusicHtml.includes('function setFeedSkeleton(')
+      && /\.pg-carousel-track \{[^}]*touch-action: pan-y;/.test(stylesCssText)
+      && stylesCssText.includes('.pg-bone::after'),
+    'Carousels, suggested accounts and Pics must glide without native smooth scrolling, and loading states must use skeletons',
+  );
+  const lockSrc = feedMusicHtml.match(/window\.pgMenuLock = (\(function\(\) \{[\s\S]*?isOpen: function[\s\S]*?\}\)\(\));/);
+  assert.ok(lockSrc, 'pgMenuLock source must be found');
+  const lockHandlers = {};
+  let lockNow = 1000;
+  const menuLock = new Function('window', 'Date', `return ${lockSrc[1]};`)(
+    { addEventListener: (type, fn) => { lockHandlers[type] = fn; } },
+    { now: () => lockNow },
+  );
+  const fire = (type, target) => {
+    const ev = { type, target, cancelable: true, stopped: false, prevented: false };
+    ev.preventDefault = () => { ev.prevented = true; };
+    ev.stopPropagation = () => { ev.stopped = true; };
+    ev.stopImmediatePropagation = ev.stopPropagation;
+    lockHandlers[type](ev);
+    return ev;
+  };
+  const heldItem = {};
+  const lockMenuEl = { contains: () => false };
+  let lockClosed = 0;
+  menuLock.open(lockMenuEl, () => { lockClosed += 1; }, { guardMs: 220 });
+  lockNow += 900;
+  for (const type of ['contextmenu', 'pointerup', 'touchend', 'mouseup', 'click']) {
+    assert.ok(fire(type, heldItem).prevented, `${type} of the opening hold must not act on the page`);
+  }
+  assert.equal(lockClosed, 0, 'Lifting the finger after a long press must keep the menu open');
+  assert.equal(fire('click', lockMenuEl).prevented, false, 'Menu items must stay clickable');
+  fire('pointerdown', heldItem);
+  assert.equal(lockClosed, 1, 'A new tap outside must close the menu');
+  assert.ok(fire('click', heldItem).stopped, 'The closing tap must not press anything behind the menu');
+
   console.log('27. Instant navigation, For You recs, lazy Explore/Pics, pgMenuLock, voice sync, story eye UI & safety modal removal PASSED');
 
   const prevGlobalCaches = globalThis.caches;

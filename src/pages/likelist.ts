@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { esc, safeJsonForScript } from './layout';
@@ -65,7 +66,7 @@ export function renderLikeListScript(t: Translations = ru): string {
 
   function syncBodyScroll() {
     var selfOpen = Boolean(sheet && sheet.classList.contains('visible'));
-    var hasOpen = selfOpen || Boolean(document.querySelector('.modal-backdrop.visible, .comments-sheet-backdrop.visible, .share-sheet-backdrop.visible'));
+    var hasOpen = selfOpen || Boolean(document.querySelector('.modal-backdrop.visible, .pics-modal.visible, .comments-sheet-backdrop.visible, .share-sheet-backdrop.visible, .story-viewer-backdrop.visible'));
     document.body.style.overflow = hasOpen ? 'hidden' : '';
     document.documentElement.style.overflow = selfOpen ? 'hidden' : '';
     document.documentElement.style.overscrollBehavior = selfOpen ? 'none' : '';
@@ -227,10 +228,7 @@ export function renderLikeListScript(t: Translations = ru): string {
     isLoadingMore = true;
     if (!append) {
       while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
-      var ld = document.createElement('div');
-      ld.className = 'likelist-state-msg';
-      ld.textContent = cfg.loading;
-      bodyEl.appendChild(ld);
+      bodyEl.innerHTML = ${safeJsonForScript(renderSkeleton('users', 7))};
     }
     try {
       var endpoint = target.commentId
@@ -334,6 +332,7 @@ export function renderLikeListScript(t: Translations = ru): string {
 
   window.closeLikeList = function(fromSwipe, fromPop) {
     if (!sheet) return;
+    if (!fromPop && !sheet.classList.contains('visible')) return;
     isDragging = false;
     dragCurrentY = 0;
     dragMaxMoved = 0;
@@ -362,10 +361,12 @@ export function renderLikeListScript(t: Translations = ru): string {
     }
     sheet.style.transition = '';
     sheet.style.opacity = '';
-    sheet.style.backgroundColor = '';
-    if (fromSwipe !== true && panel) {
-      panel.style.transition = '';
-      panel.style.transform = '';
+    if (fromSwipe !== true) {
+      sheet.style.backgroundColor = '';
+      if (panel) {
+        panel.style.transition = '';
+        panel.style.transform = '';
+      }
     }
     sheet.classList.remove('visible');
     sheet.setAttribute('aria-hidden', 'true');
@@ -413,8 +414,8 @@ export function renderLikeListScript(t: Translations = ru): string {
   function moveDrag(clientY) {
     if (!isDragging || !panel) return;
     var dy = clientY - dragStartY;
-    if (dy < 0) dy = 0;
-    if (dy > dragMaxMoved) dragMaxMoved = dy;
+    if (dy < 0) dy = window.pgRubber(dy);
+    if (Math.abs(dy) > dragMaxMoved) dragMaxMoved = Math.abs(dy);
     var now = performance.now();
     var dt = now - dragLastTime;
     if (dt > 0) {
@@ -425,10 +426,8 @@ export function renderLikeListScript(t: Translations = ru): string {
     dragCurrentY = dy;
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var panelHeight = panel.offsetHeight || 400;
-    var progress = Math.min(1, dy / panelHeight);
-    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    var baseAlpha = isDark ? 0.75 : 0.6;
-    sheet.style.backgroundColor = 'rgba(0, 0, 0, ' + Math.max(0.05, baseAlpha * (1 - progress * 0.75)).toFixed(3) + ')';
+    var progress = Math.max(0, Math.min(1, dy / panelHeight));
+    window.pgSheetDim(sheet, progress);
   }
 
   function endDrag() {
@@ -439,13 +438,13 @@ export function renderLikeListScript(t: Translations = ru): string {
     sheet.style.transition = '';
     var wasGrabberTap = dragStartedOnGrabber && dragMaxMoved < 8;
     if (wasGrabberTap || dragCurrentY > closeThreshold || (dragCurrentY > 36 && dragVelocityY > 0.45)) {
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = window.pgSheetOut(panelHeight - dragCurrentY, dragVelocityY);
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 100%, 0)';
       window.closeLikeList(true, false);
     } else {
       sheet.style.backgroundColor = '';
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 0, 0)';
       dragCurrentY = 0;

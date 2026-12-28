@@ -111,20 +111,15 @@ function makeEnv(aiRunImpl, opts = {}) {
             }
           }
           if (opts.hashtagPosts && sql.includes("ESCAPE '!'")) {
-            if (sql.includes('SELECT p.id, p.caption')) {
-              return { results: opts.hashtagPosts.map((p) => ({ id: p.id, caption: p.caption })) };
-            }
-            const hasCursor = sql.includes('AND p.id < ?4');
-            const cur = hasCursor ? Number(this._args[3]) : Number.MAX_SAFE_INTEGER;
-            const lim = Number(this._args[hasCursor ? 4 : 3]) || 80;
-            const list = opts.hashtagPosts
-              .filter((p) => p.id < cur)
-              .sort((a, b) => b.id - a.id)
-              .slice(0, lim);
-            return { results: list };
+            return { results: opts.hashtagPosts };
           }
           if (sql.includes('WHERE p.music_id = ?') && opts.musicPosts) {
             return { results: opts.musicPosts };
+          }
+          if (sql.includes('WHERE p.id IN (') && sql.includes('u.display_name') && (opts.hashtagPosts || opts.musicPosts)) {
+            const wanted = new Set(this._args.map(Number));
+            const pool = [...(opts.hashtagPosts || []), ...(opts.musicPosts || [])];
+            return { results: pool.filter((p) => wanted.has(p.id)) };
           }
           if (sql.includes('FROM notifications n') && opts.mockNotifications) {
             return { results: opts.mockNotifications };
@@ -913,8 +908,42 @@ async function uploadAvatar(env, bytes) {
   const apiBody = await rApiOk.json();
   assert.equal(apiBody.tag, 'car');
   assert.equal(apiBody.total_count, 2);
-  assert.deepEqual(apiBody.posts.map((p) => p.id), [302, 300]);
+  assert.deepEqual(apiBody.posts.map((p) => p.id), [300, 302], 'the first post with a tag stays first');
+  assert.deepEqual(apiBody.posts.map((p) => p.is_original), [true, false]);
   assert.equal(apiBody.has_more, false);
+
+  const rankedPosts = [];
+  for (let i = 1; i <= 30; i++) {
+    rankedPosts.push({ ...hashtagPosts[0], id: 400 + i, caption: '#car', likes_count: i === 1 ? 0 : i % 7, comments_count: i === 9 ? 20 : 0 });
+  }
+  const expected = [401, ...rankedPosts.slice(1)
+    .sort((x, y) => (y.likes_count + y.comments_count * 2) - (x.likes_count + x.comments_count * 2) || y.id - x.id)
+    .map((p) => p.id)];
+  assert.equal(expected[1], 409);
+  for (const [kind, path, extra] of [
+    ['tag', 'exploretag?tag=car', { hashtagPosts: rankedPosts }],
+    ['music', 'exploremusic?trackId=1440903439', { musicPosts: rankedPosts }],
+  ]) {
+    const { env: rankEnv } = makeEnv(null, extra);
+    const headers = { Cookie: 'session=' + 'b'.repeat(64) };
+    const got = [];
+    let cursor = '';
+    for (let page = 0; page < 3; page++) {
+      const body = await (await worker.fetch(new Request(`https://photogram.local/api/${path}${cursor}`, { headers }), rankEnv)).json();
+      got.push(...body.posts);
+      if (!body.has_more) break;
+      cursor = `&cursor=${body.next_cursor}`;
+    }
+    assert.deepEqual(got.map((p) => p.id), expected, `${kind}: original first, then by popularity, over all pages`);
+    assert.deepEqual(got.filter((p) => p.is_original).map((p) => p.id), [401], `${kind}: one original`);
+    for (const [lang, label] of [['en', 'ORIGINAL'], ['ru', 'ОРИГИНАЛ'], ['uz', 'ASL NUSXA'], ['kz', 'ТҮПНҰСҚА']]) {
+      const page = new Request(`https://photogram.local/${path}`, { headers: { Cookie: `${headers.Cookie}; lang=${lang}` } });
+      const htmlText = await (await worker.fetch(page, rankEnv)).text();
+      assert.equal(htmlText.split('class="grid-original-badge"').length - 1, 1);
+      assert.ok(htmlText.includes(`<span class="grid-original-badge">${label}</span>`), `${kind}: badge in ${lang}`);
+      assert.ok(htmlText.indexOf('class="grid-original-badge"') < htmlText.indexOf('data-post-id="409"'));
+    }
+  }
   console.log('20. ExploreTag SSR (4 langs + exact hashtag match + script syntax) & paginated API PASSED');
 }
 
@@ -937,6 +966,18 @@ async function uploadAvatar(env, bytes) {
                   md: { webp: { url: 'https://static.klipy.com/ii/a/cat_md.webp', width: 440, height: 360 } },
                 },
               },
+              ...[['light_hd', 200000, 900000], ['heavy', 3000000, 2000000]].map(([id, hd, md]) => ({
+                id,
+                title: id,
+                file: {
+                  hd: { webp: { url: `https://static.klipy.com/ii/a/${id}_hd.webp`, width: 498, height: 280, size: hd } },
+                  md: { webp: { url: `https://static.klipy.com/ii/a/${id}_md.webp`, width: 498, height: 280, size: md } },
+                  sm: {
+                    webp: { url: `https://static.klipy.com/ii/a/${id}_sm.webp`, width: 220, height: 124, size: 90000 },
+                    jpg: { url: `https://static.klipy.com/ii/a/${id}_still.jpg`, width: 220, height: 124, size: 8000 },
+                  },
+                },
+              })),
               {
                 id: 'g_bad',
                 title: 'Bad Host',
@@ -979,8 +1020,11 @@ async function uploadAvatar(env, bytes) {
     const trendText = await rTrend.text();
     assert.ok(!trendText.includes(fakeKey), 'KLIPY_API secret must never leak to client');
     const trendBody = JSON.parse(trendText);
-    assert.equal(trendBody.items.length, 1);
-    assert.equal(trendBody.items[0].url, 'https://static.klipy.com/ii/a/cat_md.webp');
+    assert.equal(trendBody.items.length, 3);
+    assert.equal(trendBody.items[0].url, 'https://static.klipy.com/ii/a/cat_md.webp#440x360');
+    assert.equal(trendBody.items[1].url, 'https://static.klipy.com/ii/a/light_hd_hd.webp#498x280/light_hd_still.jpg', 'the smaller of hd/md is sent, with size and still frame');
+    assert.equal(trendBody.items[2].url, 'https://static.klipy.com/ii/a/heavy_sm.webp#220x124/heavy_still.jpg', 'heavy files are replaced by the small version');
+    assert.equal(trendBody.items[1].poster_url, 'https://static.klipy.com/ii/a/light_hd_still.jpg');
     assert.equal(trendBody.has_next, true);
 
     const rSearch = await worker.fetch(
@@ -991,7 +1035,7 @@ async function uploadAvatar(env, bytes) {
     );
     assert.equal(rSearch.status, 200);
     const searchBody = await rSearch.json();
-    assert.equal(searchBody.items.length, 1);
+    assert.equal(searchBody.items.length, 3);
 
     const makeCommentReq = (payload) =>
       new Request('https://photogram.local/api/posts/comment', {
@@ -1020,12 +1064,12 @@ async function uploadAvatar(env, bytes) {
     assert.equal(ok.dbInserts.length, 0);
 
     const rGoodGif = await worker.fetch(
-      makeCommentReq({ post_id: 55, gif_url: 'https://static.klipy.com/ii/a/cat_md.webp' }),
+      makeCommentReq({ post_id: 55, gif_url: 'https://static.klipy.com/ii/a/cat_md.webp#440x360/cat_still.jpg' }),
       ok.env,
     );
     assert.equal(rGoodGif.status, 201);
     const goodBody = await rGoodGif.json();
-    assert.equal(goodBody.comment.content, '[gif:https://static.klipy.com/ii/a/cat_md.webp]');
+    assert.equal(goodBody.comment.content, '[gif:https://static.klipy.com/ii/a/cat_md.webp#440x360/cat_still.jpg]');
     assert.equal(ok.dbInserts.length, 1);
 
     const rFeed = await worker.fetch(

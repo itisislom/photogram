@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { User } from '../types';
 import { ActivitySection, ActivitySummary } from '../activity';
 import { layout, escapeHtml, safeJsonForScript } from './layout';
@@ -801,11 +802,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       currentOffset = 0;
       hasMore = false;
       if (listRoot) {
-        listRoot.textContent = '';
-        var loader = document.createElement('div');
-        loader.className = 'activity-loading';
-        loader.textContent = i18n.loading;
-        listRoot.appendChild(loader);
+        listRoot.innerHTML = ${safeJsonForScript(renderSkeleton('activity', 7))};
       }
       if (loadMoreWrap) loadMoreWrap.hidden = true;
     }
@@ -846,7 +843,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     }
   }
 
-  function showHub(pushUrl, animate) {
+  function showHub(pushUrl) {
     activeSection = '';
     selectMode = false;
     selectedIds = {};
@@ -855,15 +852,14 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (headerTitle) headerTitle.textContent = i18n.title;
     if (hubView) hubView.hidden = false;
     if (detailView) detailView.hidden = true;
-    if (animate && window.__pgSlideView) window.__pgSlideView(hubView, 'pop');
     if (loadMoreWrap) loadMoreWrap.hidden = true;
     syncSelectControls();
     if (pushUrl && window.history && typeof window.history.pushState === 'function') {
-      window.history.pushState({ section: '', pgNavKind: 'pop' }, '', '/activity');
+      window.history.pushState({ section: '' }, '', '/activity');
     }
   }
 
-  function openSection(sec, pushUrl, animate) {
+  function openSection(sec, pushUrl) {
     if (sec === 'comment_likes') {
       likesSubTab = 'comment_likes';
       sec = 'likes';
@@ -882,11 +878,10 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     if (headerTitle) headerTitle.textContent = getSectionTitle(sec);
     if (hubView) hubView.hidden = true;
     if (detailView) detailView.hidden = false;
-    if (animate && window.__pgSlideView) window.__pgSlideView(detailView, 'push');
     renderPills();
     syncSelectControls();
     if (pushUrl && window.history && typeof window.history.pushState === 'function') {
-      window.history.pushState({ section: sec, pgNavKind: 'push' }, '', '/activity?section=' + encodeURIComponent(sec));
+      window.history.pushState({ section: sec }, '', '/activity?section=' + encodeURIComponent(sec));
     }
     loadSectionItems(true);
   }
@@ -966,7 +961,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   document.querySelectorAll('.activity-hub-row[data-open-section]').forEach(function(btn) {
     btn.addEventListener('click', function() {
       var sec = btn.getAttribute('data-open-section') || '';
-      if (sec) openSection(sec, true, true);
+      if (sec) openSection(sec, true);
     });
   });
 
@@ -974,7 +969,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     backBtn.addEventListener('click', function() {
       if (activeSection) {
         if (window.__pgIsPrevEntry && window.__pgIsPrevEntry('/activity')) window.history.back();
-        else showHub(true, true);
+        else showHub(true);
       } else if (window.pgNavBack) {
         window.pgNavBack('/settings');
       } else {
@@ -1025,8 +1020,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
     try {
       sec = new URLSearchParams(window.location.search).get('section') || '';
     } catch (e) {}
-    if (sec) openSection(sec, false, true);
-    else showHub(false, true);
+    if (sec) openSection(sec, false);
+    else showHub(false);
   }
 
   function onKeyDown(e) {

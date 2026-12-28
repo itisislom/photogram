@@ -1,7 +1,15 @@
-import { handleIosEmoji } from './functions/emoji';
+import {
+  handleGetAccountKey,
+  handleJoinWithAccountKey,
+  handleSaveAccountKey,
+  handleSignAccountDeviceList,
+  handleVerifyAccountPassword,
+} from './accountKey';
+import { handleIosEmoji, isIosEmojiEnabled } from './functions/emoji';
+import { setIosEmojiEnabled } from './pages/emoji';
 import { Env, User } from './types';
 import { getStyles } from './styles';
-import { handleLogin, handleRegister, handleLogout, handleChangePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
+import { handleLogin, handleRegister, handleLogout, handleChangePassword, handlePasswordKdf, handleUpgradePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
 import { getProfileData, handleUpdateProfile, handleUploadAvatar, handleDeleteAvatar, getExploreData, handleSearchUsers, handleResolveMentions, handleToggleFollow, getFollowersList, getFollowingList } from './profile';
 import { handleCreatePost, handleUpdatePost, getEditablePostForUser, handleDeletePost, handleToggleLike, handleGetPost, handleGetPostLikes, handleGetCommentLikes, getFeedPosts, getPostsByMusicId, getPostsByHashtag, normalizeHashtag, handleGetComments, handleCreateComment, handleDeleteComment, handleToggleCommentLike, handleToggleCommentPin } from './posts';
 import { handleItunesChart, handleItunesSearch, handleItunesStream, handleItunesCover, lookupItunesTrackMeta, isValidItunesTrackId } from './functions/itunes';
@@ -96,7 +104,7 @@ import {
   handleToggleStoryLike,
   pruneExpiredStories,
 } from './stories';
-import { setActiveCspNonce } from './pages/layout';
+import { APP_STYLE_VERSION, setActiveCspNonce } from './pages/layout';
 import {
   getChatPageData,
   canAccessDmMedia,
@@ -205,6 +213,7 @@ export default {
     const activeEnv = env.DATABASE_URL
       ? { ...env, DB: createPostgresClient(env.DATABASE_URL) }
       : env;
+    setIosEmojiEnabled(isIosEmojiEnabled(activeEnv));
     const url = new URL(request.url);
     const isMedia = url.pathname.startsWith('/media/');
     if (CANONICAL_REDIRECT_HOSTS.has(url.hostname.toLowerCase())) {
@@ -388,9 +397,9 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
         status: 200,
         headers: {
           'Content-Type': 'text/css; charset=utf-8',
-          'Cache-Control': url.searchParams.has('v')
+          'Cache-Control': url.searchParams.get('v') === APP_STYLE_VERSION
             ? 'public, max-age=31536000, immutable'
-            : 'public, max-age=300',
+            : 'no-store',
           'X-Content-Type-Options': 'nosniff',
         },
       });
@@ -456,7 +465,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
         const headers = new Headers(assetRes.headers);
         headers.set('Content-Type', 'application/javascript; charset=utf-8');
         headers.set('X-License', 'GPL-3.0-only; source="https://github.com/itisislom/photogram/blob/main/src/client/e2ee.ts"');
-        headers.set('Cache-Control', url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'no-cache, must-revalidate');
+        headers.set('Cache-Control', url.searchParams.get('v') === APP_STYLE_VERSION ? 'public, max-age=31536000, immutable' : 'no-cache, must-revalidate');
         return new Response(assetRes.body, { status: assetRes.status, headers });
       }
     }
@@ -1015,6 +1024,14 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       return handleLogout(request, env);
     }
 
+    if (pathname === '/api/auth/password-kdf' && method === 'POST') {
+      return handlePasswordKdf(request, env);
+    }
+
+    if (pathname === '/api/auth/upgrade-password' && method === 'POST') {
+      return handleUpgradePassword(request, env);
+    }
+
     if (pathname === '/api/auth/change-password' && method === 'POST') {
       return handleChangePassword(request, env);
     }
@@ -1559,6 +1576,26 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if (pathname === '/api/e2ee/backup/status' && method === 'GET') {
       return handleGetBackupStatus(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key' && method === 'GET') {
+      return handleGetAccountKey(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key' && method === 'POST') {
+      return handleSaveAccountKey(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key/sign-list' && method === 'POST') {
+      return handleSignAccountDeviceList(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key/join' && method === 'POST') {
+      return handleJoinWithAccountKey(request, env);
+    }
+
+    if (pathname === '/api/e2ee/account-key/verify-password' && method === 'POST') {
+      return handleVerifyAccountPassword(request, env);
     }
 
     if (pathname === '/api/e2ee/history-key' && method === 'GET') {

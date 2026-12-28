@@ -40,6 +40,7 @@ export function publishStoriesPage(
 <div class="publishstories-screen" id="publishStoriesScreen">
   <div class="publishstories-viewport" id="psViewport">
     <div class="publishstories-stage" id="psStage">
+      <div class="pg-ambient" id="psAmbient" aria-hidden="true"></div>
       <img id="psPreviewImg" class="publishstories-img" alt="" draggable="false" style="display:none;">
       <div class="publishstories-text-layer" id="psTextLayer"></div>
       <div class="publishstories-guide publishstories-guide-v" id="psGuideV" aria-hidden="true"></div>
@@ -55,7 +56,7 @@ export function publishStoriesPage(
         <div class="publishstories-music-chip" id="psMusicChip" style="display:none;">
           <button type="button" class="publishstories-music-chip-main" id="psMusicChipMain">
             <span class="publishstories-music-chip-cover" id="psMusicChipCover">${MUSIC_NOTE_ICON}</span>
-            <span class="publishstories-music-chip-text" id="psMusicChipText"></span>
+            <span class="post-header-music-marquee publishstories-music-chip-text"><span class="post-header-music-track" id="psMusicChipText"></span></span>
           </button>
           <button type="button" class="publishstories-music-chip-remove" id="psMusicRemoveBtn" aria-label="${esc(t.stories.removeMusic)}">${CLOSE_ICON}</button>
         </div>
@@ -74,6 +75,7 @@ export function publishStoriesPage(
 
       <div class="publishstories-bottom-bar">
         <button type="button" class="publishstories-publish-btn" id="psPublishBtn" aria-label="${esc(t.stories.publishBtn)}" title="${esc(t.stories.publishBtn)}" disabled>
+          <span>${esc(t.post.publishBtn)}</span>
           ${PUBLISH_ARROW_ICON}
         </button>
       </div>
@@ -102,6 +104,8 @@ ${renderChooseMusicScript(t)}
   var stageEl = document.getElementById('psStage');
   var imgEl = document.getElementById('psPreviewImg');
   var textLayer = document.getElementById('psTextLayer');
+  var ambientEl = document.getElementById('psAmbient');
+  var ambientCanvas = null;
   var guideV = document.getElementById('psGuideV');
   var guideH = document.getElementById('psGuideH');
   var emptyEl = document.getElementById('psEmptyState');
@@ -220,7 +224,7 @@ ${renderChooseMusicScript(t)}
           start: selectedMusic.start,
           end: selectedMusic.end
         },
-        { postId: 'story-draft' }
+        { postId: 'story-draft', startMuted: false }
       );
     }
   }
@@ -558,6 +562,7 @@ ${renderChooseMusicScript(t)}
       if (emptyEl) emptyEl.style.display = 'none';
       if (publishBtn) publishBtn.disabled = false;
       layoutBaseImage();
+      ambientCanvas = ambientEl && window.pgAmbient ? window.pgAmbient.fill(ambientEl, imgEl) : null;
     };
     imgEl.onerror = function() {
       showEmptyState();
@@ -567,6 +572,8 @@ ${renderChooseMusicScript(t)}
 
   function showEmptyState() {
     currentBlob = null;
+    ambientCanvas = null;
+    if (ambientEl) ambientEl.textContent = '';
     if (imgEl) imgEl.style.display = 'none';
     if (emptyEl) emptyEl.style.display = 'flex';
     if (publishBtn) publishBtn.disabled = true;
@@ -695,6 +702,7 @@ ${renderChooseMusicScript(t)}
     ctx.fillRect(0, 0, outW, outH);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
+    if (ambientCanvas) ctx.drawImage(ambientCanvas, -0.2 * outW, -0.2 * outH, 1.4 * outW, 1.4 * outH);
     var baseW = parseFloat(imgEl.style.width) || sw;
     var baseH = parseFloat(imgEl.style.height) || sh;
     var drawW = baseW * scale * ratioX;

@@ -1,4 +1,11 @@
+let iosEmojiEnabled = false;
+
+export function setIosEmojiEnabled(enabled: boolean): void {
+  iosEmojiEnabled = enabled;
+}
+
 export function renderIosEmojiScript(): string {
+  if (!iosEmojiEnabled) return '';
   return `
 (function() {
   if (/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent || '')) return;

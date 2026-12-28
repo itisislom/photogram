@@ -53,6 +53,8 @@ fakeWindow.window = fakeWindow;
 fakeWindow.self = fakeWindow;
 runBrowserBundle(fakeWindow, fakeWindow, undefined, undefined, undefined, undefined, undefined, undefined);
 const { E2eeClient, generateRecoveryKey, parseRecoveryKey } = fakeWindow.PhotogramE2EE || globalThis.PhotogramE2EE;
+runBrowserBundle(fakeWindow, fakeWindow, undefined, undefined, undefined, undefined, undefined, undefined);
+const { E2eeClient: SecondMachineClient } = fakeWindow.PhotogramE2EE || globalThis.PhotogramE2EE;
 
 const sqlite = new DatabaseSync(':memory:');
 const schemaSql = fs.readFileSync(path.join(root, 'src/db/schema.sql'), 'utf8');
@@ -614,7 +616,11 @@ try {
   assert.strictEqual((await freshTombClient.getCachedMessage(106)).text, 'Edited v3 newest', 'Failed restore must preserve local data');
 
   const currentSt = await aliceDev1.getBackupStatus();
-  const activeR2Key = `backups/u_${aliceAcc.userId}/e_${currentSt.backup_epoch}/c_0.bin`;
+  const activeR2Key = String(
+    sqlite
+      .prepare('SELECT r2_key FROM e2ee_backup_chunks WHERE user_id = ? AND backup_epoch = ? AND chunk_seq = 0 AND is_staged = 0')
+      .get(aliceAcc.userId, currentSt.backup_epoch).r2_key,
+  );
   const rawOrig = r2Store.get(activeR2Key);
   assert.ok(rawOrig && rawOrig.byteLength > 0);
   const origCipher = new Uint8Array(rawOrig);
@@ -826,6 +832,212 @@ try {
     conflictMerge: mConflict,
     transfer216Msgs: { ...mTransfer, payloadBytes: bxSend.sizeBytes },
   }));
+  const listR2 = (uid) => Array.from(r2Store.keys()).filter((k) => k.startsWith(`backups/u_${uid}/`));
+  const newClient = async (acc, token, backend = createMemoryBackend(), interceptor) => {
+    const c = new E2eeClient(acc.userId, backend, makeWorkerFetch(token || acc.token, interceptor));
+    clientsToClose.push(c);
+    await c.ensureInitialized();
+    return c;
+  };
+  const codeOf = async (fn) => {
+    try {
+      await fn();
+      return '';
+    } catch (e) {
+      return (e && e.code) || 'ERR';
+    }
+  };
+
+  sqlite.exec('DELETE FROM auth_rate_limits');
+  const staleAcc = await registerUser('stale_bk', 'Stale', 'StrongPass321!');
+  const staleRk = await generateRecoveryKey();
+  let dropCommit = true;
+  const staleDev = await newClient(staleAcc, null, createMemoryBackend(), async (url) =>
+    dropCommit && url.includes('/api/e2ee/backup/commit')
+      ? { ok: false, status: 500, headers: new Headers(), json: async () => ({}) }
+      : null,
+  );
+  for (let i = 1; i <= 40; i++) {
+    await staleDev.cacheSentMessage(i, { text: `m${i} ` + 'B'.repeat(300) });
+  }
+  assert.notStrictEqual(await codeOf(() => staleDev.enableBackupWithKey(staleRk.formatted, { maxChunkRawBytes: 4096 })), '');
+  const stagedBefore = sqlite.prepare('SELECT COUNT(*) AS n FROM e2ee_backup_chunks WHERE user_id = ?').get(staleAcc.userId);
+  assert.ok(Number(stagedBefore.n) >= 3);
+  dropCommit = false;
+  const recovered = await staleDev.enableBackupWithKey(staleRk.formatted);
+  assert.strictEqual(recovered.chunk_count, 1, 'Leftover staged chunks MUST NOT block the next backup');
+  assert.strictEqual(listR2(staleAcc.userId).length, 1, 'Leftover staged objects MUST be removed');
+  console.log('11. Interrupted backup never blocks the next one PASSED');
+
+  const raceAcc = await registerUser('race_bk', 'Race', 'StrongPass321!');
+  const raceRk = await generateRecoveryKey();
+  const raceDev1 = await newClient(raceAcc);
+  await raceDev1.cacheSentMessage(1, { text: 'base' });
+  await raceDev1.enableBackupWithKey(raceRk.formatted);
+  const raceTok2 = await loginUser('race_bk', 'StrongPass321!');
+  let gate = null;
+  const raceDev2 = new SecondMachineClient(raceAcc.userId, createMemoryBackend(), makeWorkerFetch(raceTok2));
+  clientsToClose.push(raceDev2);
+  await raceDev2.ensureInitialized();
+  await raceDev1.approvePendingDevice(await raceDev2.getDeviceId());
+  await raceDev2.refreshDeviceStatus();
+  await raceDev2.restoreFromBackup(raceRk.formatted);
+  await raceDev1.cacheSentMessage(2, { text: 'from dev1' });
+  await raceDev2.cacheSentMessage(3, { text: 'from dev2' });
+  const origPut = env.STORAGE.put;
+  let putsWaiting = 0;
+  gate = new Promise((resolve) => {
+    env.STORAGE.put = async (key, val) => {
+      await origPut.call(env.STORAGE, key, val);
+      putsWaiting++;
+      if (putsWaiting >= 2) resolve();
+      await Promise.race([gate, new Promise((r) => setTimeout(r, 1500))]);
+    };
+  });
+  const realNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
+  try {
+    await Promise.all([raceDev1.backupNow(), raceDev2.backupNow()]);
+  } finally {
+    env.STORAGE.put = origPut;
+    if (realNavigator) Object.defineProperty(globalThis, 'navigator', realNavigator);
+  }
+  assert.ok(putsWaiting >= 2);
+  const raceCheck = await newClient(raceAcc, raceTok2);
+  await raceCheck.restoreFromBackup(raceRk.formatted);
+  assert.strictEqual((await raceCheck.getCachedMessage(2)).text, 'from dev1');
+  assert.strictEqual((await raceCheck.getCachedMessage(3)).text, 'from dev2');
+  console.log('12. Two devices appending at the same moment never destroy a chunk PASSED');
+
+  const wrongKeyDev = await newClient(raceAcc, raceTok2);
+  const strangerRk = await generateRecoveryKey();
+  assert.strictEqual(await codeOf(() => wrongKeyDev.enableBackupWithKey(strangerRk.formatted)), 'WRONG_RECOVERY_KEY');
+  assert.strictEqual(await wrongKeyDev.getLocalRecoveryKeyFormatted(), null, 'A key that does not open the backup MUST NOT be stored');
+
+  const rotatedRk = await generateRecoveryKey();
+  await raceDev1.cacheSentMessage(4, { text: 'after rotation' });
+  await raceDev1.enableBackupWithKey(rotatedRk.formatted);
+  const rotatedCheck = await newClient(raceAcc, raceTok2);
+  await rotatedCheck.restoreFromBackup(rotatedRk.formatted);
+  assert.strictEqual((await rotatedCheck.getCachedMessage(1)).text, 'base');
+  assert.strictEqual((await rotatedCheck.getCachedMessage(3)).text, 'from dev2');
+  assert.strictEqual((await rotatedCheck.getCachedMessage(4)).text, 'after rotation');
+  assert.strictEqual(await codeOf(() => rotatedCheck.restoreFromBackup(raceRk.formatted)), 'WRONG_RECOVERY_KEY');
+  console.log('13. Recovery key change re-encrypts the whole backup, foreign keys are refused PASSED');
+
+  sqlite.exec('DELETE FROM auth_rate_limits');
+  const reAcc = await registerUser('relog_bk', 'Relog', 'StrongPass321!');
+  const reOld = await newClient(reAcc);
+  assert.strictEqual(await reOld.unregisterDevice(), true);
+  const reNew = await newClient(reAcc, await loginUser('relog_bk', 'StrongPass321!'));
+  const reList = sqlite.prepare('SELECT signer_device_id, list_version, device_list_json FROM e2ee_device_lists WHERE user_id = ?').get(reAcc.userId);
+  assert.strictEqual(Number(reList.signer_device_id), await reNew.getDeviceId(), 'The list MUST be signed again after signing in again');
+  assert.strictEqual(Number(reList.list_version), 2);
+  const stranger = await registerUser('stranger_bk', 'Stranger', 'StrongPass321!');
+  const strangerDev = await newClient(stranger);
+  assert.strictEqual(
+    await codeOf(() => strangerDev.encryptMessage({ partnerUserId: reAcc.userId, text: 'hi' })),
+    '',
+    'A person who signed out and in again MUST be reachable without a key warning',
+  );
+
+  const triAcc = await registerUser('tri_bk', 'Tri', 'StrongPass321!');
+  const tri1 = await newClient(triAcc);
+  const triBackend2 = createMemoryBackend();
+  const triTok2 = await loginUser('tri_bk', 'StrongPass321!');
+  const tri2 = await newClient(triAcc, triTok2, triBackend2);
+  await tri1.approvePendingDevice(await tri2.getDeviceId());
+  await tri2.refreshDeviceStatus();
+  assert.strictEqual(await tri1.unregisterDevice(), true);
+  const tri2b = await newClient(triAcc, triTok2, triBackend2);
+  const triList = sqlite.prepare('SELECT signer_device_id FROM e2ee_device_lists WHERE user_id = ?').get(triAcc.userId);
+  assert.strictEqual(Number(triList.signer_device_id), await tri2b.getDeviceId(), 'A remaining device MUST re-sign the list of a departed signer');
+  assert.strictEqual(await codeOf(() => strangerDev.encryptMessage({ partnerUserId: triAcc.userId, text: 'hi' })), '');
+  console.log('14. Device list is signed again after sign-out, no false key warnings PASSED');
+
+  sqlite.exec('DELETE FROM auth_rate_limits');
+  const mitmAcc = await registerUser('mitm_bk', 'Mitm', 'StrongPass321!');
+  const evilEph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const evilEphPub = Buffer.from(await crypto.subtle.exportKey('spki', evilEph.publicKey)).toString('base64');
+  let swapPending = false;
+  let swapChallenge = false;
+  const evilHolder = await registerUser('evil_bk', 'Evil', 'StrongPass321!');
+  const evilDev = await newClient(evilHolder);
+  const evilIdentity = Buffer.from((await evilDev.store.getIdentityKeyPair()).pubKey).toString('base64');
+  const mitmFetchBase = makeWorkerFetch(mitmAcc.token);
+  const mitmDev1 = await newClient(mitmAcc, null, createMemoryBackend(), async (url, init) => {
+    if (swapPending && url.includes('/api/e2ee/transfer/pending')) {
+      const res = await mitmFetchBase(url, init);
+      const data = await res.json();
+      data.transfers.forEach((x) => { x.requester_eph_pub = evilEphPub; });
+      return { ok: true, status: 200, headers: res.headers, json: async () => data };
+    }
+    if (swapChallenge && url.includes('/api/e2ee/devices/challenge')) {
+      const res = await mitmFetchBase(url, init);
+      const data = await res.json();
+      data.target_identity_key_pub = evilIdentity;
+      return { ok: true, status: 200, headers: res.headers, json: async () => data };
+    }
+    return null;
+  });
+  await mitmDev1.cacheSentMessage(1, { text: 'secret' });
+  const mitmDev2 = await newClient(mitmAcc, await loginUser('mitm_bk', 'StrongPass321!'));
+  const mitmDev2Id = await mitmDev2.getDeviceId();
+  const shown = (await mitmDev1.listOwnDevices()).devices.find((d) => Number(d.device_id) === mitmDev2Id);
+  swapChallenge = true;
+  assert.strictEqual(
+    await codeOf(() => mitmDev1.approvePendingDevice(mitmDev2Id, shown.verification_code)),
+    'TARGET_CHANGED',
+    'Keys that differ from the code on screen MUST NOT be signed',
+  );
+  swapChallenge = false;
+  await mitmDev1.approvePendingDevice(mitmDev2Id, shown.verification_code);
+  await mitmDev2.refreshDeviceStatus();
+  const mitmInit = await mitmDev2.startDeviceTransferReceive();
+  swapPending = true;
+  const swapped = (await mitmDev1.listPendingDeviceTransfers()).find((x) => x.transfer_id === mitmInit.transferId);
+  assert.strictEqual(
+    await codeOf(() =>
+      mitmDev1.sendHistoryToDevice({
+        transferId: swapped.transfer_id,
+        requesterDeviceId: mitmDev2Id,
+        requesterEphPub: swapped.requester_eph_pub,
+        expectedCode6: swapped.code6,
+      }),
+    ),
+    'INVALID_TRANSFER_SIG',
+    'History MUST NOT be encrypted for a key the receiving device did not sign',
+  );
+  swapPending = false;
+  const goodSend = await mitmDev1.sendHistoryToDevice({
+    transferId: mitmInit.transferId,
+    requesterDeviceId: mitmDev2Id,
+    requesterEphPub: mitmInit.requesterEphPub,
+  });
+  assert.strictEqual(goodSend.success, true);
+  const [bothA, bothB] = await Promise.all([
+    mitmDev2.completeDeviceTransferReceive(mitmInit.transferId),
+    mitmDev2.completeDeviceTransferReceive(mitmInit.transferId),
+  ]);
+  assert.strictEqual(bothA.restoredMessages, 1);
+  assert.strictEqual(bothB.restoredMessages, 1, 'Two listeners finishing one transfer MUST both succeed');
+
+  const bobSafe = await registerUser('safe_bk', 'Safe', 'StrongPass321!');
+  await newClient(bobSafe);
+  const selfSwapFetch = makeWorkerFetch(stranger.token);
+  const strangerSwapped = new E2eeClient(stranger.userId, strangerDev.store.backend, makeWorkerFetch(stranger.token, async (url, init) => {
+    if (!url.includes('/api/e2ee/keys/identities')) return null;
+    const res = await selfSwapFetch(url, init);
+    const data = await res.json();
+    (data.self_devices || []).forEach((d) => { d.identity_key_pub = evilIdentity; });
+    return { ok: true, status: 200, headers: res.headers, json: async () => data };
+  }));
+  clientsToClose.push(strangerSwapped);
+  const trueNum = await strangerDev.getSafetyNumberAndQr(bobSafe.userId);
+  const swappedNum = await strangerSwapped.getSafetyNumberAndQr(bobSafe.userId);
+  assert.strictEqual(swappedNum.fingerprint60, trueNum.fingerprint60, 'The safety number MUST use this device\'s real key, not the one the server sends');
+  console.log('15. Swapped device, transfer and own keys are detected PASSED');
+
   console.log('ALL_BACKUP_TESTS_PASSED');
 } finally {
   for (const c of clientsToClose) {

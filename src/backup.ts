@@ -223,6 +223,28 @@ export function buildTransferUploadMsg(
   return `pg-transfer-v1|${userId}|${transferId}|${requesterDeviceId}|${requesterEphPub}|${senderDeviceId}|${senderEphPub}|${ivB64}|${payloadSha256}|${sizeBytes}`;
 }
 
+function randomObjectSuffix(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function deleteStoredObject(env: Env, r2Key: string): Promise<void> {
+  try {
+    await env.STORAGE.delete(r2Key);
+  } catch {}
+}
+
+async function isChunkObjectReferenced(env: Env, userId: number, r2Key: string): Promise<boolean> {
+  try {
+    const row = await env.DB.prepare('SELECT chunk_seq FROM e2ee_backup_chunks WHERE user_id = ? AND r2_key = ?')
+      .bind(userId, r2Key)
+      .first<{ chunk_seq: number }>();
+    return Boolean(row);
+  } catch {
+    return true;
+  }
+}
+
 async function getApprovedDevice(env: Env, userId: number, deviceId: number): Promise<ApprovedDeviceRow | null> {
   const row = await env.DB.prepare(
     `SELECT device_id, signing_key_pub, approval_status
@@ -470,7 +492,7 @@ export async function handleStageBackupChunk(request: Request, env: Env): Promis
     env.DB.prepare(
       `SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes, COUNT(*) AS cnt
        FROM e2ee_backup_chunks
-       WHERE user_id = ? AND backup_epoch = ? AND chunk_seq != ?`,
+       WHERE user_id = ? AND backup_epoch = ? AND chunk_seq < ?`,
     )
       .bind(user.id, targetEpoch, chunkSeq)
       .first<{ total_bytes: number; cnt: number }>(),
@@ -490,16 +512,29 @@ export async function handleStageBackupChunk(request: Request, env: Env): Promis
     return jsonError(t.common.networkError, 413, 'BACKUP_QUOTA_EXCEEDED');
   }
 
-  const r2Key = `backups/u_${user.id}/e_${targetEpoch}/c_${chunkSeq}.bin`;
+  const prevChunk = await env.DB.prepare(
+    `SELECT r2_key FROM e2ee_backup_chunks
+     WHERE user_id = ? AND backup_epoch = ? AND chunk_seq = ? AND is_staged = 1`,
+  )
+    .bind(user.id, targetEpoch, chunkSeq)
+    .first<{ r2_key: string }>();
+
+  const r2Key = `backups/u_${user.id}/e_${targetEpoch}/c_${chunkSeq}_${randomObjectSuffix()}.bin`;
   await env.STORAGE.put(r2Key, rawBuf, {
     httpMetadata: { contentType: 'application/octet-stream' },
   });
 
+  let stagedRow: { chunk_seq: number } | null = null;
   try {
-    await env.DB.prepare(
+    stagedRow = await env.DB.prepare(
       `INSERT INTO e2ee_backup_chunks (
          user_id, backup_epoch, chunk_seq, r2_key, iv_b64, sha256_b64, size_bytes, msg_count, max_msg_id, is_staged
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+       )
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 1
+       WHERE NOT EXISTS (
+         SELECT 1 FROM e2ee_backups
+         WHERE user_id = ? AND backup_version > 0 AND backup_epoch >= ?
+       )
        ON CONFLICT(user_id, backup_epoch, chunk_seq) DO UPDATE SET
          r2_key = excluded.r2_key,
          iv_b64 = excluded.iv_b64,
@@ -508,15 +543,35 @@ export async function handleStageBackupChunk(request: Request, env: Env): Promis
          msg_count = excluded.msg_count,
          max_msg_id = excluded.max_msg_id,
          is_staged = 1,
-         created_at = datetime('now')`,
+         created_at = datetime('now')
+       WHERE e2ee_backup_chunks.is_staged = 1
+       RETURNING chunk_seq`,
     )
-      .bind(user.id, targetEpoch, chunkSeq, r2Key, ivB64, sha256B64, bytes.byteLength, msgCount, maxMsgId)
-      .run();
+      .bind(
+        user.id,
+        targetEpoch,
+        chunkSeq,
+        r2Key,
+        ivB64,
+        sha256B64,
+        bytes.byteLength,
+        msgCount,
+        maxMsgId,
+        user.id,
+        targetEpoch,
+      )
+      .first<{ chunk_seq: number }>();
   } catch (err) {
-    try {
-      await env.STORAGE.delete(r2Key);
-    } catch {}
+    if (!(await isChunkObjectReferenced(env, user.id, r2Key))) await deleteStoredObject(env, r2Key);
     throw err;
+  }
+
+  if (!stagedRow) {
+    await deleteStoredObject(env, r2Key);
+    return jsonError(t.common.networkError, 409, 'EPOCH_CONFLICT');
+  }
+  if (prevChunk?.r2_key && prevChunk.r2_key !== r2Key) {
+    await deleteStoredObject(env, prevChunk.r2_key);
   }
 
   return jsonResponse(
@@ -619,10 +674,10 @@ export async function handleCommitBackupEpoch(request: Request, env: Env): Promi
     env.DB.prepare(
       `SELECT chunk_seq, sha256_b64, size_bytes, r2_key
        FROM e2ee_backup_chunks
-       WHERE user_id = ? AND backup_epoch = ?
+       WHERE user_id = ? AND backup_epoch = ? AND chunk_seq < ?
        ORDER BY chunk_seq ASC`,
     )
-      .bind(user.id, targetEpoch)
+      .bind(user.id, targetEpoch, normChunks.length)
       .all<BackupChunkRow>(),
   ]);
 
@@ -721,12 +776,12 @@ export async function handleCommitBackupEpoch(request: Request, env: Env): Promi
   const finalizeChunksStmt = env.DB.prepare(
     `UPDATE e2ee_backup_chunks
      SET is_staged = 0
-     WHERE user_id = ? AND backup_epoch = ?
+     WHERE user_id = ? AND backup_epoch = ? AND chunk_seq < ?
        AND EXISTS (
          SELECT 1 FROM e2ee_backups
          WHERE user_id = ? AND backup_epoch = ? AND backup_version = ?
        )`,
-  ).bind(user.id, targetEpoch, user.id, targetEpoch, nextVersion);
+  ).bind(user.id, targetEpoch, normChunks.length, user.id, targetEpoch, nextVersion);
 
   let batchRes: unknown[];
   try {
@@ -748,9 +803,9 @@ export async function handleCommitBackupEpoch(request: Request, env: Env): Promi
   const oldChunksRes = await env.DB.prepare(
     `SELECT backup_epoch, chunk_seq, r2_key
      FROM e2ee_backup_chunks
-     WHERE user_id = ? AND backup_epoch != ?`,
+     WHERE user_id = ? AND (backup_epoch < ? OR (backup_epoch = ? AND is_staged = 1))`,
   )
-    .bind(user.id, targetEpoch)
+    .bind(user.id, targetEpoch, targetEpoch)
     .all<{ backup_epoch: number; chunk_seq: number; r2_key: string }>();
 
   const oldRows = oldChunksRes.results || [];
@@ -762,8 +817,11 @@ export async function handleCommitBackupEpoch(request: Request, env: Env): Promi
     }
   }
   if (oldRows.length > 0) {
-    await env.DB.prepare('DELETE FROM e2ee_backup_chunks WHERE user_id = ? AND backup_epoch != ?')
-      .bind(user.id, targetEpoch)
+    await env.DB.prepare(
+      `DELETE FROM e2ee_backup_chunks
+       WHERE user_id = ? AND (backup_epoch < ? OR (backup_epoch = ? AND is_staged = 1))`,
+    )
+      .bind(user.id, targetEpoch, targetEpoch)
       .run();
   }
 
@@ -887,7 +945,7 @@ export async function handleUploadBackupDelta(request: Request, env: Env): Promi
     return jsonError(t.common.networkError, 413, 'BACKUP_QUOTA_EXCEEDED');
   }
 
-  const r2Key = `backups/u_${user.id}/e_${epoch}/c_${chunkSeq}.bin`;
+  const r2Key = `backups/u_${user.id}/e_${epoch}/c_${chunkSeq}_${randomObjectSuffix()}.bin`;
   await env.STORAGE.put(r2Key, rawBuf, {
     httpMetadata: { contentType: 'application/octet-stream' },
   });
@@ -949,9 +1007,7 @@ export async function handleUploadBackupDelta(request: Request, env: Env): Promi
   try {
     batchRes = await execDbBatch(env, [updBackupStmt, insChunkStmt]);
   } catch {
-    try {
-      await env.STORAGE.delete(r2Key);
-    } catch {}
+    if (!(await isChunkObjectReferenced(env, user.id, r2Key))) await deleteStoredObject(env, r2Key);
     return jsonError(t.common.networkError, 409, 'BACKUP_VERSION_CONFLICT');
   }
 
@@ -1331,7 +1387,7 @@ export async function handleTransferUpload(request: Request, env: Env): Promise<
   const sigOk = await verifyEcdsaP256(senderDev.signing_key_pub, uploadMsg, signature);
   if (!sigOk) return jsonError(t.common.networkError, 403, 'INVALID_SIGNATURE');
 
-  const r2Key = `transfers/u_${user.id}/${transferId}.bin`;
+  const r2Key = `transfers/u_${user.id}/${transferId}_${randomObjectSuffix()}.bin`;
   await env.STORAGE.put(r2Key, rawBuf, {
     httpMetadata: { contentType: 'application/octet-stream' },
   });

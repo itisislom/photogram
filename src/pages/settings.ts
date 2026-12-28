@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { User } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, EYE_OPEN_ICON, EYE_CLOSED_ICON } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
@@ -64,7 +65,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     </a>
 
     <section class="settings-group">
-      <div class="settings-group-header">${escapeHtml(t.activity.title)}</div>
       <a href="/activity" class="settings-row settings-row-interactive" id="settingsYourActivityLink">
         <div class="settings-row-left">
           <div class="settings-row-icon">${ACTIVITY_ICON}</div>
@@ -78,7 +78,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     </section>
 
     <section class="settings-group">
-      <div class="settings-group-header">${escapeHtml(t.common.theme)}</div>
       <div class="settings-row" style="flex-direction: column; align-items: stretch; gap: 10px;">
         <div style="display: flex; align-items: center; gap: 12px;">
           <div class="settings-row-icon">${PALETTE_ICON}</div>
@@ -112,7 +111,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     </section>
 
     <section class="settings-group">
-      <div class="settings-group-header">${escapeHtml(t.common.selectLanguage)}</div>
       <div class="settings-row" style="flex-direction: column; align-items: stretch; gap: 10px;">
         <div style="display: flex; align-items: center; gap: 12px;">
           <div class="settings-row-icon">${GLOBE_ICON}</div>
@@ -125,7 +123,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     </section>
 
     <section class="settings-group">
-      <div class="settings-group-header">${escapeHtml(t.notifications.settingTitle)}</div>
       <div class="settings-row settings-toggle-row">
         <div class="settings-row-left">
           <div class="settings-row-icon">${BELL_ICON}</div>
@@ -302,15 +299,16 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
           </button>
         </div>
         <div class="input-field">
-          <input type="text" id="newPasswordInput" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" minlength="8" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+          <input type="text" id="newPasswordInput" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
           <label for="newPasswordInput">${escapeHtml(t.auth.newPassword)}</label>
           <button type="button" class="password-toggle-btn" data-toggle-pw="newPasswordInput" aria-label="${escapeHtml(t.auth.showPassword)}" title="${escapeHtml(t.auth.showPassword)}">
             ${EYE_OPEN_ICON}
             ${EYE_CLOSED_ICON}
           </button>
         </div>
+        <div class="pw-hint" id="newPasswordHint" aria-live="polite">${escapeHtml(t.auth.passwordHint)}</div>
         <div class="input-field">
-          <input type="text" id="confirmPasswordInput" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" minlength="8" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+          <input type="text" id="confirmPasswordInput" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
           <label for="confirmPasswordInput">${escapeHtml(t.auth.confirmNewPassword)}</label>
           <button type="button" class="password-toggle-btn" data-toggle-pw="confirmPasswordInput" aria-label="${escapeHtml(t.auth.showPassword)}" title="${escapeHtml(t.auth.showPassword)}">
             ${EYE_OPEN_ICON}
@@ -992,6 +990,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     success: t.auth.changePasswordSuccess,
     errCurrentRequired: t.auth.errCurrentPasswordRequired,
     errMin: t.auth.errPasswordMin,
+    errWeak: t.auth.errPasswordWeak,
     errMismatch: t.auth.errPasswordsMismatch,
     errSame: t.auth.errPasswordSame
   })};
@@ -1102,6 +1101,10 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     });
   }
 
+  window.bindPasswordHint(newPwInput, document.getElementById('newPasswordHint'), function() {
+    return ${safeJsonForScript(currentUser.username)};
+  });
+
   if (changePwForm) {
     changePwForm.addEventListener('submit', async function(e) {
       e.preventDefault();
@@ -1115,11 +1118,6 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
 
       if (!cur) {
         changePwError.textContent = pwI18n.errCurrentRequired;
-        changePwError.classList.add('visible');
-        return;
-      }
-      if (next.length < 8) {
-        changePwError.textContent = pwI18n.errMin;
         changePwError.classList.add('visible');
         return;
       }
@@ -1137,13 +1135,19 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
       submitChangePwBtn.disabled = true;
       submitChangePwBtn.textContent = pwI18n.saving;
       try {
+        var pwApi = await window.loadPhotogramPassword();
+        var pwProblem = pwApi.problem(next, ${safeJsonForScript(currentUser.username)});
+        if (pwProblem) throw { userMessage: pwProblem === 'weak' ? pwI18n.errWeak : pwI18n.errMin };
+        var curKey = await pwApi.forSession(cur);
+        var nextKey = await pwApi.create(next);
         var res = await fetch('/api/auth/change-password', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            current_password: cur,
-            new_password: next,
-            confirm_password: conf
+            current_password: curKey,
+            new_password: nextKey.password,
+            confirm_password: nextKey.password,
+            password_kdf: nextKey.password_kdf
           })
         });
         var data = await res.json();
@@ -1164,7 +1168,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
           changePwError.classList.add('visible');
         }
       } catch (err) {
-        changePwError.textContent = pwI18n.networkError;
+        changePwError.textContent = (err && err.userMessage) || pwI18n.networkError;
         changePwError.classList.add('visible');
       } finally {
         submitChangePwBtn.disabled = false;
@@ -1387,10 +1391,11 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
       submitDeleteAccBtn.disabled = true;
       submitDeleteAccBtn.textContent = deleteAccI18n.deleting;
       try {
+        var delKey = await (await window.loadPhotogramPassword()).forSession(pw);
         var res = await fetch('/api/auth/delete-account', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password: pw })
+          body: JSON.stringify({ password: delKey })
         });
         var data = {};
         try { data = await res.json(); } catch (pe) {}
@@ -1411,7 +1416,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
         deleteAccError.textContent = (data && data.error) || deleteAccI18n.networkError;
         deleteAccError.classList.add('visible');
       } catch (err) {
-        deleteAccError.textContent = deleteAccI18n.networkError;
+        deleteAccError.textContent = (err && err.userMessage) || deleteAccI18n.networkError;
         deleteAccError.classList.add('visible');
       }
       submitDeleteAccBtn.disabled = false;
@@ -1495,12 +1500,18 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     syncBodyOverflow();
   }
 
+  function mapDeviceError(err) {
+    var code = err && err.code ? String(err.code) : '';
+    if (code === 'TARGET_CHANGED' || code === 'UNVERIFIED_DEVICE_LIST' || code === 'INVALID_TRANSFER_SIG') return secI18n.deviceErrUnverified;
+    return (err && err.message) || secI18n.networkError;
+  }
+
   async function renderDevicesList() {
     if (!devicesModalBody) return;
     while (devicesModalBody.firstChild) devicesModalBody.removeChild(devicesModalBody.firstChild);
     var loadingP = document.createElement('div');
     loadingP.className = 'pg-device-note';
-    loadingP.textContent = secI18n.loading;
+    loadingP.innerHTML = ${safeJsonForScript(renderSkeleton('notes', 3))};
     devicesModalBody.appendChild(loadingP);
     if (devicesRecoverWrap) devicesRecoverWrap.style.display = 'none';
 
@@ -1601,11 +1612,11 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
               apprBtn.disabled = true;
               apprBtn.textContent = secI18n.deviceApprovingBtn;
               try {
-                await c.approvePendingDevice(dev.device_id);
+                await c.approvePendingDevice(dev.device_id, dev.verification_code);
                 if (window.showAppToast) window.showAppToast(secI18n.deviceApproveSuccess);
                 await renderDevicesList();
               } catch (err) {
-                if (window.showAppToast) window.showAppToast((err && err.message) || secI18n.networkError);
+                if (window.showAppToast) window.showAppToast(mapDeviceError(err));
                 apprBtn.disabled = false;
                 apprBtn.textContent = secI18n.deviceApproveBtn;
               }
@@ -1629,7 +1640,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
                 if (window.showAppToast) window.showAppToast(secI18n.deviceRevokeSuccess);
                 await renderDevicesList();
               } catch (err) {
-                if (window.showAppToast) window.showAppToast((err && err.message) || secI18n.networkError);
+                if (window.showAppToast) window.showAppToast(mapDeviceError(err));
                 revBtn.disabled = false;
               }
             });
@@ -1758,7 +1769,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     if (code === 'NO_BACKUP_FOUND') return secI18n.backupErrNotFound;
     if (code === 'DEVICE_PENDING') return secI18n.backupErrPendingDevice;
     if (code === 'NO_RECOVERY_KEY') return secI18n.backupErrNoLocalKey;
-    return (err && err.message) || secI18n.networkError;
+    return mapDeviceError(err);
   }
 
   function formatBackupBytes(bytes) {
@@ -1872,7 +1883,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
     while (backupStatusSummary.firstChild) backupStatusSummary.removeChild(backupStatusSummary.firstChild);
     var loadingDiv = document.createElement('div');
     loadingDiv.className = 'pg-device-note';
-    loadingDiv.textContent = secI18n.loading;
+    loadingDiv.innerHTML = ${safeJsonForScript(renderSkeleton('notes', 2))};
     backupStatusSummary.appendChild(loadingDiv);
 
     try {
@@ -2023,6 +2034,10 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
         lastBackupStatus = st;
         if (nextVal && !st.has_local_key) {
           self.checked = false;
+          if (st.exists) {
+            setBackupError(secI18n.backupErrNoLocalKey);
+            return;
+          }
           await showKeySetupFlow();
           return;
         }
@@ -2212,7 +2227,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
       while (transferPendingList.firstChild) transferPendingList.removeChild(transferPendingList.firstChild);
       var loadEl = document.createElement('div');
       loadEl.className = 'pg-device-note';
-      loadEl.textContent = secI18n.loading;
+      loadEl.innerHTML = ${safeJsonForScript(renderSkeleton('notes', 2))};
       transferPendingList.appendChild(loadEl);
 
       try {

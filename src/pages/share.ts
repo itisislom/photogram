@@ -1,3 +1,4 @@
+import { renderSkeleton } from './motion';
 import { escapeHtml, safeJsonForScript } from './layout';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
@@ -189,10 +190,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     if (!listEl) return;
     listEl.textContent = '';
     if (isLoadingList) {
-      var ld = document.createElement('div');
-      ld.className = 'share-sheet-empty';
-      ld.textContent = i18n.loading;
-      listEl.appendChild(ld);
+      listEl.innerHTML = ${safeJsonForScript(renderSkeleton('users', 7))};
       return;
     }
     if (!conversations.length) {
@@ -512,6 +510,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
       sheet.classList.remove('visible');
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -521,6 +520,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     } else {
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (fromSwipe !== true && panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -531,6 +531,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
         if (sheet && !sheet.classList.contains('visible')) {
           sheet.style.transition = '';
           sheet.style.opacity = '';
+          sheet.style.backgroundColor = '';
           if (panel) {
             panel.style.transition = '';
             panel.style.transform = '';
@@ -575,7 +576,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
   function moveSheetDrag(clientY) {
     if (!isDraggingSheet || !panel) return;
     var dy = clientY - sheetDragStartY;
-    if (dy < 0) dy = 0;
+    if (dy < 0) dy = window.pgRubber(dy);
     var now = performance.now();
     var dt = now - sheetLastTime;
     if (dt > 0) {
@@ -587,7 +588,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var panelHeight = panel.offsetHeight || 400;
     var progress = Math.min(1, dy / panelHeight);
-    sheet.style.opacity = String(1 - progress * 0.65);
+    window.pgSheetDim(sheet, progress);
   }
 
   function endSheetDrag() {
@@ -597,13 +598,14 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     var closeThreshold = Math.min(panelHeight * 0.28, 140);
     sheet.style.transition = '';
     if (sheetCurrentY > closeThreshold || (sheetCurrentY > 40 && sheetVelocityY > 0.55)) {
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.24s ease';
+      panel.style.transition = window.pgSheetOut(panelHeight - sheetCurrentY, sheetVelocityY);
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 100%, 0)';
       window.closeShareSheet(false, true);
     } else {
       sheet.style.opacity = '';
-      panel.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+      sheet.style.backgroundColor = '';
+      panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       panel.style.transform = 'translate3d(0, 0, 0)';
       sheetCurrentY = 0;
@@ -629,6 +631,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     sheetCurrentY = 0;
     sheet.style.transition = '';
     sheet.style.opacity = '';
+    sheet.style.backgroundColor = '';
     if (panel) {
       panel.style.transition = '';
       panel.style.transform = '';

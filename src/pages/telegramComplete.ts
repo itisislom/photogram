@@ -51,13 +51,14 @@ export function telegramCompletePage(
         <textarea id="bio" class="tg-bio-textarea" rows="3" maxlength="150" placeholder="${esc(t.auth.telegramBioLabel)}">${esc(pending.bio)}</textarea>
       </div>
       <div class="input-field">
-        <input type="text" id="password" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" minlength="8" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+        <input type="text" id="password" class="pw-masked" placeholder=" " required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
         <label for="password">${esc(t.auth.telegramPasswordLabel)}</label>
         <button type="button" class="password-toggle-btn" id="togglePasswordBtn" aria-label="${esc(t.auth.showPassword)}" title="${esc(t.auth.showPassword)}">
           ${EYE_OPEN_ICON}
           ${EYE_CLOSED_ICON}
         </button>
       </div>
+      <div class="pw-hint" id="passwordHint" aria-live="polite">${esc(t.auth.passwordHint)}</div>
       <label class="terms-checkbox-wrap" for="terms">
         <input type="checkbox" id="terms" name="terms" value="1">
         <span class="terms-checkbox-text">
@@ -203,6 +204,10 @@ export function telegramCompletePage(
     });
   }
 
+  window.bindPasswordHint(passwordInput, document.getElementById('passwordHint'), function() {
+    return usernameInput ? usernameInput.value : '';
+  });
+
   document.getElementById('form').addEventListener('submit', async function(e) {
     e.preventDefault();
     var err = document.getElementById('err');
@@ -229,11 +234,6 @@ export function telegramCompletePage(
       return;
     }
     var pwVal = passwordInput ? passwordInput.value : '';
-    if (pwVal.length < 8) {
-      err.textContent = ${safeJsonForScript(t.auth.errPasswordMin)};
-      err.classList.add('visible');
-      return;
-    }
 
     var bioEl = document.getElementById('bio');
     var bioVal = bioEl ? bioEl.value.trim().slice(0, 150) : '';
@@ -241,11 +241,18 @@ export function telegramCompletePage(
     btn.disabled = true;
     btn.textContent = ${safeJsonForScript(t.common.creating)};
     try {
+      var pwApi = await window.loadPhotogramPassword();
+      var pwProblem = pwApi.problem(pwVal, username);
+      if (pwProblem) {
+        throw { userMessage: pwProblem === 'weak' ? ${safeJsonForScript(t.auth.errPasswordWeak)} : ${safeJsonForScript(t.auth.errPasswordMin)} };
+      }
+      var credential = await pwApi.create(pwVal);
       var fd = new FormData();
       fd.append('username', username);
       fd.append('display_name', displayName);
       fd.append('bio', bioVal);
-      fd.append('password', pwVal);
+      fd.append('password', credential.password);
+      fd.append('password_kdf', credential.password_kdf);
       fd.append('terms', '1');
       var res = await fetch('/api/auth/telegram/complete', { method: 'POST', body: fd });
       var data = await res.json();
@@ -267,7 +274,7 @@ export function telegramCompletePage(
         err.classList.add('visible');
       }
     } catch (x) {
-      err.textContent = ${safeJsonForScript(t.common.networkError)};
+      err.textContent = (x && x.userMessage) || ${safeJsonForScript(t.common.networkError)};
       err.classList.add('visible');
     }
     btn.disabled = !termsCheckbox.checked;

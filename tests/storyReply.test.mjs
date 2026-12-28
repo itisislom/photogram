@@ -170,7 +170,9 @@ function makeBrowser(user) {
     __pgStoriesCurrentUserId: user.id,
     loadPhotogramE2ee: async () => ({ getClient: () => user.client }),
     showAppToast: (m) => b.toasts.push(m),
-    pgPostMusic: { play: () => b.music.push('play'), stop: () => b.music.push('stop'), hold: () => b.music.push('hold'), release: () => b.music.push('release') },
+    pgPostMusic: { play: () => b.music.push('play'), stop: () => b.music.push('stop'), hold: () => b.music.push('hold'), release: () => b.music.push('release'), isSoundOff: () => false },
+    pgFlingAway() {},
+    pgSpringBack() {},
   };
   win.window = win;
   vm.createContext(win);

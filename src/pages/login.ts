@@ -1,8 +1,8 @@
+import { LOGO_MARK } from '../assets';
 import { layout, esc, safeJsonForScript, trustedScriptOpen, EYE_OPEN_ICON, EYE_CLOSED_ICON } from './layout';
 import { Translations, ru, renderLangSwitcherHtml, getSitePreviewMeta } from '../languages';
 import { buildWebSiteJsonLd, getBrandHomeSeo, SeoPageOptions } from '../seo';
 
-const LOGO = `<svg viewBox="0 0 24 24" fill="white"><path d="M9.4 4L7.6 6H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-3.6L14.6 4H9.4zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/><circle cx="12" cy="12" r="3"/></svg>`;
 
 export function loginPage(
   t: Translations = ru,
@@ -33,7 +33,7 @@ export function loginPage(
   <div class="auth-card">
     ${backLinkHtml}
     <div class="auth-logo">
-      <div class="auth-logo-icon">${LOGO}</div>
+      <div class="auth-logo-icon">${LOGO_MARK}</div>
       <h1>Photogram</h1>
     </div>
     <div class="auth-error${initialError ? ' visible' : ''}" id="err">${esc(initialError)}</div>
@@ -132,11 +132,20 @@ document.getElementById('form').addEventListener('submit', async function(e) {
     var loginInput = document.getElementById('login');
     var pwVal = passwordInput ? passwordInput.value : '';
     var fd = new FormData();
-    fd.append('login', loginInput ? loginInput.value : '');
-    fd.append('password', pwVal);
+    var loginVal = (loginInput ? loginInput.value : '').trim().toLowerCase();
+    var pwApi = await window.loadPhotogramPassword();
+    var credential = await pwApi.forLogin(loginVal, pwVal);
+    fd.append('login', loginVal);
+    fd.append('password', credential.password);
     var res = await fetch('/api/auth/login', { method: 'POST', body: fd });
     var data = await res.json();
     if (res.ok) {
+      if (credential.legacy) {
+        try { await pwApi.upgrade(pwVal); } catch (upErr) {}
+      }
+      try {
+        if (pwApi.problem(pwVal, loginVal.split('@')[0])) sessionStorage.setItem('pgWeakPassword', '1');
+      } catch (wkErr) {}
       if (data && data.user_id && pwVal && window.loadPhotogramE2ee) {
         try {
           var e2Mod = await window.loadPhotogramE2ee();
@@ -156,7 +165,7 @@ document.getElementById('form').addEventListener('submit', async function(e) {
       err.classList.add('visible');
     }
   } catch (x) {
-    err.textContent = ${safeJsonForScript(t.common.networkError)};
+    err.textContent = (x && x.userMessage) || ${safeJsonForScript(t.common.networkError)};
     err.classList.add('visible');
   }
   btn.disabled = false;

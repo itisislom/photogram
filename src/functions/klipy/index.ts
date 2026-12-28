@@ -6,6 +6,7 @@ export interface KlipyGifItem {
   id: string;
   title: string;
   preview_url: string;
+  poster_url: string;
   url: string;
   width: number;
   height: number;
@@ -13,8 +14,9 @@ export interface KlipyGifItem {
 
 const KLIPY_API_BASE = 'https://api.klipy.com/api/v1';
 const KLIPY_ALLOWED_HOSTS = new Set(['static.klipy.com', 'static2.klipy.com', 'media.klipy.com']);
-const TRENDING_TTL_MS = 5 * 60 * 1000;
-const SEARCH_TTL_MS = 3 * 60 * 1000;
+const TRENDING_TTL_MS = 20 * 60 * 1000;
+const SEARCH_TTL_MS = 20 * 60 * 1000;
+const MAX_FULL_GIF_BYTES = 420 * 1024;
 const MAX_CACHE_ENTRIES = 120;
 const MAX_GIF_URL_LEN = 460;
 const GIF_COMMENT_PREFIX = '[gif:';
@@ -121,31 +123,57 @@ export function formatGifCommentContent(validUrl: string): string {
   return `${GIF_COMMENT_PREFIX}${validUrl}${GIF_COMMENT_SUFFIX}`;
 }
 
-function pickMediaVariant(
-  fileObj: Record<string, unknown> | null,
-  preferredSizes: string[],
-): { url: string; width: number; height: number } | null {
-  if (!fileObj) return null;
+interface MediaVariant {
+  url: string;
+  width: number;
+  height: number;
+  size: number;
+}
+
+function readMediaVariant(fileObj: Record<string, unknown>, size: string, format: string): MediaVariant | null {
+  const bucket = fileObj[size];
+  if (!bucket || typeof bucket !== 'object') return null;
+  const media = (bucket as Record<string, unknown>)[format];
+  if (!media || typeof media !== 'object') return null;
+  const m = media as Record<string, unknown>;
+  const url = normalizeKlipyMediaUrl(m.url);
+  if (!url) return null;
+  const w = Number(m.width);
+  const h = Number(m.height);
+  const bytes = Number(m.size);
+  return {
+    url,
+    width: Number.isFinite(w) && w > 0 ? Math.min(2000, Math.round(w)) : 240,
+    height: Number.isFinite(h) && h > 0 ? Math.min(2000, Math.round(h)) : 240,
+    size: Number.isFinite(bytes) && bytes > 0 ? bytes : 0,
+  };
+}
+
+function pickMediaVariant(fileObj: Record<string, unknown>, preferredSizes: string[], formats = ['webp', 'gif']): MediaVariant | null {
   for (const sz of preferredSizes) {
-    const bucket = fileObj[sz];
-    if (!bucket || typeof bucket !== 'object') continue;
-    const b = bucket as Record<string, unknown>;
-    for (const fmt of ['webp', 'gif']) {
-      const media = b[fmt];
-      if (!media || typeof media !== 'object') continue;
-      const m = media as Record<string, unknown>;
-      const url = normalizeKlipyMediaUrl(m.url);
-      if (!url) continue;
-      const w = Number(m.width);
-      const h = Number(m.height);
-      return {
-        url,
-        width: Number.isFinite(w) && w > 0 ? Math.min(2000, Math.round(w)) : 240,
-        height: Number.isFinite(h) && h > 0 ? Math.min(2000, Math.round(h)) : 240,
-      };
+    for (const fmt of formats) {
+      const variant = readMediaVariant(fileObj, sz, fmt);
+      if (variant) return variant;
     }
   }
   return null;
+}
+
+function pickFullVariant(fileObj: Record<string, unknown>): MediaVariant | null {
+  const md = readMediaVariant(fileObj, 'md', 'webp');
+  const hd = readMediaVariant(fileObj, 'hd', 'webp');
+  const large = md && hd && hd.size > 0 && hd.size < md.size ? hd : md || hd;
+  const small = readMediaVariant(fileObj, 'sm', 'webp');
+  if (large && small && large.size > MAX_FULL_GIF_BYTES && small.size > 0 && small.size < large.size) return small;
+  return large || pickMediaVariant(fileObj, ['md', 'sm', 'hd', 'xs']);
+}
+
+function withMediaHint(url: string, width: number, height: number, posterUrl: string): string {
+  const base = url.split('#')[0];
+  const dir = base.slice(0, base.lastIndexOf('/') + 1);
+  const posterName = posterUrl.startsWith(dir) ? posterUrl.slice(dir.length) : '';
+  const hint = `#${width}x${height}${/^[A-Za-z0-9_-]{1,80}\.jpe?g$/.test(posterName) ? `/${posterName}` : ''}`;
+  return base.length + hint.length <= MAX_GIF_URL_LEN ? base + hint : base;
 }
 
 function normalizeKlipyItem(raw: unknown): KlipyGifItem | null {
@@ -160,13 +188,15 @@ function normalizeKlipyItem(raw: unknown): KlipyGifItem | null {
   const fileObj = obj.file && typeof obj.file === 'object' ? (obj.file as Record<string, unknown>) : null;
   if (fileObj) {
     const preview = pickMediaVariant(fileObj, ['sm', 'xs', 'md', 'hd']);
-    const full = pickMediaVariant(fileObj, ['md', 'sm', 'hd', 'xs']);
+    const full = pickFullVariant(fileObj);
     if (!preview || !full) return null;
+    const poster = pickMediaVariant(fileObj, ['sm', 'md', 'xs', 'hd'], ['jpg'])?.url || '';
     return {
       id,
       title,
       preview_url: preview.url,
-      url: full.url,
+      poster_url: poster,
+      url: withMediaHint(full.url, full.width, full.height, poster),
       width: full.width,
       height: full.height,
     };
@@ -199,7 +229,8 @@ function normalizeKlipyItem(raw: unknown): KlipyGifItem | null {
       id,
       title,
       preview_url: preview.url,
-      url: full.url,
+      poster_url: '',
+      url: withMediaHint(full.url, full.width, full.height, ''),
       width: full.width,
       height: full.height,
     };
@@ -275,7 +306,7 @@ export async function handleKlipyTrending(request: Request, env: Env): Promise<R
     return jsonRes({ items: memHit.items, page, has_next: memHit.has_next }, 200, { 'Cache-Control': 'private, max-age=120' });
   }
 
-  const edgeKey = `https://media-cache.photogram.internal/klipy-trending/v1/${page}`;
+  const edgeKey = `https://media-cache.photogram.internal/klipy-trending/v2/${page}`;
   const edgeHit = await edgeJsonGet<{ items: KlipyGifItem[]; has_next: boolean }>(edgeKey);
   if (edgeHit && Array.isArray(edgeHit.items) && edgeHit.items.length > 0) {
     setBoundedCache(trendingCache, cacheKey, { ts: now, items: edgeHit.items, has_next: Boolean(edgeHit.has_next) }, MAX_CACHE_ENTRIES);
@@ -291,7 +322,7 @@ export async function handleKlipyTrending(request: Request, env: Env): Promise<R
   const parsed = extractKlipyPage(data);
   if (parsed.items.length > 0) {
     setBoundedCache(trendingCache, cacheKey, { ts: now, items: parsed.items, has_next: parsed.has_next }, MAX_CACHE_ENTRIES);
-    await edgeJsonSet(edgeKey, parsed, 300);
+    await edgeJsonSet(edgeKey, parsed, TRENDING_TTL_MS / 1000);
   }
 
   return jsonRes({ items: parsed.items, page, has_next: parsed.has_next }, 200, { 'Cache-Control': 'private, max-age=120' });
@@ -323,7 +354,7 @@ export async function handleKlipySearch(request: Request, env: Env): Promise<Res
     return jsonRes({ items: memHit.items, page, has_next: memHit.has_next }, 200, { 'Cache-Control': 'private, max-age=60' });
   }
 
-  const edgeKey = `https://media-cache.photogram.internal/klipy-search/v1/${encodeURIComponent(q.toLowerCase())}/${page}`;
+  const edgeKey = `https://media-cache.photogram.internal/klipy-search/v2/${encodeURIComponent(q.toLowerCase())}/${page}`;
   const edgeHit = await edgeJsonGet<{ items: KlipyGifItem[]; has_next: boolean }>(edgeKey);
   if (edgeHit && Array.isArray(edgeHit.items) && edgeHit.items.length > 0) {
     setBoundedCache(searchCache, cacheKey, { ts: now, items: edgeHit.items, has_next: Boolean(edgeHit.has_next) }, MAX_CACHE_ENTRIES);
@@ -339,7 +370,7 @@ export async function handleKlipySearch(request: Request, env: Env): Promise<Res
   const parsed = extractKlipyPage(data);
   if (parsed.items.length > 0) {
     setBoundedCache(searchCache, cacheKey, { ts: now, items: parsed.items, has_next: parsed.has_next }, MAX_CACHE_ENTRIES);
-    await edgeJsonSet(edgeKey, parsed, 180);
+    await edgeJsonSet(edgeKey, parsed, SEARCH_TTL_MS / 1000);
   }
 
   return jsonRes({ items: parsed.items, page, has_next: parsed.has_next }, 200, { 'Cache-Control': 'private, max-age=60' });

@@ -1,10 +1,11 @@
+import { renderSkeleton } from './motion';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { getClientDateFormat, getCompactCountUnits } from '../languages';
 import { esc, safeJsonForScript } from './layout';
 import { GIF_BUTTON_ICON } from './gifPicker';
 
-export const COMMENT_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
+export const COMMENT_ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
 
 export const MINI_COMMENT_ICON = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
 
@@ -31,7 +32,7 @@ export function renderCommentsSheetHtml(t: Translations = ru): string {
       </button>
     </div>
     <div class="comments-sheet-body" id="appCommentsSheetList">
-      <div class="comment-loading">${t.comments.loading}</div>
+      ${renderSkeleton('comments', 6)}
     </div>
     <div class="comments-reply-bar" id="appCommentsReplyBar" style="display:none;">
       <span class="comments-reply-bar-icon">${REPLY_ARROW_ICON}</span>
@@ -475,7 +476,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     var gifUrl = window.pgParseGifComment ? window.pgParseGifComment(c.content) : null;
     var bodyHtml = gifUrl
       ? '<div><a href="/u/' + encodeURIComponent(c.username) + '" class="comment-author-name">' + escapeHtmlClient(c.username) + badge + '</a></div>' +
-        '<div class="comment-gif-wrap"><img class="comment-gif-img" src="' + escapeHtmlClient(gifUrl) + '" alt="GIF" loading="lazy" decoding="async"></div>'
+        '<div class="comment-gif-wrap">' + window.pgGifHtml(gifUrl, 'comment-gif-img', { lazyPoster: true }) + '</div>'
       : '<div>' +
           '<a href="/u/' + encodeURIComponent(c.username) + '" class="comment-author-name">' + escapeHtmlClient(c.username) + badge + '</a>' +
           '<span class="comment-text">' + renderMentions(c.content) + '</span>' +
@@ -574,7 +575,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
 
   async function loadComments(postId) {
     if (!list) return;
-    list.innerHTML = '<div class="comment-loading">' + escapeHtmlClient(i18n.loading) + '</div>';
+    list.innerHTML = ${safeJsonForScript(renderSkeleton('comments', 6))};
 
     try {
       var res = await fetch('/api/posts/comments?post_id=' + encodeURIComponent(postId));
@@ -630,6 +631,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     sheetCurrentY = 0;
     sheet.style.transition = '';
     sheet.style.opacity = '';
+    sheet.style.backgroundColor = '';
     if (panel) {
       panel.style.transition = '';
       panel.style.transform = '';
@@ -679,6 +681,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       sheet.style.display = 'none';
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -695,6 +698,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     if (fromSwipe !== true) {
       sheet.style.transition = '';
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       if (panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -710,6 +714,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
         sheet.style.display = 'none';
         sheet.style.transition = '';
         sheet.style.opacity = '';
+        sheet.style.backgroundColor = '';
         if (panel) {
           panel.style.transition = '';
           panel.style.transform = '';
@@ -721,7 +726,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
         currentOptions = null;
       }
       sheetResetTimer = null;
-    }, fromSwipe === true ? 250 : 300);
+    }, 320);
   };
 
   function canDragSheet() {
@@ -748,7 +753,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
   function moveSheetDrag(clientY) {
     if (!isDraggingSheet || !panel) return;
     var dy = clientY - sheetDragStartY;
-    if (dy < 0) dy = 0;
+    if (dy < 0) dy = window.pgRubber(dy);
     var now = performance.now();
     var dt = now - sheetLastTime;
     if (dt > 0) {
@@ -760,7 +765,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
     var panelHeight = panel.offsetHeight || 400;
     var progress = Math.min(1, dy / panelHeight);
-    sheet.style.opacity = String(1 - progress * 0.65);
+    window.pgSheetDim(sheet, progress);
   }
 
   function endSheetDrag() {
@@ -770,7 +775,7 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     var closeThreshold = Math.min(panelHeight * 0.28, 140);
     if (sheetCurrentY > closeThreshold || (sheetCurrentY > 40 && sheetVelocityY > 0.55)) {
       sheet.style.transition = 'opacity 0.22s cubic-bezier(0.32, 0.72, 0, 1)';
-      panel.style.transition = 'transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease';
+      panel.style.transition = window.pgSheetOut(panelHeight - sheetCurrentY, sheetVelocityY);
       void panel.offsetHeight;
       sheet.style.opacity = '0';
       panel.style.transform = 'translate3d(0, 100%, 0)';
@@ -778,9 +783,10 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
       window.closeCommentsSheet(true);
     } else {
       sheet.style.transition = 'opacity 0.24s cubic-bezier(0.32, 0.72, 0, 1)';
-      panel.style.transition = 'transform 0.28s cubic-bezier(0.32, 0.72, 0, 1)';
+      panel.style.transition = window.pgSheetBack;
       void panel.offsetHeight;
       sheet.style.opacity = '';
+      sheet.style.backgroundColor = '';
       panel.style.transform = 'translate3d(0, 0, 0)';
       sheetCurrentY = 0;
       if (sheetResetTimer) clearTimeout(sheetResetTimer);

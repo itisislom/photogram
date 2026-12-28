@@ -3,6 +3,7 @@ import nodeCrypto from 'node:crypto';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/_worker.js';
+import '../dist/e2ee.js';
 
 if (typeof crypto.subtle.timingSafeEqual !== 'function') {
   crypto.subtle.timingSafeEqual = (a, b) => {
@@ -337,6 +338,13 @@ async function main() {
     { username: 'alex_smith', password: 'ALEX_SMITH' },
     { username: 'alex_smith', password: 'alex-smith' },
     { username: 'alex_smith', password: 'htims_xela' },
+    { username: 'weak_case_6', password: 'short9!xQ' },
+    { username: 'weak_case_7', password: '5839201746' },
+    { username: 'weak_case_8', password: 'йцукенгшщз' },
+    { username: 'weak_case_9', password: 'Пароль2026!' },
+    { username: 'weak_case_10', password: 'P@ssw0rd2026' },
+    { username: 'weak_case_11', password: 'abcdefghij' },
+    { username: 'alex_smith', password: 'alexsmith99!' },
   ];
   for (let i = 0; i < weakCases.length; i++) {
     const wc = weakCases[i];
@@ -347,7 +355,7 @@ async function main() {
     });
     assert.equal(r.status, 400, `Weak password "${wc.password}" for "${wc.username}" must be rejected with 400`);
     const body = await r.json();
-    assert.ok(body.error && body.error.includes('пароль'), 'Weak password error message must be returned');
+    assert.ok(body.error && body.error.toLowerCase().includes('пароль'), 'Weak password error message must be returned');
   }
   console.log('6. Weak passwords (common list, repeated chars, matching username) rejected with 400 PASSED');
 
@@ -429,6 +437,100 @@ async function main() {
   });
   assert.equal(subsequentLogin.status, 200, 'User created before session failure must be able to log in');
   console.log('8. Session creation failure returns 503 with login prompt while preserving created account PASSED');
+
+  const pw = globalThis.PhotogramE2EE.password;
+  for (const good of ['correct horse battery', 'зелёный трактор поёт', 'Tq7!vmZr2p', 'UltraSecretPlaintextPw!777']) {
+    assert.equal(pw.problem(good, 'some_user'), '', `"${good}" must be accepted`);
+  }
+  const kdfRow = (name) => sqlite.prepare('SELECT password_hash FROM users WHERE username = ?').get(name).password_hash;
+  const sent = [];
+  const callAs = (cookie, ip) => async (path, init = {}) => {
+    sent.push(String(init.body || ''));
+    return worker.fetch(
+      new Request(`https://photogramapp.com${path}`, {
+        method: init.method || 'GET',
+        headers: { Origin: 'https://photogramapp.com', 'cf-connecting-ip': ip, 'Accept-Language': 'ru', ...(init.headers || {}), ...(cookie ? { Cookie: cookie } : {}) },
+        body: init.body,
+      }),
+      env,
+    );
+  };
+  const post = (call, path, body) =>
+    call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+  const oldPw = 'quiet river lantern';
+  sqlite
+    .prepare("INSERT INTO users (username, email, password_hash, display_name) VALUES ('old_user', 'old@example.test', ?, 'Old')")
+    .run(await makeLegacyV1Hash(oldPw));
+  const anon = callAs('', '203.0.113.70');
+  const first = await pw.forLogin('old_user', oldPw, anon);
+  assert.deepEqual(first, { password: oldPw, legacy: true });
+  const firstLogin = await postLogin(env, { login: 'old_user', password: first.password, ip: '203.0.113.70' });
+  assert.equal(firstLogin.status, 200);
+  const oldCookie = extractSessionCookie(firstLogin);
+  const session = callAs(oldCookie, '203.0.113.70');
+  await assert.rejects(() => pw.upgrade('not my password', session), (e) => e.code === 'INVALID_PASSWORD');
+  const other = await pw.create('some other password');
+  const mismatch = await post(session, '/api/auth/upgrade-password', { password: oldPw, new_password: other.password, password_kdf: other.password_kdf });
+  assert.equal(mismatch.status, 400, 'An upgrade must not be usable to change the password');
+  await pw.upgrade(oldPw, session);
+  assert.match(kdfRow('old_user'), /^c1:6\.[\w-]{22}:v2:100000:/);
+  assert.equal((await post(session, '/api/auth/upgrade-password', { password: oldPw, new_password: other.password, password_kdf: other.password_kdf })).status, 409);
+
+  sent.length = 0;
+  for (const name of ['old_user', 'OLD@example.test']) {
+    const cred = await pw.forLogin(name, oldPw, anon);
+    assert.equal(cred.legacy, false);
+    assert.match(cred.password, /^pgk1\./);
+    assert.equal((await postLogin(env, { login: name, password: cred.password, ip: '203.0.113.71' })).status, 200);
+  }
+  const badCred = await pw.forLogin('old_user', 'wrong password here', anon);
+  assert.equal((await postLogin(env, { login: 'old_user', password: badCred.password, ip: '203.0.113.72' })).status, 401);
+  const stale = await postLogin(env, { login: 'old_user', password: oldPw, ip: '203.0.113.73' });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).code, 'CLIENT_OUTDATED');
+
+  const ghostA = await pw.forLogin('nobody_here', oldPw, anon);
+  const ghostB = await pw.forLogin('nobody_here', oldPw, anon);
+  assert.equal(ghostA.legacy, false, 'A mistyped login must not make the browser send the password');
+  assert.equal(ghostA.password, ghostB.password, 'Unknown logins must look the same every time');
+  assert.equal((await post(callAs('', '203.0.113.74'), '/api/auth/password-kdf', {})).status, 401);
+
+  sqlite.prepare("UPDATE sessions SET created_at = datetime('now', '-3 hours')").run();
+  const nextPw = 'amber window seven';
+  const next = await pw.create(nextPw);
+  const changed = await post(session, '/api/auth/change-password', {
+    current_password: await pw.forSession(oldPw, session),
+    new_password: next.password,
+    confirm_password: next.password,
+    password_kdf: next.password_kdf,
+  });
+  assert.equal(changed.status, 200);
+  const newSession = callAs(extractSessionCookie(changed), '203.0.113.75');
+  const oldAgain = await pw.forLogin('old_user', oldPw, anon);
+  assert.equal((await postLogin(env, { login: 'old_user', password: oldAgain.password, ip: '203.0.113.76' })).status, 401);
+  sqlite.prepare("UPDATE sessions SET created_at = datetime('now', '-3 hours')").run();
+  assert.equal((await post(newSession, '/api/auth/change-password', { current_password: next.password, new_password: other.password, confirm_password: other.password })).status, 400);
+
+  const fresh = await pw.create('seven green ladders');
+  const regBody = new FormData();
+  for (const [k, v] of Object.entries({ username: 'new_style', display_name: 'New', terms: '1', ...fresh })) regBody.append(k, v);
+  const regRes = await worker.fetch(
+    new Request('https://photogramapp.com/api/auth/register', { method: 'POST', headers: { Origin: 'https://photogramapp.com', 'cf-connecting-ip': '203.0.113.77' }, body: regBody }),
+    env,
+  );
+  assert.equal(regRes.status, 201);
+  const regCred = await pw.forLogin('new_style', 'seven green ladders', anon);
+  assert.equal(regCred.password, fresh.password);
+  assert.equal((await postLogin(env, { login: 'new_style', password: regCred.password, ip: '203.0.113.78' })).status, 200);
+
+  sqlite.prepare("UPDATE sessions SET created_at = datetime('now', '-3 hours')").run();
+  const deleted = await post(newSession, '/api/auth/delete-account', { password: await pw.forSession(nextPw, newSession) });
+  assert.equal(deleted.status, 200);
+  for (const secret of [oldPw, nextPw, 'seven green ladders', 'wrong password here']) {
+    assert.ok(!sent.some((b) => b.includes(secret)), 'After the upgrade no request may contain the password');
+  }
+  console.log('9. Password stays in the browser: one-time upgrade, login key, change, delete, unknown logins, outdated pages PASSED');
 
   console.log('\nALL AUTH REGISTER TESTS PASSED.');
 }

@@ -11,6 +11,7 @@ export interface Translations {
   name: string;
 
   common: {
+    originalBadge: string;
     appName: string;
     loading: string;
     saving: string;
@@ -73,6 +74,10 @@ export interface Translations {
     errDisplayNameRequired: string;
     errPasswordMin: string;
     errPasswordWeak: string;
+    passwordHint: string;
+    passwordStrong: string;
+    weakPasswordNotice: string;
+    errPageOutdated: string;
     errTermsRequired: string;
     errTooManyRegAttempts: (mins: number) => string;
     errUsernameTaken: string;
@@ -527,6 +532,7 @@ export interface Translations {
     deviceApproveBtn: string;
     deviceApprovingBtn: string;
     deviceApproveSuccess: string;
+    deviceErrUnverified: string;
     deviceRevokeBtn: string;
     deviceRevokeConfirm: string;
     deviceRevokeSuccess: string;
@@ -539,6 +545,13 @@ export interface Translations {
     deviceCheckStatusBtn: string;
     deviceStillPendingToast: string;
     deviceLostOldBtn: string;
+    accountUnlockBanner: string;
+    accountUnlockBtn: string;
+    accountUnlockTitle: string;
+    accountUnlockDesc: string;
+    accountUnlockSuccess: string;
+    accountUnlockLocked: string;
+    accountNewLoginToast: string;
     deviceRecoverTitle: string;
     deviceRecoverDesc: string;
     deviceRecoverWarning: string;
