@@ -129,9 +129,10 @@ Photogram/
 │   ├── moderation.test.mjs             # Workers AI moderation, ADMIN_PERMISSIONS, account deletion, exploremusic, exploretag, KLIPY GIF, cooldown & recommendations suite
 │   ├── telegramAuth.test.mjs           # Telegram Login, canonical redirects, link previews, media cache purge & Message Requests suite
 │   ├── errorReports.test.mjs           # Error collection: privacy, limits & Telegram alerts suite
+│   ├── localData.test.mjs              # Erasing local chats on sign-out, key objects, buffer wiping, file hash & clean logs suite
 │   ├── dbBackup.test.mjs               # Encrypted database backup & verified restore suite (PGlite)
 │   └── authRegister.test.mjs           # Atomic registration quotas, v2 PASSWORD_PEPPER, weak passwords, browser login key, DB & session failure suite
-├── tools/                              # Database backup & restore, list of recorded errors
+├── tools/                              # Worker build, database backup & restore, list of recorded errors
 ├── workers/
 │   └── realtime/
 │       ├── src/index.ts                # Durable Object UserHub (WebSocket Hibernation)

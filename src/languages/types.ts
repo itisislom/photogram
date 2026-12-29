@@ -118,6 +118,8 @@ export interface Translations {
     errDeleteAccountRateLimit: string;
     errNewDeviceCooldown: (mins: number) => string;
     orDivider: string;
+    telegramLoginBtn: string;
+    telegramLoginHint: string;
     telegramWelcomeTitle: string;
     telegramWelcomeSubtitle: string;
     telegramUsernameReady: string;

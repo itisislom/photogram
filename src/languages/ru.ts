@@ -120,6 +120,8 @@ export const ru: Translations = {
     errDeleteAccountRateLimit: 'Слишком много попыток. Попробуйте через 15 минут',
     errNewDeviceCooldown: (mins: number) => `Для защиты аккаунта это действие с нового устройства будет доступно через ${mins} мин.`,
     orDivider: 'или',
+    telegramLoginBtn: 'Войти через Telegram',
+    telegramLoginHint: 'Кнопка ниже загружается с telegram.org, поэтому она на отдельной странице, где не вводят пароль.',
     telegramWelcomeTitle: 'Добро пожаловать в Photogram',
     telegramWelcomeSubtitle: 'Проверьте данные профиля из Telegram и завершите регистрацию',
     telegramUsernameReady: 'Имя пользователя из Telegram свободно и подставлено автоматически',

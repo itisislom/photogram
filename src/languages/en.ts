@@ -115,6 +115,8 @@ export const en: Translations = {
     errDeleteAccountRateLimit: 'Too many attempts. Please try again in 15 minutes',
     errNewDeviceCooldown: (mins: number) => `For account security, this action from a new device will be available in ${mins} min.`,
     orDivider: 'or',
+    telegramLoginBtn: 'Continue with Telegram',
+    telegramLoginHint: 'The button below is loaded from telegram.org, so it has its own page where no password is typed.',
     telegramWelcomeTitle: 'Welcome to Photogram',
     telegramWelcomeSubtitle: 'Review your Telegram profile details to finish signing up',
     telegramUsernameReady: 'Your Telegram username is available and filled in automatically',

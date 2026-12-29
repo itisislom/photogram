@@ -45,7 +45,10 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261230-v114';
+declare const __E2EE_INTEGRITY__: string;
+
+export const APP_STYLE_VERSION = '20261230-v115';
+const E2EE_INTEGRITY = typeof __E2EE_INTEGRITY__ === 'string' ? __E2EE_INTEGRITY__ : '';
 
 let activeCspNonce = '';
 
@@ -1662,7 +1665,7 @@ window.openAvatarCropModal = async function(rawFile, opts) {
     applyTransform(true);
   }
 
-  function resetInteractionState() {
+  function stopInteraction() {
     clearWheelTimer();
     pinching = false;
     touchDragging = false;
@@ -1670,6 +1673,10 @@ window.openAvatarCropModal = async function(rawFile, opts) {
     backdropDownOutside = false;
     backdropMoved = false;
     circle.classList.remove('is-grabbing');
+  }
+
+  function resetInteractionState() {
+    stopInteraction();
     curScale = 1;
     curTx = 0;
     curTy = 0;
@@ -1679,11 +1686,10 @@ window.openAvatarCropModal = async function(rawFile, opts) {
   function closeAvatarZoomPreview(fromPop) {
     if (!isOpen && !overlay.classList.contains('visible')) return;
     isOpen = false;
-    resetInteractionState();
+    stopInteraction();
     overlay.classList.remove('visible');
     overlay.setAttribute('aria-hidden', 'true');
     document.body.style.overflow = '';
-    img.removeAttribute('src');
     if (!fromPop && window.__pgPopOverlay) {
       window.__pgPopOverlay('avatar-zoom');
     }
@@ -1705,6 +1711,13 @@ window.openAvatarCropModal = async function(rawFile, opts) {
       });
     }
   }
+
+  overlay.addEventListener('transitionend', function(e) {
+    if (isOpen || e.target !== overlay || e.propertyName !== 'opacity') return;
+    if (Number(getComputedStyle(overlay).opacity) > 0.01) return;
+    resetInteractionState();
+    img.removeAttribute('src');
+  });
 
   window.pgOpenAvatarZoomPreview = openAvatarZoomPreview;
   window.pgCloseAvatarZoomPreview = function() { closeAvatarZoomPreview(false); };
@@ -4397,45 +4410,92 @@ ${renderShareSheetScript(0, t)}
     }
     var uid = Number(userId || 0);
     if (!uid || uid <= 0) return;
-    try {
-      if (window.PhotogramE2EE && typeof window.PhotogramE2EE.wipeLocalData === 'function') {
-        await Promise.race([
-          window.PhotogramE2EE.wipeLocalData(uid).catch(function() {}),
-          new Promise(function(resolve) { setTimeout(resolve, 2000); })
-        ]);
+    if (window.PhotogramE2EE && typeof window.PhotogramE2EE.wipeLocalData === 'function') {
+      try {
+        await window.PhotogramE2EE.wipeLocalData(uid);
         return;
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
+    setPendingWipe(uid, true);
+    await Promise.race([
+      deleteAccountDatabase(uid),
+      new Promise(function(resolve) { setTimeout(resolve, 1500); })
+    ]);
+  };
+
+  function readPendingWipes() {
     try {
-      if (typeof indexedDB !== 'undefined' && typeof indexedDB.deleteDatabase === 'function') {
-        await new Promise(function(resolve) {
-          var req = indexedDB.deleteDatabase('pg_signal_e2ee_u_' + uid);
-          req.onsuccess = function() { resolve(); };
-          req.onerror = function() { resolve(); };
-          req.onblocked = function() { resolve(); };
-          setTimeout(resolve, 1500);
-        });
+      var ids = JSON.parse(localStorage.getItem('pg_e2ee_wipe') || '[]');
+      return Array.isArray(ids) ? ids.map(Number).filter(function(id) { return id > 0; }) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function setPendingWipe(uid, pending) {
+    var ids = readPendingWipes().filter(function(id) { return id !== uid; });
+    if (pending) ids.push(uid);
+    try {
+      if (ids.length) localStorage.setItem('pg_e2ee_wipe', JSON.stringify(ids));
+      else localStorage.removeItem('pg_e2ee_wipe');
+    } catch (e) {}
+  }
+
+  function deleteAccountDatabase(uid) {
+    return new Promise(function(resolve) {
+      try {
+        var req = indexedDB.deleteDatabase('pg_signal_e2ee_u_' + uid);
+        req.onsuccess = function() { setPendingWipe(uid, false); resolve(); };
+        req.onerror = function() { resolve(); };
+      } catch (e) {
+        resolve();
       }
+    });
+  }
+
+  readPendingWipes().forEach(deleteAccountDatabase);
+
+  window.clearSignedOutChats = async function(signedInIds) {
+    try {
+      if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return;
+      var left = (await indexedDB.databases()).some(function(db) {
+        var match = /^pg_signal_e2ee_u_(\\d+)$/.exec(db.name || '');
+        return match && signedInIds.indexOf(Number(match[1])) === -1;
+      });
+      if (left) await (await window.loadPhotogramE2ee()).clearSignedOutData(signedInIds);
     } catch (e) {}
   };
 
-  window.loadPhotogramE2ee = function() {
-    if (window.PhotogramE2EE) return Promise.resolve(window.PhotogramE2EE);
-    if (window.__pgE2eeLoadPromise) return window.__pgE2eeLoadPromise;
-    window.__pgE2eeLoadPromise = new Promise(function(resolve, reject) {
+  function addE2eeScript(attempt) {
+    return new Promise(function(resolve, reject) {
       var s = document.createElement('script');
-      s.src = '/e2ee.js?v=${APP_STYLE_VERSION}';
+      s.src = '/e2ee.js?v=${APP_STYLE_VERSION}' + (attempt ? '&r=' + Date.now() : '');
+      s.integrity = '${E2EE_INTEGRITY}';
       s.async = true;
       s.onload = function() {
         if (window.PhotogramE2EE) resolve(window.PhotogramE2EE);
         else reject(new Error('E2EE module unavailable'));
       };
       s.onerror = function() {
-        window.__pgE2eeLoadPromise = null;
-        reject(new Error('Failed to load E2EE module'));
+        s.remove();
+        if (attempt >= 2 || navigator.onLine === false) {
+          reject(new Error('Failed to load E2EE module'));
+          return;
+        }
+        setTimeout(function() { addE2eeScript(attempt + 1).then(resolve, reject); }, attempt ? 2500 : 800);
       };
       document.head.appendChild(s);
     });
+  }
+
+  window.loadPhotogramE2ee = function() {
+    if (window.PhotogramE2EE) return Promise.resolve(window.PhotogramE2EE);
+    if (!window.__pgE2eeLoadPromise) {
+      window.__pgE2eeLoadPromise = addE2eeScript(0).catch(function(err) {
+        window.__pgE2eeLoadPromise = null;
+        throw err;
+      });
+    }
     return window.__pgE2eeLoadPromise;
   };
 
@@ -6233,8 +6293,7 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
     var nextRoot = doc.getElementById('appPageRoot');
     if (!nextRoot) return null;
     nextRoot.querySelectorAll('script').forEach(function(sc) {
-      var isTgWidget = sc.hasAttribute('data-telegram-login') && sc.getAttribute('src') === 'https://telegram.org/js/telegram-widget.js?22' && !(sc.textContent || '').trim();
-      if (!isTgWidget) sc.remove();
+      sc.remove();
     });
     var nextScripts = doc.querySelectorAll('body > script#appPageScript[data-page-script="true"]');
     var nextScriptCode = '';
@@ -6536,8 +6595,7 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
     var nextRoot = doc.getElementById('appPageRoot');
     if (!nextRoot) return null;
     nextRoot.querySelectorAll('script').forEach(function(sc) {
-      var isTgWidget = sc.hasAttribute('data-telegram-login') && sc.getAttribute('src') === 'https://telegram.org/js/telegram-widget.js?22' && !(sc.textContent || '').trim();
-      if (!isTgWidget) sc.remove();
+      sc.remove();
     });
     var nextScripts = doc.querySelectorAll('body > script#appPageScript[data-page-script="true"]');
     var nextScriptCode = '';
@@ -6564,22 +6622,6 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
       document.documentElement.setAttribute('lang', langCode);
       document.title = doc.title || document.title;
       root.innerHTML = parsed.nextRoot.innerHTML;
-
-      root.querySelectorAll('script[data-telegram-login]').forEach(function(oldScript) {
-        if (oldScript.getAttribute('src') !== 'https://telegram.org/js/telegram-widget.js?22') {
-          oldScript.remove();
-          return;
-        }
-        var fresh = document.createElement('script');
-        fresh.async = true;
-        fresh.src = 'https://telegram.org/js/telegram-widget.js?22';
-        ['data-telegram-login', 'data-size', 'data-radius', 'data-auth-url', 'data-request-access', 'data-lang'].forEach(function(name) {
-          var val = oldScript.getAttribute(name);
-          if (val !== null) fresh.setAttribute(name, val);
-        });
-        if (activeNonce) fresh.setAttribute('nonce', activeNonce);
-        if (oldScript.parentNode) oldScript.parentNode.replaceChild(fresh, oldScript);
-      });
 
       ['appAlertCancelBtn', 'appAlertOkBtn', 'avatarCropTitle', 'avatarCropCancelBtn', 'avatarCropSaveBtn', 'appDeviceApproveTitle', 'laterAppDeviceApproveBtn'].forEach(function(id) {
         var curEl = document.getElementById(id);
@@ -6638,22 +6680,6 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
       document.documentElement.setAttribute('lang', langCode);
       document.title = doc.title || document.title;
       root.innerHTML = parsed.nextRoot.innerHTML;
-
-      root.querySelectorAll('script[data-telegram-login]').forEach(function(oldScript) {
-        if (oldScript.getAttribute('src') !== 'https://telegram.org/js/telegram-widget.js?22') {
-          oldScript.remove();
-          return;
-        }
-        var fresh = document.createElement('script');
-        fresh.async = true;
-        fresh.src = 'https://telegram.org/js/telegram-widget.js?22';
-        ['data-telegram-login', 'data-size', 'data-radius', 'data-auth-url', 'data-request-access', 'data-lang'].forEach(function(name) {
-          var val = oldScript.getAttribute(name);
-          if (val !== null) fresh.setAttribute(name, val);
-        });
-        if (activeNonce) fresh.setAttribute('nonce', activeNonce);
-        if (oldScript.parentNode) oldScript.parentNode.replaceChild(fresh, oldScript);
-      });
 
       Object.keys(savedFields).forEach(function(id) {
         var el = document.getElementById(id);

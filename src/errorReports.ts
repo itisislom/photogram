@@ -49,6 +49,12 @@ export function cleanErrorMessage(raw: unknown): string {
   return property ? `${cleaned} [${property[1]} ${property[2]}]` : cleaned;
 }
 
+export function describeError(err: unknown): { name: string; code: string; message: string } {
+  const rec = (err && typeof err === 'object' ? err : {}) as { name?: unknown; code?: unknown; message?: unknown };
+  const code = typeof rec.code === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(rec.code) ? rec.code : '';
+  return { name: cleanErrorName(rec.name), code, message: cleanErrorMessage(rec.message) };
+}
+
 export function cleanRoute(raw: unknown): string {
   const path = (typeof raw === 'string' ? raw : '').split(/[?#]/)[0];
   const parts = path.split('/').filter(Boolean);

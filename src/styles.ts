@@ -451,6 +451,23 @@ a {
   background: var(--border-color);
 }
 
+.auth-tg-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  text-decoration: none;
+}
+
+.auth-tg-hint {
+  margin: 0 0 16px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
+}
+
 .auth-tg-wrap {
   display: flex;
   justify-content: center;

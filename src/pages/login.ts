@@ -1,6 +1,7 @@
 import { LOGO_MARK } from '../assets';
-import { layout, esc, safeJsonForScript, trustedScriptOpen, EYE_OPEN_ICON, EYE_CLOSED_ICON } from './layout';
+import { layout, esc, safeJsonForScript, EYE_OPEN_ICON, EYE_CLOSED_ICON } from './layout';
 import { Translations, ru, renderLangSwitcherHtml, getSitePreviewMeta } from '../languages';
+import { telegramLoginButton } from './telegramLogin';
 import { buildWebSiteJsonLd, getBrandHomeSeo, SeoPageOptions } from '../seo';
 
 
@@ -8,11 +9,11 @@ export function loginPage(
   t: Translations = ru,
   theme?: string,
   addMode = false,
-  telegramBotUsername = '',
-  telegramAuthUrl = '',
+  telegramHref = '',
   initialError = '',
   backHref = '/accountlist',
   isHome = false,
+  signedInUserIds: number[] = [],
 ): string {
   const safeBackHref = backHref || '/accountlist';
   const returnQuery = safeBackHref !== '/accountlist' ? `&returnTo=${encodeURIComponent(safeBackHref)}` : '';
@@ -20,13 +21,6 @@ export function loginPage(
   const backLabel = safeBackHref === '/accountlist' ? t.auth.backToAccounts : t.post.back;
   const backLinkHtml = addMode
     ? `<a href="${esc(safeBackHref)}" class="auth-back-link" id="authBackLink"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg><span>${esc(backLabel)}</span></a>`
-    : '';
-  const tgLang = t.code === 'kz' ? 'kk' : t.code;
-  const telegramBlockHtml = telegramBotUsername && telegramAuthUrl
-    ? `<div class="auth-divider"><span>${esc(t.auth.orDivider)}</span></div>
-    <div class="auth-tg-wrap" id="telegramLoginWrap">
-      ${trustedScriptOpen(`async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="${esc(telegramBotUsername)}" data-size="large" data-radius="10" data-auth-url="${esc(telegramAuthUrl)}" data-request-access="write" data-lang="${esc(tgLang)}"`)}</script>
-    </div>`
     : '';
   const body = `
 <div class="auth-page">
@@ -52,7 +46,7 @@ export function loginPage(
       </div>
       <button type="submit" class="btn btn-primary" id="btn">${esc(t.auth.loginBtn)}</button>
     </form>
-    ${telegramBlockHtml}
+    ${telegramLoginButton(telegramHref, t)}
     <div class="auth-footer">
       ${esc(t.auth.noAccount)} <a href="${registerHref}">${esc(t.auth.registerBtn)}</a>
     </div>
@@ -63,6 +57,7 @@ export function loginPage(
 </div>`;
 
   const script = `
+if (window.clearSignedOutChats) window.clearSignedOutChats(${safeJsonForScript(signedInUserIds)});
 function syncLabels() {
   document.querySelectorAll('.input-field input').forEach(function(el) {
     var parent = el.closest('.input-field');

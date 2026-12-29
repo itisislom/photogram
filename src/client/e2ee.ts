@@ -484,6 +484,7 @@ interface MiniIdbRequest<T = unknown> {
 
 interface MiniIdbStore {
   get(key: string): MiniIdbRequest;
+  clear(): MiniIdbRequest;
   put(val: unknown, key: string): MiniIdbRequest;
   delete(key: string): MiniIdbRequest;
   openCursor?(): MiniIdbRequest<MiniIdbCursor | null>;
@@ -499,8 +500,9 @@ interface MiniIdbTransaction {
 interface MiniIdbDatabase {
   objectStoreNames: { contains(name: string): boolean };
   createObjectStore(name: string): void;
-  transaction(name: string, mode: string): MiniIdbTransaction;
+  transaction(name: string | string[], mode: string): MiniIdbTransaction;
   close?: () => void;
+  onversionchange?: (() => void) | null;
 }
 
 function bytesToBase64(buf: ArrayBuffer | Uint8Array): string {
@@ -515,6 +517,41 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes.buffer;
+}
+
+function wipeBytes(...buffers: Array<ArrayBuffer | Uint8Array | null | undefined>): void {
+  for (const buf of buffers) {
+    if (!buf || buf.byteLength === 0) continue;
+    (buf instanceof Uint8Array ? buf : new Uint8Array(buf)).fill(0);
+  }
+}
+
+async function encryptAndWipe(
+  params: { name: string; iv: Uint8Array; additionalData?: ArrayBuffer },
+  key: CryptoKey,
+  plain: ArrayBuffer | Uint8Array,
+): Promise<ArrayBuffer> {
+  try {
+    return (await crypto.subtle.encrypt(params, key, plain)) as ArrayBuffer;
+  } finally {
+    wipeBytes(plain);
+  }
+}
+
+function decodeAndWipe(plain: ArrayBuffer | Uint8Array): string {
+  try {
+    return new TextDecoder().decode(plain);
+  } finally {
+    wipeBytes(plain);
+  }
+}
+
+async function importRawAndWipe(raw: ArrayBuffer, algorithm: string | { name: string; length?: number }, usages: Array<'encrypt' | 'decrypt' | 'deriveKey'>): Promise<CryptoKey> {
+  try {
+    return await crypto.subtle.importKey('raw', raw, algorithm, false, usages);
+  } finally {
+    wipeBytes(raw);
+  }
 }
 
 function binaryStringToBase64(bin: string): string {
@@ -746,6 +783,15 @@ export async function parseRecoveryKey(input: string): Promise<Uint8Array> {
   return keyBytes;
 }
 
+async function recoveryKeyToB64(formatted: string): Promise<string> {
+  const bytes = await parseRecoveryKey(formatted);
+  try {
+    return bytesToBase64(bytes);
+  } finally {
+    wipeBytes(bytes);
+  }
+}
+
 async function sha256B64Bytes(bytes: Uint8Array): Promise<string> {
   const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   const digest = await crypto.subtle.digest('SHA-256', copy);
@@ -777,6 +823,7 @@ async function compressPayloadBytes(raw: Uint8Array): Promise<Uint8Array> {
       for (const p of parts) {
         out.set(p, off);
         off += p.byteLength;
+        wipeBytes(p);
       }
       return out;
     } catch {}
@@ -821,23 +868,33 @@ async function decompressPayloadBytes(framed: Uint8Array): Promise<Uint8Array> {
   for (const p of parts) {
     out.set(p, off);
     off += p.byteLength;
+    wipeBytes(p);
   }
   return out;
 }
 
+async function packAndWipe(raw: Uint8Array): Promise<Uint8Array> {
+  try {
+    return await compressPayloadBytes(raw);
+  } finally {
+    wipeBytes(raw);
+  }
+}
+
+async function unpackAndWipe(framed: ArrayBuffer): Promise<Uint8Array> {
+  const source = new Uint8Array(framed);
+  const raw = await decompressPayloadBytes(source);
+  if (raw.buffer !== source.buffer) wipeBytes(source);
+  return raw;
+}
+
 async function deriveBackupAesKey(
-  rawKeyBytes: Uint8Array,
+  rawKeyB64: string,
   saltB64: string,
   userId: number,
   epoch: number,
 ): Promise<CryptoKey> {
-  const ikm = await crypto.subtle.importKey(
-    'raw',
-    rawKeyBytes.buffer.slice(rawKeyBytes.byteOffset, rawKeyBytes.byteOffset + rawKeyBytes.byteLength) as ArrayBuffer,
-    'HKDF',
-    false,
-    ['deriveKey'],
-  );
+  const ikm = await importRawAndWipe(base64ToArrayBuffer(rawKeyB64), 'HKDF', ['deriveKey']);
   return crypto.subtle.deriveKey(
     {
       name: 'HKDF',
@@ -917,13 +974,7 @@ async function deriveHistoryWrapKey(
   saltB64: string,
   iterations: number,
 ): Promise<CryptoKey> {
-  const baseKey = await crypto.subtle.importKey(
-    'raw',
-    utf8ToArrayBuffer(password),
-    'PBKDF2',
-    false,
-    ['deriveKey'],
-  );
+  const baseKey = await importRawAndWipe(utf8ToArrayBuffer(password), 'PBKDF2', ['deriveKey']);
   return crypto.subtle.deriveKey(
     {
       name: 'PBKDF2',
@@ -958,11 +1009,7 @@ async function wrapAccountHistoryKey(
   const wrapKey = await deriveHistoryWrapKey(password, kdfSaltB64, iterations);
   const aad = utf8ToArrayBuffer(`pg-hkey-v1|${userId}|${version}`);
   const plainCopy = rawKeyBytes.buffer.slice(rawKeyBytes.byteOffset, rawKeyBytes.byteOffset + rawKeyBytes.byteLength) as ArrayBuffer;
-  const ct = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: aad },
-    wrapKey,
-    plainCopy,
-  );
+  const ct = await encryptAndWipe({ name: 'AES-GCM', iv, additionalData: aad }, wrapKey, plainCopy);
   return {
     wrapped_key_b64: bytesToBase64(ct),
     iv_b64: bytesToBase64(iv),
@@ -1005,13 +1052,13 @@ async function encryptHistoryCopyPayload(
   payload: DecryptedPayload,
 ): Promise<MessageHistoryCopyPayload> {
   const keyCopy = rawKeyBytes.buffer.slice(rawKeyBytes.byteOffset, rawKeyBytes.byteOffset + rawKeyBytes.byteLength) as ArrayBuffer;
-  const aesKey = await crypto.subtle.importKey('raw', keyCopy, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const aesKey = await importRawAndWipe(keyCopy, { name: 'AES-GCM', length: 256 }, ['encrypt']);
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
   const clean = sanitizeDecryptedPayload(payload, editVersion);
   const aad = utf8ToArrayBuffer(`pg-hmsg-v1|${userId}|${msgId}|${clean.editVersion || 0}`);
   const plain = utf8ToArrayBuffer(JSON.stringify(clean));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, plain);
+  const ct = await encryptAndWipe({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, plain);
   return {
     key_version: keyVersion,
     edit_version: clean.editVersion || 0,
@@ -1027,13 +1074,13 @@ async function decryptHistoryCopyPayload(
   copy: MessageHistoryCopyPayload,
 ): Promise<DecryptedPayload> {
   const keyCopy = rawKeyBytes.buffer.slice(rawKeyBytes.byteOffset, rawKeyBytes.byteOffset + rawKeyBytes.byteLength) as ArrayBuffer;
-  const aesKey = await crypto.subtle.importKey('raw', keyCopy, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const aesKey = await importRawAndWipe(keyCopy, { name: 'AES-GCM', length: 256 }, ['decrypt']);
   const iv = new Uint8Array(base64ToArrayBuffer(copy.iv_b64));
   const ct = base64ToArrayBuffer(copy.ciphertext_b64);
   const copyVer = Math.max(0, Number(copy.edit_version || 0));
   const aad = utf8ToArrayBuffer(`pg-hmsg-v1|${userId}|${msgId}|${copyVer}`);
   const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, ct);
-  const parsed = JSON.parse(new TextDecoder().decode(plainBuf)) as Partial<DecryptedPayload>;
+  const parsed = JSON.parse(decodeAndWipe(plainBuf)) as Partial<DecryptedPayload>;
   return sanitizeDecryptedPayload(parsed, copyVer);
 }
 
@@ -1061,6 +1108,7 @@ async function verifyEcdsaP256Local(spkiB64: string, message: string, sigB64: st
   }
 }
 
+const RECEIVE_TRANSFER_TTL_MS = 20 * 60 * 1000;
 const ACCOUNT_ENVELOPE_TYPE = 9;
 const ACCOUNT_SENDER_CACHE_MS = 30_000;
 
@@ -1073,8 +1121,12 @@ export function buildAccountKeyCertMsg(
   return `pg-acct-cert-v1|${userId}|${signPub}|${boxPub}|${signerDeviceId}`;
 }
 
+function importSigningKey(jwk: JsonWebKey): Promise<CryptoKey> {
+  return crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+}
+
 async function signEcdsaWithJwk(jwk: JsonWebKey, message: string): Promise<string> {
-  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const key = await importSigningKey(jwk);
   return bytesToBase64(
     await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, utf8ToArrayBuffer(message)),
   );
@@ -1086,7 +1138,7 @@ async function hkdfAesKey(
   info: string,
   usage: 'encrypt' | 'decrypt',
 ): Promise<CryptoKey> {
-  const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
+  const base = await importRawAndWipe(secret, 'HKDF', ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name: 'HKDF', hash: 'SHA-256', salt, info: utf8ToArrayBuffer(info) },
     base,
@@ -1128,7 +1180,7 @@ async function wrapAccountKeyPair(
     'encrypt',
   );
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt(
+  const ct = await encryptAndWipe(
     { name: 'AES-GCM', iv, additionalData: accountKeyAad(userId, pair.signPub, pair.boxPub) },
     key,
     utf8ToArrayBuffer(JSON.stringify({ sign: pair.signJwk, box: pair.boxJwk })),
@@ -1157,7 +1209,7 @@ async function unwrapAccountKeyPair(
       key,
       base64ToArrayBuffer(rec.wrapped_priv_b64),
     );
-    const parsed = JSON.parse(new TextDecoder().decode(plain)) as { sign?: JsonWebKey; box?: JsonWebKey };
+    const parsed = JSON.parse(decodeAndWipe(plain)) as { sign?: JsonWebKey; box?: JsonWebKey };
     if (!parsed.sign || !parsed.box) return null;
     return { signPub: rec.sign_pub, boxPub: rec.box_pub, signJwk: parsed.sign, boxJwk: parsed.box };
   } catch {
@@ -1187,7 +1239,7 @@ async function sealForAccount(opts: {
 }): Promise<string> {
   const boxRaw = base64ToArrayBuffer(opts.boxPub);
   const peer = await crypto.subtle.importKey('raw', boxRaw, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
-  const eph = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
+  const eph = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, [
     'deriveBits',
   ])) as CryptoKeyPair;
   const ephRaw = (await crypto.subtle.exportKey('raw', eph.publicKey)) as ArrayBuffer;
@@ -1209,7 +1261,7 @@ async function sealForAccount(opts: {
   const context = `pg-acct-env-v1|${opts.fromUserId}|${opts.fromDeviceId}|${opts.toUserId}`;
   const key = await hkdfAesKey(shared, concatKeyBuffers([ephRaw, boxRaw]), context, 'encrypt');
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt(
+  const ct = await encryptAndWipe(
     { name: 'AES-GCM', iv, additionalData: utf8ToArrayBuffer(context) },
     key,
     utf8ToArrayBuffer(JSON.stringify({ p: opts.payloadJson, s: signature })),
@@ -1251,7 +1303,7 @@ async function openForAccount(opts: {
       key,
       raw.slice(77),
     );
-    const parsed = JSON.parse(new TextDecoder().decode(plain)) as { p?: unknown; s?: unknown };
+    const parsed = JSON.parse(decodeAndWipe(plain)) as { p?: unknown; s?: unknown };
     if (typeof parsed.p !== 'string' || typeof parsed.s !== 'string') return null;
     const signedMsg = await accountEnvelopeSignedMsg(
       opts.fromUserId,
@@ -1421,7 +1473,9 @@ export function createMemoryBackend(): KeyValueBackend {
   };
 }
 
-function openIndexedDb(userId: number): Promise<MiniIdbDatabase> {
+const wipedUsers = new Set<number>();
+
+function openIndexedDb(userId: number, onClosed?: () => void): Promise<MiniIdbDatabase> {
   return new Promise((resolve, reject) => {
     const idbFactory = (
       globalThis as unknown as { indexedDB?: { open(n: string, v: number): MiniIdbRequest<MiniIdbDatabase> } }
@@ -1440,15 +1494,28 @@ function openIndexedDb(userId: number): Promise<MiniIdbDatabase> {
         }
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        onClosed?.();
+        db.close?.();
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
   });
 }
 
 function createIdbBackend(userId: number): KeyValueBackend {
   let dbPromise: Promise<MiniIdbDatabase> | null = null;
+  let closed = false;
   const getDb = () => {
-    if (!dbPromise) dbPromise = openIndexedDb(userId);
+    if (closed || wipedUsers.has(userId)) return Promise.reject(new Error('Local storage is closed'));
+    if (!dbPromise) {
+      dbPromise = openIndexedDb(userId, () => {
+        closed = true;
+      });
+    }
     return dbPromise;
   };
   return {
@@ -1520,6 +1587,7 @@ function createIdbBackend(userId: number): KeyValueBackend {
       });
     },
     async close(): Promise<void> {
+      closed = true;
       if (!dbPromise) return;
       try {
         const db = await dbPromise;
@@ -1537,8 +1605,16 @@ interface StoredKeyPair {
 
 interface StoredEcdsaKeyPair {
   pubSpki: string;
-  privJwk: JsonWebKey;
+  privKey?: CryptoKey;
+  privJwk?: JsonWebKey;
   bindingSig: string;
+}
+
+interface StoredReceiveTransfer {
+  ephPriv: CryptoKey;
+  ephPub: string;
+  deviceId: number;
+  ts: number;
 }
 
 interface StoredVerifiedRecord {
@@ -1592,8 +1668,43 @@ class SignalStore implements StorageType {
     return this.backend.get<StoredEcdsaKeyPair>('meta', 'deviceSigningKey');
   }
 
-  async setDeviceSigningKey(record: StoredEcdsaKeyPair): Promise<void> {
-    await this.backend.put('meta', 'deviceSigningKey', record);
+  async setDeviceSigningKey(
+    record: { pubSpki: string; bindingSig: string },
+    privJwk: JsonWebKey,
+  ): Promise<StoredEcdsaKeyPair> {
+    const base = { pubSpki: record.pubSpki, bindingSig: record.bindingSig };
+    const privKey = await importSigningKey(privJwk);
+    try {
+      await this.backend.put('meta', 'deviceSigningKey', { ...base, privKey });
+      const saved = await this.getDeviceSigningKey();
+      if (saved?.privKey) return saved;
+    } catch {}
+    await this.backend.put('meta', 'deviceSigningKey', { ...base, privJwk });
+    return { ...base, privKey, privJwk };
+  }
+
+  async getReceiveTransfers(): Promise<Record<string, StoredReceiveTransfer>> {
+    const raw = await this.backend.get<Record<string, StoredReceiveTransfer>>('meta', 'receiveTransfers');
+    const out: Record<string, StoredReceiveTransfer> = {};
+    for (const [id, rec] of Object.entries(raw || {})) {
+      if (rec && rec.ephPriv && Date.now() - Number(rec.ts || 0) <= RECEIVE_TRANSFER_TTL_MS) out[id] = rec;
+    }
+    return out;
+  }
+
+  async setReceiveTransfers(map: Record<string, StoredReceiveTransfer>): Promise<void> {
+    if (Object.keys(map).length === 0) {
+      await this.backend.del('meta', 'receiveTransfers');
+      return;
+    }
+    await this.backend.put('meta', 'receiveTransfers', map);
+  }
+
+  async copyKeysTo(target: KeyValueBackend): Promise<void> {
+    if (typeof this.backend.getAllEntries !== 'function') return;
+    for (const name of ['meta', 'identityKeys']) {
+      for (const [key, value] of await this.backend.getAllEntries(name)) await target.put(name, key, value);
+    }
   }
 
   async getNextPreKeyId(): Promise<number> {
@@ -1998,6 +2109,8 @@ export class E2eeClient {
   private historyKeyCache: StoredAccountHistoryKey | null | undefined = undefined;
   private pendingHistoryCopies = new Map<number, { payload: DecryptedPayload; editVersion: number }>();
   private historyCopyFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private historySyncedNotes = new Map<number, number>();
+  private historySyncedTimer: ReturnType<typeof setTimeout> | null = null;
   private historyBackfillDone = false;
   private historyBackfillRunning = false;
   private accountKeySyncPromise: Promise<{ ok: boolean; reason?: string }> | null = null;
@@ -2066,8 +2179,12 @@ export class E2eeClient {
     identityKp: KeyPairType,
   ): Promise<{ record: StoredEcdsaKeyPair; freshlyCreated: boolean }> {
     const existing = await this.store.getDeviceSigningKey();
-    if (existing && existing.pubSpki && existing.privJwk && existing.bindingSig) {
-      return { record: existing, freshlyCreated: false };
+    if (existing && existing.pubSpki && existing.bindingSig && (existing.privKey || existing.privJwk)) {
+      const record =
+        existing.privKey || !existing.privJwk
+          ? existing
+          : await this.store.setDeviceSigningKey(existing, existing.privJwk);
+      return { record, freshlyCreated: false };
     }
     const kp = (await crypto.subtle.generateKey(
       { name: 'ECDSA', namedCurve: 'P-256' },
@@ -2079,23 +2196,16 @@ export class E2eeClient {
     const pubSpki = bytesToBase64(spkiBuf);
     const bindMsg = `pg-bind-v1|${this.userId}|${deviceId}|${pubSpki}`;
     const bindingSig = await signSignalEd25519(identityKp.privKey, bindMsg);
-    const record: StoredEcdsaKeyPair = { pubSpki, privJwk, bindingSig };
-    await this.store.setDeviceSigningKey(record);
+    const record = await this.store.setDeviceSigningKey({ pubSpki, bindingSig }, privJwk);
     return { record, freshlyCreated: true };
   }
 
   private async signEcdsaP256(message: string): Promise<string> {
     const rec = await this.store.getDeviceSigningKey();
-    if (!rec || !rec.privJwk) {
+    const privKey = rec?.privKey || (rec?.privJwk ? await importSigningKey(rec.privJwk) : null);
+    if (!privKey) {
       throw new Error('Missing device signing key');
     }
-    const privKey = await crypto.subtle.importKey(
-      'jwk',
-      rec.privJwk,
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      false,
-      ['sign'],
-    );
     const sigBuf = await crypto.subtle.sign(
       { name: 'ECDSA', hash: 'SHA-256' },
       privKey,
@@ -2114,6 +2224,7 @@ export class E2eeClient {
   }
 
   private async doInitialize(): Promise<number> {
+    this.getBrowserLocalStorage()?.removeItem(`pg_e2ee_rx_xfer_${this.userId}`);
     let deviceId = await this.store.getDeviceId();
     let regId = await this.store.getLocalRegistrationId();
     let identityKp = await this.store.getIdentityKeyPair();
@@ -3445,6 +3556,7 @@ export class E2eeClient {
       sha256: bytesToBase64(hashBuf),
       mime: cleanMime,
     };
+    wipeBytes(rawKey);
     if (isVoice) {
       mediaMeta.kind = 'voice';
       const dur = Number(voiceDurationMs || 0);
@@ -3855,6 +3967,7 @@ export class E2eeClient {
           ver,
         );
         const rec: StoredAccountHistoryKey = { keyB64: bytesToBase64(rawBytes), version: ver };
+        wipeBytes(rawBytes);
         await this.store.setAccountHistoryKey(rec);
         this.historyKeyCache = rec;
         this.postSync({ type: 'history_key_ready', version: ver });
@@ -3869,7 +3982,9 @@ export class E2eeClient {
             crypto.getRandomValues(b);
             return b;
           })();
+      const newKeyB64 = bytesToBase64(rawKey);
       const wrapped = await wrapAccountHistoryKey(rawKey, pw, this.userId, 1, HISTORY_KEY_KDF_ITERATIONS);
+      wipeBytes(rawKey);
       const saveRes = await this.fetchImpl('/api/e2ee/history-key', {
         method: 'POST',
         credentials: 'same-origin',
@@ -3881,7 +3996,7 @@ export class E2eeClient {
         }),
       });
       if (saveRes.ok) {
-        const rec: StoredAccountHistoryKey = { keyB64: bytesToBase64(rawKey), version: 1 };
+        const rec: StoredAccountHistoryKey = { keyB64: newKeyB64, version: 1 };
         await this.store.setAccountHistoryKey(rec);
         this.historyKeyCache = rec;
         this.postSync({ type: 'history_key_ready', version: 1 });
@@ -3908,6 +4023,7 @@ export class E2eeClient {
             ver,
           );
           const rec: StoredAccountHistoryKey = { keyB64: bytesToBase64(rawBytes), version: ver };
+          wipeBytes(rawBytes);
           await this.store.setAccountHistoryKey(rec);
           this.historyKeyCache = rec;
           this.postSync({ type: 'history_key_ready', version: ver });
@@ -3940,6 +4056,7 @@ export class E2eeClient {
       const rawKey = new Uint8Array(base64ToArrayBuffer(localRec.keyB64));
       const ver = Math.max(1, Number(localRec.version || 1));
       const wrapped = await wrapAccountHistoryKey(rawKey, nextPw, this.userId, ver, HISTORY_KEY_KDF_ITERATIONS);
+      wipeBytes(rawKey);
       const saveRes = await this.fetchImpl('/api/e2ee/history-key', {
         method: 'POST',
         credentials: 'same-origin',
@@ -3967,8 +4084,8 @@ export class E2eeClient {
     if (!msgId || msgId <= 0) return null;
     const rec = await this.loadLocalHistoryKey();
     if (!rec || !rec.keyB64) return null;
+    const rawKey = new Uint8Array(base64ToArrayBuffer(rec.keyB64));
     try {
-      const rawKey = new Uint8Array(base64ToArrayBuffer(rec.keyB64));
       return await encryptHistoryCopyPayload(
         rawKey,
         this.userId,
@@ -3979,6 +4096,8 @@ export class E2eeClient {
       );
     } catch {
       return null;
+    } finally {
+      wipeBytes(rawKey);
     }
   }
 
@@ -4023,8 +4142,7 @@ export class E2eeClient {
     let totalSaved = 0;
     let totalSkipped = 0;
     let hadFailure = false;
-    const syncedMap = await this.store.getHistorySyncedMap();
-    let syncedDirty = false;
+    const synced = new Map<number, number>();
 
     for (let offset = 0; offset < entries.length; offset += HISTORY_COPY_BATCH_LIMIT) {
       const slice = entries.slice(offset, offset + HISTORY_COPY_BATCH_LIMIT);
@@ -4051,18 +4169,17 @@ export class E2eeClient {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ copies: batchPayload }),
         });
+        const data = (await res.json().catch(() => ({}))) as { saved?: number; skipped?: number; code?: string };
         if (res.ok) {
           batchOk = true;
-          const data = (await res.json()) as { saved?: number; skipped?: number };
           totalSaved += Number(data?.saved || 0);
           totalSkipped += Number(data?.skipped || 0);
-          for (const item of batchPayload) {
-            const cur = syncedMap[String(item.message_id)];
-            if (cur === undefined || cur < item.edit_version) {
-              syncedMap[String(item.message_id)] = item.edit_version;
-              syncedDirty = true;
-            }
-          }
+        } else if (data?.code === 'MESSAGES_GONE') {
+          batchOk = true;
+          totalSkipped += batchPayload.length;
+        }
+        if (batchOk) {
+          for (const item of batchPayload) synced.set(item.message_id, item.edit_version);
         }
       } catch {}
       if (!batchOk) {
@@ -4075,13 +4192,38 @@ export class E2eeClient {
       }
     }
 
-    if (syncedDirty) {
-      await this.store.setHistorySyncedMap(syncedMap);
-    }
+    wipeBytes(rawKey);
+    await this.saveHistorySynced(synced);
     if (hadFailure) {
       this.historyBackfillDone = false;
     }
     return { saved: totalSaved, skipped: totalSkipped };
+  }
+
+  private noteHistorySynced(msgId: number, editVersion: number): void {
+    this.historySyncedNotes.set(msgId, editVersion);
+    if (this.historySyncedTimer) return;
+    this.historySyncedTimer = setTimeout(() => {
+      this.historySyncedTimer = null;
+      const notes = this.historySyncedNotes;
+      this.historySyncedNotes = new Map();
+      void this.saveHistorySynced(notes).catch(() => {});
+    }, HISTORY_COPY_FLUSH_MS);
+  }
+
+  private async saveHistorySynced(entries: Map<number, number>): Promise<void> {
+    if (entries.size === 0) return;
+    await withCryptoLock(`pg_e2ee_u_${this.userId}:synced`, async () => {
+      const map = await this.store.getHistorySyncedMap();
+      let dirty = false;
+      entries.forEach((version, id) => {
+        const cur = map[String(id)];
+        if (cur !== undefined && cur >= version) return;
+        map[String(id)] = version;
+        dirty = true;
+      });
+      if (dirty) await this.store.setHistorySyncedMap(map);
+    });
   }
 
   async syncLocalHistoryToCloud(force: boolean = false): Promise<{ uploaded: number }> {
@@ -4143,15 +4285,18 @@ export class E2eeClient {
     if (!rec || !rec.keyB64) {
       return { ok: false };
     }
+    const rawKey = new Uint8Array(base64ToArrayBuffer(rec.keyB64));
     try {
-      const rawKey = new Uint8Array(base64ToArrayBuffer(rec.keyB64));
       const payload = await decryptHistoryCopyPayload(rawKey, this.userId, msgId, copy);
       this.memMsgCache.set(msgId, payload);
       await this.store.setCachedMessage(msgId, payload);
+      this.noteHistorySynced(msgId, payload.editVersion || 0);
       this.postSync({ type: 'msg_cached', msgId, payload });
       return { ok: true, payload };
     } catch {
       return { ok: false };
+    } finally {
+      wipeBytes(rawKey);
     }
   }
 
@@ -4540,13 +4685,7 @@ export class E2eeClient {
     if (!equalBuffers(digest, expectedDigest)) {
       throw new Error('Encrypted media integrity check failed');
     }
-    const aesKey = await crypto.subtle.importKey(
-      'raw',
-      base64ToArrayBuffer(mediaMeta.aesKey),
-      { name: 'AES-GCM' },
-      false,
-      ['decrypt'],
-    );
+    const aesKey = await importRawAndWipe(base64ToArrayBuffer(mediaMeta.aesKey), { name: 'AES-GCM' }, ['decrypt']);
     const iv = new Uint8Array(base64ToArrayBuffer(mediaMeta.iv));
     return crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, encU8);
   }
@@ -4826,13 +4965,26 @@ export class E2eeClient {
     });
   }
 
+  copyKeysTo(target: KeyValueBackend): Promise<void> {
+    return this.store.copyKeysTo(target);
+  }
+
+  async unregisterWith(keys: KeyValueBackend): Promise<boolean> {
+    const leaving = new E2eeClient(this.userId, keys, this.fetchImpl);
+    try {
+      return await leaving.unregisterDevice();
+    } finally {
+      await leaving.close();
+    }
+  }
+
   async unregisterDevice(): Promise<boolean> {
     try {
       const deviceId = await this.store.getDeviceId();
       if (!deviceId || deviceId <= 0) return false;
       const signingRec = await this.store.getDeviceSigningKey();
       const identityKp = await this.store.getIdentityKeyPair();
-      if (!signingRec || !signingRec.privJwk || !identityKp) return false;
+      if (!signingRec || !identityKp) return false;
 
       const timestamp = Date.now();
       const unregMsg = buildUnregisterDeviceMsg(this.userId, deviceId, timestamp);
@@ -5087,17 +5239,16 @@ export class E2eeClient {
     total_size_bytes: number;
     message_count: number;
   }> {
-    const keyBytes = await parseRecoveryKey(formattedKey);
-    const nextKeyB64 = bytesToBase64(keyBytes);
+    const nextKeyB64 = await recoveryKeyToB64(formattedKey);
     await this.ensureInitialized();
     const prevKeyB64 = (await this.store.getBackupRecoveryKeyRaw()) || null;
     const srv = await this.getBackupStatus();
     let forceFull = false;
-    if (srv.exists && !(await this.recoveryKeyOpensBackup(keyBytes, srv))) {
+    if (srv.exists && !(await this.recoveryKeyOpensBackup(nextKeyB64, srv))) {
       const prevOpens =
         prevKeyB64 !== null &&
         prevKeyB64 !== nextKeyB64 &&
-        (await this.recoveryKeyOpensBackup(new Uint8Array(base64ToArrayBuffer(prevKeyB64)), srv));
+        (await this.recoveryKeyOpensBackup(prevKeyB64, srv));
       if (!prevOpens) {
         throw Object.assign(new Error('Recovery key does not open the existing backup'), {
           code: 'WRONG_RECOVERY_KEY',
@@ -5126,7 +5277,7 @@ export class E2eeClient {
   }
 
   private async recoveryKeyOpensBackup(
-    rawKeyBytes: Uint8Array,
+    rawKeyB64: string,
     srv: {
       backup_epoch: number;
       kdf_salt: string;
@@ -5134,7 +5285,7 @@ export class E2eeClient {
     },
   ): Promise<boolean> {
     try {
-      await this.downloadAndDecryptBackupChunks(rawKeyBytes, srv.backup_epoch, srv.kdf_salt, srv.chunks.slice(0, 1));
+      await this.downloadAndDecryptBackupChunks(rawKeyB64, srv.backup_epoch, srv.kdf_salt, srv.chunks.slice(0, 1));
       return true;
     } catch (err: unknown) {
       if ((err as { code?: string } | null)?.code === 'WRONG_RECOVERY_KEY') return false;
@@ -5143,12 +5294,12 @@ export class E2eeClient {
   }
 
   private async downloadAndDecryptBackupChunks(
-    rawKeyBytes: Uint8Array,
+    rawKeyB64: string,
     epoch: number,
     kdfSalt: string,
     chunks: Array<{ chunk_seq: number; iv_b64: string; sha256_b64: string; size_bytes: number }>,
   ): Promise<{ messages: Array<{ id: number; payload: DecryptedPayload }>; tombstones: number[] }> {
-    const aesKey = await deriveBackupAesKey(rawKeyBytes, kdfSalt, this.userId, epoch);
+    const aesKey = await deriveBackupAesKey(rawKeyB64, kdfSalt, this.userId, epoch);
     const mergedMessages = new Map<number, DecryptedPayload>();
     const mergedTombstones = new Set<number>();
     let prevSha = 'GENESIS';
@@ -5190,14 +5341,14 @@ export class E2eeClient {
         });
       }
 
-      const rawJsonBytes = await decompressPayloadBytes(new Uint8Array(plainFramed));
+      const rawJsonBytes = await unpackAndWipe(plainFramed);
       let parsed: {
         v?: number;
         messages?: Array<{ id?: unknown; payload?: DecryptedPayload }>;
         tombstones?: unknown[];
       };
       try {
-        parsed = JSON.parse(new TextDecoder().decode(rawJsonBytes));
+        parsed = JSON.parse(decodeAndWipe(rawJsonBytes));
       } catch {
         throw Object.assign(new Error('Invalid backup chunk JSON'), { code: 'BACKUP_CORRUPTED' });
       }
@@ -5326,7 +5477,6 @@ export class E2eeClient {
       if (!rawKeyB64) {
         throw Object.assign(new Error('Recovery key not configured on this device'), { code: 'NO_RECOVERY_KEY' });
       }
-      const rawKeyBytes = new Uint8Array(base64ToArrayBuffer(rawKeyB64));
       const maxRaw = opts?.maxChunkRawBytes || DEFAULT_MAX_CHUNK_RAW_BYTES;
       let mergedRemote = false;
 
@@ -5340,7 +5490,7 @@ export class E2eeClient {
 
         if (srv.exists && (srv.backup_version > sync.version || srv.backup_epoch !== sync.epoch)) {
           const remoteHistory = await this.downloadAndDecryptBackupChunks(
-            rawKeyBytes,
+            rawKeyB64,
             srv.backup_epoch,
             srv.kdf_salt,
             srv.chunks,
@@ -5411,15 +5561,15 @@ export class E2eeClient {
         if (canAppendDelta) {
           const seq = srv.chunk_count;
           const prevSha = srv.chunks[seq - 1].sha256_b64;
-          const aesKey = await deriveBackupAesKey(rawKeyBytes, srv.kdf_salt, this.userId, srv.backup_epoch);
+          const aesKey = await deriveBackupAesKey(rawKeyB64, srv.kdf_salt, this.userId, srv.backup_epoch);
           const plainJson = new TextEncoder().encode(
             JSON.stringify({ v: 1, messages: dirtyMessages, tombstones: dirtyTombstones }),
           );
-          const compressed = await compressPayloadBytes(plainJson);
+          const compressed = await packAndWipe(plainJson);
           const iv = crypto.getRandomValues(new Uint8Array(12));
           const ivB64 = bytesToBase64(iv);
           const aad = utf8ToArrayBuffer(`pg-backup-chunk-v1|${this.userId}|${srv.backup_epoch}|${seq}|${prevSha}`);
-          const encBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, compressed);
+          const encBuf = await encryptAndWipe({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, compressed);
           const encBytes = new Uint8Array(encBuf);
           const shaB64 = await sha256B64Bytes(encBytes);
           const nextVer = srv.backup_version + 1;
@@ -5488,7 +5638,7 @@ export class E2eeClient {
 
         const targetEpoch = srv.backup_version > 0 ? srv.backup_epoch + 1 : Math.max(1, srv.backup_epoch);
         const kdfSalt = bytesToBase64(crypto.getRandomValues(new Uint8Array(32)));
-        const aesKey = await deriveBackupAesKey(rawKeyBytes, kdfSalt, this.userId, targetEpoch);
+        const aesKey = await deriveBackupAesKey(rawKeyB64, kdfSalt, this.userId, targetEpoch);
         const plainChunks = this.splitIntoPlaintextChunks(liveEntries, allTombstones, maxRaw);
 
         const stagedMeta: Array<{ chunk_seq: number; sha256_b64: string; size_bytes: number }> = [];
@@ -5500,11 +5650,11 @@ export class E2eeClient {
           const plainJson = new TextEncoder().encode(
             JSON.stringify({ v: 1, messages: pc.messages, tombstones: pc.tombstones }),
           );
-          const compressed = await compressPayloadBytes(plainJson);
+          const compressed = await packAndWipe(plainJson);
           const iv = crypto.getRandomValues(new Uint8Array(12));
           const ivB64 = bytesToBase64(iv);
           const aad = utf8ToArrayBuffer(`pg-backup-chunk-v1|${this.userId}|${targetEpoch}|${seq}|${prevSha}`);
-          const encBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, compressed);
+          const encBuf = await encryptAndWipe({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, compressed);
           const encBytes = new Uint8Array(encBuf);
           const shaB64 = await sha256B64Bytes(encBytes);
           const chunkMaxId = pc.messages.reduce((mx, m) => (m.id > mx ? m.id : mx), 0);
@@ -5620,7 +5770,7 @@ export class E2eeClient {
   }> {
     return withCryptoLock(`pg_e2ee_u_${this.userId}:backup`, async () => {
       await this.ensureInitialized();
-      const rawKeyBytes = await parseRecoveryKey(formattedRecoveryKey);
+      const rawKeyB64 = await recoveryKeyToB64(formattedRecoveryKey);
       const srv = await this.getBackupStatus();
       if (!srv.exists || srv.chunks.length === 0 || !srv.kdf_salt) {
         throw Object.assign(new Error('No backup found'), { code: 'NO_BACKUP_FOUND' });
@@ -5631,7 +5781,7 @@ export class E2eeClient {
       }
 
       const decrypted = await this.downloadAndDecryptBackupChunks(
-        rawKeyBytes,
+        rawKeyB64,
         srv.backup_epoch,
         srv.kdf_salt,
         srv.chunks,
@@ -5642,7 +5792,7 @@ export class E2eeClient {
         decrypted.tombstones,
       );
 
-      await this.store.setBackupRecoveryKeyRaw(bytesToBase64(rawKeyBytes));
+      await this.store.setBackupRecoveryKeyRaw(rawKeyB64);
       const versionsMap: Record<string, number> = {};
       for (const m of decrypted.messages) versionsMap[String(m.id)] = Number(m.payload.editVersion || 0);
       await this.store.setBackupSyncState({
@@ -5777,7 +5927,7 @@ export class E2eeClient {
       }
       const ephKp = (await crypto.subtle.generateKey(
         { name: 'ECDH', namedCurve: 'P-256' },
-        true,
+        false,
         ['deriveBits'],
       )) as CryptoKeyPair;
       const ephPubSpki = bytesToBase64((await crypto.subtle.exportKey('spki', ephKp.publicKey)) as ArrayBuffer);
@@ -5808,7 +5958,9 @@ export class E2eeClient {
         ephPub: ephPubSpki,
         deviceId: myDeviceId,
       });
-      await this.persistReceiveTransferSession(transferId, ephKp.privateKey, ephPubSpki, myDeviceId);
+      await this.updateReceiveTransfers((map) => {
+        map[transferId] = { ephPriv: ephKp.privateKey, ephPub: ephPubSpki, deviceId: myDeviceId, ts: Date.now() };
+      });
 
       const code6 = await computeTransferCode6(this.userId, transferId, myDeviceId, ephPubSpki);
       const qrPayload = `PGX1:${this.userId}:${myDeviceId}:${transferId}:${ephPubSpki}`;
@@ -5927,7 +6079,7 @@ export class E2eeClient {
 
       const senderEphKp = (await crypto.subtle.generateKey(
         { name: 'ECDH', namedCurve: 'P-256' },
-        true,
+        false,
         ['deriveBits'],
       )) as CryptoKeyPair;
       const senderEphPubSpki = bytesToBase64((await crypto.subtle.exportKey('spki', senderEphKp.publicKey)) as ArrayBuffer);
@@ -5945,7 +6097,7 @@ export class E2eeClient {
       );
 
       const bindingInfo = `pg-transfer-v1|${this.userId}|${req.transferId}|${req.requesterDeviceId}|${req.requesterEphPub}|${myDeviceId}|${senderEphPubSpki}`;
-      const ikm = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
+      const ikm = await importRawAndWipe(sharedBits, 'HKDF', ['deriveKey']);
       const xferAesKey = await crypto.subtle.deriveKey(
         {
           name: 'HKDF',
@@ -5984,10 +6136,10 @@ export class E2eeClient {
       }
 
       const plainBytes = new TextEncoder().encode(JSON.stringify(bundleObj));
-      const compressed = await compressPayloadBytes(plainBytes);
+      const compressed = await packAndWipe(plainBytes);
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const ivB64 = bytesToBase64(iv);
-      const encBuf = await crypto.subtle.encrypt(
+      const encBuf = await encryptAndWipe(
         { name: 'AES-GCM', iv, additionalData: utf8ToArrayBuffer(bindingInfo) },
         xferAesKey,
         compressed,
@@ -6090,7 +6242,7 @@ export class E2eeClient {
         256,
       );
       const bindingInfo = `pg-transfer-v1|${this.userId}|${transferId}|${myDeviceId}|${session.ephPub}|${senderDeviceId}|${senderEphPub}`;
-      const ikm = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
+      const ikm = await importRawAndWipe(sharedBits, 'HKDF', ['deriveKey']);
       const xferAesKey = await crypto.subtle.deriveKey(
         {
           name: 'HKDF',
@@ -6119,8 +6271,8 @@ export class E2eeClient {
         throw Object.assign(new Error('Transfer decryption failed'), { code: 'TRANSFER_CORRUPTED' });
       }
 
-      const rawJsonBytes = await decompressPayloadBytes(new Uint8Array(plainFramed));
-      const parsed = JSON.parse(new TextDecoder().decode(rawJsonBytes)) as {
+      const rawJsonBytes = await unpackAndWipe(plainFramed);
+      const parsed = JSON.parse(decodeAndWipe(rawJsonBytes)) as {
         messages?: Array<{ id: number; payload: DecryptedPayload }>;
         tombstones?: number[];
         recoveryKeyRawB64?: string;
@@ -6157,8 +6309,7 @@ export class E2eeClient {
         } catch {}
       }
 
-      this.activeReceiveTransfers.delete(transferId);
-      this.removePersistedReceiveTransferSession(transferId);
+      await this.dropReceiveTransfer(transferId);
 
       try {
         await this.fetchImpl('/api/e2ee/transfer/complete', {
@@ -6177,11 +6328,11 @@ export class E2eeClient {
     });
   }
 
-  private getBrowserLocalStorage(): { getItem(k: string): string | null; setItem(k: string, v: string): void } | null {
+  private getBrowserLocalStorage(): { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void } | null {
     if (typeof (globalThis as unknown as { document?: unknown }).document === 'undefined') return null;
     try {
       const w = globalThis as unknown as {
-        localStorage?: { getItem(k: string): string | null; setItem(k: string, v: string): void };
+        localStorage?: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
       };
       return w.localStorage || null;
     } catch {
@@ -6189,36 +6340,13 @@ export class E2eeClient {
     }
   }
 
-  private getReceiveTransferStorageKey(): string {
-    return `pg_e2ee_rx_xfer_${this.userId}`;
-  }
-
-  private async persistReceiveTransferSession(
-    transferId: string,
-    ephPriv: CryptoKey,
-    ephPub: string,
-    deviceId: number,
-  ): Promise<void> {
-    const ls = this.getBrowserLocalStorage();
-    if (!ls) return;
+  private async updateReceiveTransfers(change: (map: Record<string, StoredReceiveTransfer>) => void): Promise<void> {
     try {
-      const jwk = (await crypto.subtle.exportKey('jwk', ephPriv)) as JsonWebKey;
-      let mapObj: Record<string, { ephPrivJwk: JsonWebKey; ephPub: string; deviceId: number; ts: number }> = {};
-      try {
-        const raw = ls.getItem(this.getReceiveTransferStorageKey());
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === 'object') mapObj = parsed;
-        }
-      } catch {}
-      const now = Date.now();
-      for (const k of Object.keys(mapObj)) {
-        if (!mapObj[k] || now - Number(mapObj[k].ts || 0) > 20 * 60 * 1000) {
-          delete mapObj[k];
-        }
-      }
-      mapObj[transferId] = { ephPrivJwk: jwk, ephPub, deviceId, ts: now };
-      ls.setItem(this.getReceiveTransferStorageKey(), JSON.stringify(mapObj));
+      await withCryptoLock(`pg_e2ee_u_${this.userId}:xfer`, async () => {
+        const map = await this.store.getReceiveTransfers();
+        change(map);
+        await this.store.setReceiveTransfers(map);
+      });
     } catch {}
   }
 
@@ -6228,45 +6356,18 @@ export class E2eeClient {
   ): Promise<{ ephPriv: CryptoKey; ephPub: string; deviceId: number } | undefined> {
     const mem = this.activeReceiveTransfers.get(transferId);
     if (mem && mem.deviceId === myDeviceId) return mem;
-    const ls = this.getBrowserLocalStorage();
-    if (!ls) return mem;
-    try {
-      const raw = ls.getItem(this.getReceiveTransferStorageKey());
-      if (!raw) return mem;
-      const parsed = JSON.parse(raw) as Record<
-        string,
-        { ephPrivJwk?: JsonWebKey; ephPub?: string; deviceId?: number; ts?: number }
-      >;
-      const rec = parsed?.[transferId];
-      if (!rec || Number(rec.deviceId) !== myDeviceId || !rec.ephPrivJwk || !rec.ephPub) return undefined;
-      if (Date.now() - Number(rec.ts || 0) > 20 * 60 * 1000) return undefined;
-      const ephPriv = await crypto.subtle.importKey(
-        'jwk',
-        rec.ephPrivJwk,
-        { name: 'ECDH', namedCurve: 'P-256' },
-        true,
-        ['deriveBits'],
-      );
-      const restored = { ephPriv, ephPub: rec.ephPub, deviceId: myDeviceId };
-      this.activeReceiveTransfers.set(transferId, restored);
-      return restored;
-    } catch {
-      return undefined;
-    }
+    const rec = (await this.store.getReceiveTransfers())[transferId];
+    if (!rec || Number(rec.deviceId) !== myDeviceId || !rec.ephPub) return undefined;
+    const restored = { ephPriv: rec.ephPriv, ephPub: rec.ephPub, deviceId: myDeviceId };
+    this.activeReceiveTransfers.set(transferId, restored);
+    return restored;
   }
 
-  private removePersistedReceiveTransferSession(transferId: string): void {
-    const ls = this.getBrowserLocalStorage();
-    if (!ls) return;
-    try {
-      const raw = ls.getItem(this.getReceiveTransferStorageKey());
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed && typeof parsed === 'object' && transferId in parsed) {
-        delete parsed[transferId];
-        ls.setItem(this.getReceiveTransferStorageKey(), JSON.stringify(parsed));
-      }
-    } catch {}
+  private async dropReceiveTransfer(transferId: string): Promise<void> {
+    this.activeReceiveTransfers.delete(transferId);
+    await this.updateReceiveTransfers((map) => {
+      delete map[transferId];
+    });
   }
 
   private getRecentApprovedStorageKey(): string {
@@ -6418,8 +6519,7 @@ export class E2eeClient {
           }
           if (!mine) {
             this.autoReceiveTransferId = null;
-            this.activeReceiveTransfers.delete(transferId);
-      this.removePersistedReceiveTransferSession(transferId);
+            await this.dropReceiveTransfer(transferId);
             return;
           }
         } catch {}
@@ -6532,6 +6632,10 @@ export class E2eeClient {
       clearTimeout(this.historyCopyFlushTimer);
       this.historyCopyFlushTimer = null;
     }
+    if (this.historySyncedTimer) {
+      clearTimeout(this.historySyncedTimer);
+      this.historySyncedTimer = null;
+    }
     this.stopAutoReceivePoll();
     for (const t of this.autoFulfillTimers) {
       clearTimeout(t);
@@ -6565,43 +6669,119 @@ export function getE2eeClient(userId: number): E2eeClient {
   return c;
 }
 
+const DB_PREFIX = 'pg_signal_e2ee_u_';
+const PENDING_WIPE_KEY = 'pg_e2ee_wipe';
+
+interface MiniIdbFactory {
+  open(name: string, version: number): MiniIdbRequest<MiniIdbDatabase>;
+  deleteDatabase?(name: string): MiniIdbRequest;
+  databases?(): Promise<Array<{ name?: string }>>;
+}
+
+function getIdbFactory(): MiniIdbFactory | undefined {
+  return (globalThis as unknown as { indexedDB?: MiniIdbFactory }).indexedDB;
+}
+
+function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([
+    work.catch(() => undefined),
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms)),
+  ]);
+}
+
+function setWipePending(uid: number, pending: boolean): void {
+  try {
+    const ls = (globalThis as unknown as { localStorage?: Storage }).localStorage;
+    if (!ls) return;
+    const ids = new Set<number>(JSON.parse(ls.getItem(PENDING_WIPE_KEY) || '[]') as number[]);
+    if (pending) {
+      ids.add(uid);
+      ls.removeItem(`pg_e2ee_rx_xfer_${uid}`);
+      ls.removeItem(`pg_e2ee_recent_appr_${uid}`);
+    } else {
+      ids.delete(uid);
+    }
+    if (ids.size > 0) ls.setItem(PENDING_WIPE_KEY, JSON.stringify(Array.from(ids)));
+    else ls.removeItem(PENDING_WIPE_KEY);
+  } catch {}
+}
+
+function deleteLocalDatabase(uid: number): Promise<void> {
+  const factory = getIdbFactory();
+  if (!factory || typeof factory.deleteDatabase !== 'function') return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const req = factory.deleteDatabase!(`${DB_PREFIX}${uid}`);
+    req.onsuccess = () => {
+      setWipePending(uid, false);
+      resolve();
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function wipeLocalData(userId: number): Promise<void> {
   const uid = Number(userId || 0);
   if (!uid || uid <= 0) return;
   const existing = clientCache.get(uid);
-  if (existing) {
+  clientCache.delete(uid);
+  setWipePending(uid, true);
+  const keys = createMemoryBackend();
+  if (existing) await within(existing.copyKeysTo(keys), 500);
+  wipedUsers.add(uid);
+  if (existing) await within(existing.close(), 300);
+  await within(deleteLocalDatabase(uid), 1500);
+  if (existing) await within(existing.unregisterWith(keys), 2000);
+}
+
+export async function clearSignedOutData(signedInUserIds: number[]): Promise<number[]> {
+  const factory = getIdbFactory();
+  if (!factory || typeof factory.databases !== 'function') return [];
+  const keep = new Set((signedInUserIds || []).map(Number));
+  const cleared: number[] = [];
+  for (const { name } of await factory.databases()) {
+    if (!name || !name.startsWith(DB_PREFIX)) continue;
+    const uid = Number(name.slice(DB_PREFIX.length));
+    if (!Number.isInteger(uid) || uid <= 0 || keep.has(uid) || clientCache.has(uid)) continue;
     try {
-      await existing.unregisterDevice();
+      const db = await openIndexedDb(uid);
+      const done = await clearSyncedMessages(db);
+      db.close?.();
+      if (done) cleared.push(uid);
     } catch {}
-    try {
-      await existing.close();
-    } catch {}
-    clientCache.delete(uid);
   }
-  const idbFactory = (
-    globalThis as unknown as {
-      indexedDB?: {
-        deleteDatabase?: (name: string) => {
-          onsuccess?: (() => void) | null;
-          onerror?: (() => void) | null;
-          onblocked?: (() => void) | null;
-        };
+  return cleared;
+}
+
+function clearSyncedMessages(db: MiniIdbDatabase): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['meta', 'msgCache'], 'readwrite');
+    const meta = tx.objectStore('meta');
+    const cache = tx.objectStore('msgCache');
+    let cleared = false;
+    tx.oncomplete = () => resolve(cleared);
+    tx.onerror = () => reject(tx.error);
+    const keyReq = meta.get('accountHistoryKey') as MiniIdbRequest<StoredAccountHistoryKey | undefined>;
+    const mapReq = meta.get('historySyncedMap') as MiniIdbRequest<Record<string, number> | undefined>;
+    const goneReq = meta.get('deleted_msg_ids') as MiniIdbRequest<number[] | undefined>;
+    goneReq.onsuccess = () => {
+      if (!keyReq.result?.keyB64 || typeof cache.openCursor !== 'function') return;
+      const synced = mapReq.result || {};
+      const gone = new Set((goneReq.result || []).map(String));
+      const cursorReq = cache.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor) {
+          const id = String(cursor.key);
+          const version = Math.max(0, Number((cursor.value as DecryptedPayload | null)?.editVersion || 0));
+          if (gone.has(id) || Number(synced[id] ?? -1) >= version) cursor.continue();
+          return;
+        }
+        cache.clear();
+        for (const name of ['accountHistoryKey', 'accountKeyPair', 'accountKeySynced', 'receiveTransfers']) meta.delete(name);
+        cleared = true;
       };
-    }
-  ).indexedDB;
-  if (idbFactory && typeof idbFactory.deleteDatabase === 'function') {
-    await new Promise<void>((resolve) => {
-      try {
-        const req = idbFactory.deleteDatabase!(`pg_signal_e2ee_u_${uid}`);
-        req.onsuccess = () => resolve();
-        req.onerror = () => resolve();
-        req.onblocked = () => resolve();
-        setTimeout(resolve, 1500);
-      } catch {
-        resolve();
-      }
-    });
-  }
+    };
+  });
 }
 
 const globalObj = globalThis as unknown as { PhotogramE2EE?: unknown };
@@ -6609,6 +6789,7 @@ if (globalObj) {
   globalObj.PhotogramE2EE = {
     getClient: getE2eeClient,
     wipeLocalData,
+    clearSignedOutData,
     E2eeClient,
     computeDeviceVerificationCode,
     withCryptoLock,

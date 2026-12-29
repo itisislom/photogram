@@ -1,3 +1,4 @@
+import { cleanErrorMessage } from './errorReports';
 import { Env, User, SavedAccountItem } from './types';
 import { detectLanguage, getTranslations } from './languages';
 import { isBlockedUsername } from './blockedUsernames';
@@ -72,13 +73,13 @@ export function isUniqueConstraintError(err: unknown): boolean {
 
 function getSafeDbErrorMeta(err: unknown): { code: string; message: string } {
   if (!err || typeof err !== 'object') {
-    return { code: '', message: String(err || 'unknown').slice(0, 200) };
+    return { code: '', message: cleanErrorMessage(err) || 'unknown' };
   }
   const rec = err as { code?: unknown; errcode?: unknown; message?: unknown };
   const code = typeof rec.code === 'string'
     ? rec.code
     : (typeof rec.errcode === 'number' ? String(rec.errcode) : '');
-  const message = typeof rec.message === 'string' ? rec.message.slice(0, 200) : 'unknown';
+  const message = cleanErrorMessage(rec.message) || 'unknown';
   return { code, message };
 }
 

@@ -348,7 +348,7 @@ export async function handleUpsertHistoryCopies(request: Request, env: Env): Pro
   }
 
   if (allowedByMsgId.size === 0) {
-    return jsonError(t.common.authRequired, 403);
+    return jsonError(t.common.authRequired, 403, 'MESSAGES_GONE');
   }
 
   let saved = 0;

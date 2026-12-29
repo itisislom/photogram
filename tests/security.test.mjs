@@ -220,10 +220,10 @@ await check('a foreign Telegram link does not sign a visitor in', async () => {
   run("UPDATE users SET telegram_id = '777001' WHERE id = ?", mallory.id);
   const victim = await call('', tgLink(777001));
   assert.equal(sessionOf(victim), '', 'the visitor got a session of the attacker');
-  const page = await call('', '/login');
+  const page = await call('', '/auth/telegram/start');
   const state = /auth\/telegram\?state=([A-Za-z0-9_-]+)/.exec(await page.text())?.[1] || '';
   const cookie = (page.headers.getSetCookie().find((c) => c.startsWith('pg_tg_state=')) || '').split(';')[0];
-  assert.ok(state && cookie, 'the login page gives no state');
+  assert.ok(state && cookie, 'the Telegram page gives no state');
   const link = tgLink(777001, { state });
   assert.equal(sessionOf(await call('', link)), '', 'state without the cookie is accepted');
   const own = await call('', link, null, { headers: { Cookie: cookie } });

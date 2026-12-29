@@ -700,6 +700,9 @@ try {
   const dev3IdBefore = await aliceDev3.store.getIdentityKeyPair();
   const xferInit = await aliceDev3.startDeviceTransferReceive();
   assert.ok(xferInit.qrPayload.startsWith('PGX1:'));
+  const keptKey = (await aliceBackend3.get('meta', 'receiveTransfers'))[xferInit.transferId].ephPriv;
+  assert.strictEqual(keptKey.extractable, false, 'The one-time transfer key must not be exportable');
+  aliceDev3.activeReceiveTransfers.clear();
   assert.ok(xferInit.qrSize >= 21);
   assert.match(xferInit.code6, /^\d{3} \d{3}$/);
 
@@ -738,6 +741,7 @@ try {
 
   const recvOut = await aliceDev3.completeDeviceTransferReceive(xferInit.transferId);
   assert.ok(recvOut.restoredMessages >= 50);
+  assert.ok(!(await aliceBackend3.get('meta', 'receiveTransfers'))?.[xferInit.transferId], 'The one-time transfer key must be dropped after use');
   assert.strictEqual(recvOut.importedRecoveryKey, true);
   assert.ok(!(await aliceDev3.getCachedMessage(101)), 'Tombstone 101 must transfer cleanly');
   assert.strictEqual((await aliceDev3.getCachedMessage(106)).text, 'Edited v3 newest');

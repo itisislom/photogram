@@ -115,6 +115,8 @@ export const uz: Translations = {
     errDeleteAccountRateLimit: 'Juda ko‘p urinish. 15 daqiqadan keyin qayta urinib ko‘ring',
     errNewDeviceCooldown: (mins: number) => `Hisob xavfsizligi uchun yangi qurilmadan bu amal ${mins} daq. dan keyin mavjud bo‘ladi.`,
     orDivider: 'yoki',
+    telegramLoginBtn: 'Telegram orqali kirish',
+    telegramLoginHint: 'Quyidagi tugma telegram.org saytidan yuklanadi, shuning uchun u parol kiritilmaydigan alohida sahifada.',
     telegramWelcomeTitle: 'Photogramga xush kelibsiz',
     telegramWelcomeSubtitle: 'Ro‘yxatdan o‘tishni yakunlash uchun Telegram ma’lumotlarini tekshiring',
     telegramUsernameReady: 'Telegram foydalanuvchi nomingiz bo‘sh va avtomatik kiritildi',

@@ -32,8 +32,19 @@
   - Supports multi-chunk base backups (not capped to a single 2 MB chunk), incremental deltas with automatic compaction on every 10th delta chunk, atomic two-phase commit (`stage-chunk` -> `commit` -> post-commit R2 cleanup), concurrent multi-device `409 BACKUP_VERSION_CONFLICT` merge (preventing partial devices from overwriting full history), and `MEDIA_UNAVAILABLE` detection for expired/deleted R2 attachments. Every uploaded chunk has its own R2 object, so parallel or interrupted uploads never overwrite or block a committed backup; changing the Recovery Key re-encrypts the whole backup, and a key that does not open the existing backup is refused.
 - **Authenticated Direct Device Transfer & Zero-Click Approval Handoff**:
   - Transfers available encrypted message cache and Account History Key (never active Signal sessions, PreKeys, or Identity KeyPair) between approved devices using ephemeral ECDH P-256 + `HKDF-SHA-256` + `AES-256-GCM` authenticated with both devices' ECDSA P-256 keys, `transferId`, and 6-digit verification code.
-  - Approving a new device automatically triggers a zero-click encrypted history handoff scoped strictly to recently approved `device_id`s (persisted across reloads via `localStorage` ephemeral transfer session keys + deduplicated completion + `ensureHistorySyncOnApprovedDevice`), with instant in-place re-decryption of open chats/sidebar previews and automatic cloud `message_history_copies` backfill.
+  - Approving a new device automatically triggers a zero-click encrypted history handoff scoped strictly to recently approved `device_id`s (the one-time key survives a reload as a non-extractable `CryptoKey` in IndexedDB for up to 20 minutes + deduplicated completion + `ensureHistorySyncOnApprovedDevice`), with instant in-place re-decryption of open chats/sidebar previews and automatic cloud `message_history_copies` backfill.
   - Verifies device membership against signed `e2ee_device_lists`, checks the receiving device's signature over its one-time ECDH key before encrypting history for it, enforces single-use completion, and removes expired R2 transfer blobs (`cleanupExpiredTransfers`).
+
+## Data left in the browser
+
+- **Signing out** deletes the account's IndexedDB database first and tells the server afterwards, so a slow or lost connection cannot keep keys or messages in the browser. Other open tabs let go of the database. If the deletion is blocked, it is noted in `localStorage` (`pg_e2ee_wipe`) and finished on the next visit.
+- **Signed out from another device, or an expired login**: the next visit to the login page or the account list erases the decrypted messages, the `Account History Key` and the account key. This happens only when every message has a saved cloud copy; otherwise nothing is erased, so no message is lost. The password brings the chats back. The device keys and the backup Recovery Key stay.
+- **Key objects**: the device signing key and the one-time transfer key are non-extractable `CryptoKey` objects. Browsers that cannot store such objects fall back to the old form for the signing key. The Signal keys, the account key and the history key stay readable to the page because the library, password change and device transfer need them.
+- **Temporary buffers** with keys and plaintext are overwritten with zeros after use. JavaScript strings cannot be wiped.
+- **Telegram's script** loads only on `/auth/telegram/start`, a page without a password field. The other pages do not allow `telegram.org` in their Content Security Policy.
+- **`/e2ee.js` is checked by the browser** against a SHA-384 hash that `tools/build-worker.mjs` puts into the page. This catches a damaged or mismatched file, not a hosting provider that changes both the page and the file.
+
+`tests/localData.test.mjs` covers these rules.
 
 ## Known limits
 

@@ -8,6 +8,7 @@ import {
   verifyPassword,
   getSessionCreatedAtMs,
 } from './auth';
+import { describeError } from './errorReports';
 import { detectLanguage, getTranslations } from './languages';
 import { consumeRateLimitAtomic, parsePositiveId, readJsonWithLimit } from './security';
 import { getPublicAccountKey } from './accountKey';
@@ -397,7 +398,7 @@ async function linkDeviceSession(env: Env, request: Request, userId: number, dev
       ).bind(userId, deviceId, tokenHash),
     ]);
   } catch (err) {
-    console.error('[e2ee:device-session] link failed', err);
+    console.error('[e2ee:device-session] link failed', describeError(err));
   }
 }
 

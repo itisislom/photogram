@@ -487,6 +487,7 @@ export function accountListPage(
   });
 
   const script = `
+  if (window.clearSignedOutChats) window.clearSignedOutChats(${safeJsonForScript(accounts.map((a) => Number(a.id)))});
 (function() {
   var i18n = ${clientI18n};
   var isBusy = false;

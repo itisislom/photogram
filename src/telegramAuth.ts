@@ -1,3 +1,4 @@
+import { describeError } from './errorReports';
 import { Env } from './types';
 import { detectLanguage, getTranslations } from './languages';
 import { isBlockedUsername } from './blockedUsernames';
@@ -580,9 +581,7 @@ export async function handleTelegramComplete(request: Request, env: Env): Promis
     if (isUniqueConstraintError(err)) {
       return jsonResp({ error: t.auth.errUsernameTaken }, 409);
     }
-    console.error('[auth:telegram] db insert failed', {
-      message: err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200),
-    });
+    console.error('[auth:telegram] db insert failed', describeError(err));
     return jsonResp({ error: t.auth.errAccountCreate }, 500);
   }
 

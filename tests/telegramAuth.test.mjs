@@ -231,33 +231,40 @@ try {
   assert.equal(loginNoTg.status, 200);
   const loginNoTgHtml = await loginNoTg.text();
   const loginNoTgCsp = loginNoTg.headers.get('content-security-policy') || '';
-  assert.ok(!loginNoTgHtml.includes('id="telegramLoginWrap"') && !loginNoTgHtml.includes('data-telegram-login='), 'Widget must not render when unconfigured');
+  assert.ok(!loginNoTgHtml.includes('id="telegramLoginBtn"') && !loginNoTgHtml.includes('data-telegram-login='), 'Telegram must not be offered when unconfigured');
   assert.ok(!loginNoTgCsp.includes('telegram.org'), 'CSP must not include telegram.org when unconfigured');
   assertScriptsNonceAndSyntax(loginNoTgHtml, loginNoTgCsp, '/login (no tg)');
   console.log('2. Hidden widget & strict CSP when Telegram unconfigured PASSED');
 
   const envTg = makeEnv(true);
   for (const lang of ['ru', 'en', 'uz', 'kz']) {
-    for (const route of ['/login', '/register']) {
-      const res = await worker.fetch(
-        new Request(`https://photogramapp.com${route}`, { headers: { Cookie: `lang=${lang}` } }),
-        envTg,
-      );
+    const headers = { Cookie: `lang=${lang}` };
+    for (const route of ['/', '/login', '/register']) {
+      const res = await worker.fetch(new Request(`https://photogramapp.com${route}`, { headers }), envTg);
       assert.equal(res.status, 200);
       const html = await res.text();
       const csp = res.headers.get('content-security-policy') || '';
-      const expectedTgLang = lang === 'kz' ? 'kk' : lang;
-      assert.ok(html.includes('https://telegram.org/js/telegram-widget.js?22'), `${route} (${lang}) missing widget`);
-      assert.ok(html.includes(`data-telegram-login="${BOT_USERNAME}"`), `${route} (${lang}) missing bot username`);
-      assert.ok(/data-auth-url="https:\/\/photogramapp\.com\/auth\/telegram\?state=[a-f0-9]{32}"/.test(html), `${route} (${lang}) missing auth url`);
-      assert.ok(html.includes('data-request-access="write"'), `${route} (${lang}) missing write access`);
-      assert.ok(html.includes(`data-lang="${expectedTgLang}"`), `${route} (${lang}) missing data-lang="${expectedTgLang}"`);
-      assert.ok(html.includes('script[data-telegram-login]') && html.includes('var isTgWidget ='), `${route} (${lang}) missing soft-reload Telegram widget remount`);
-      assert.ok(csp.includes('https://telegram.org'), `${route} CSP missing telegram.org`);
-      assert.ok(csp.includes('https://oauth.telegram.org'), `${route} CSP missing oauth.telegram.org`);
+      assert.ok(html.includes('href="/auth/telegram/start"'), `${route} (${lang}) missing the Telegram button`);
+      assert.ok(!html.includes('telegram-widget.js'), `${route} (${lang}) must not load the Telegram script next to a password`);
+      assert.ok(!csp.includes('telegram.org'), `${route} CSP must not allow telegram.org`);
       assertScriptsNonceAndSyntax(html, csp, `${route} (${lang})`);
     }
+    const res = await worker.fetch(new Request('https://photogramapp.com/auth/telegram/start', { headers }), envTg);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    const csp = res.headers.get('content-security-policy') || '';
+    assert.ok(html.includes('https://telegram.org/js/telegram-widget.js?22'), `(${lang}) missing widget`);
+    assert.ok(!html.includes('id="password"'), `(${lang}) the Telegram page must have no password field`);
+    assert.ok(html.includes(`data-telegram-login="${BOT_USERNAME}"`), `(${lang}) missing bot username`);
+    assert.ok(/data-auth-url="https:\/\/photogramapp\.com\/auth\/telegram\?state=[a-f0-9]{32}"/.test(html), `(${lang}) missing auth url`);
+    assert.ok(html.includes('data-request-access="write"'), `(${lang}) missing write access`);
+    assert.ok(html.includes(`data-lang="${lang === 'kz' ? 'kk' : lang}"`), `(${lang}) wrong widget language`);
+    assert.ok(csp.includes('https://telegram.org') && csp.includes('https://oauth.telegram.org'), `(${lang}) CSP missing Telegram`);
+    assertScriptsNonceAndSyntax(html, csp, `/auth/telegram/start (${lang})`);
   }
+  const noBot = await worker.fetch(new Request('https://photogramapp.com/auth/telegram/start'), envNoTg);
+  assert.equal(noBot.status, 302);
+  assert.ok((noBot.headers.get('location') || '').endsWith('/login'));
   const termsRes = await worker.fetch(new Request('https://photogramapp.com/useraccept'), envTg);
   assert.ok(!(termsRes.headers.get('content-security-policy') || '').includes('telegram.org'), 'Non-auth pages must not relax CSP for Telegram');
   console.log('3. Widget rendering, CSP scoping, nonce & JS syntax across 4 languages PASSED');
@@ -598,7 +605,7 @@ try {
     assert.equal(addPageWhenTgLoggedIn.status, 200);
     const addHtml = await addPageWhenTgLoggedIn.text();
     assert.ok(
-      !addHtml.includes('id="telegramLoginWrap"') && !addHtml.includes('data-telegram-login='),
+      !addHtml.includes('id="telegramLoginBtn"') && !addHtml.includes('data-telegram-login='),
       `${addRoute} must hide Telegram widget when device already has a Telegram-linked account`,
     );
   }
@@ -645,10 +652,19 @@ try {
     assert.equal(addPageRegular.status, 200);
     const addRegularHtml = await addPageRegular.text();
     assert.ok(
-      /data-auth-url="https:\/\/photogramapp\.com\/auth\/telegram\/add\?state=[a-f0-9]{32}"/.test(addRegularHtml),
-      `${addRoute} must still show Telegram widget when device has no Telegram-linked account`,
+      addRegularHtml.includes('href="/auth/telegram/start?add=1&amp;returnTo=%2Faccountlist"'),
+      `${addRoute} must still offer Telegram when device has no Telegram-linked account`,
     );
   }
+  const openStart = async (cookie) => worker.fetch(
+    new Request('https://photogramapp.com/auth/telegram/start?add=1&returnTo=%2Faccountlist', { headers: { Cookie: cookie } }),
+    envTg,
+  );
+  assert.ok(
+    /data-auth-url="https:\/\/photogramapp\.com\/auth\/telegram\/add\?state=[a-f0-9]{32}"/.test(await (await openStart(regularSessionCookie)).text()),
+    'The Telegram page must add the account instead of replacing the current one',
+  );
+  assert.equal((await openStart(aliceSessionCookie)).status, 302, 'A device with a Telegram account must be sent back');
   console.log('10. Hide Telegram widget in add-account mode when device already has Telegram account PASSED');
 
   const addFromProfileRes = await worker.fetch(
@@ -1732,7 +1748,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261230-v114', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261230-v115', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1770,7 +1786,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261230-v114"')
+    feedMusicHtml.includes('data-app-v="20261230-v115"')
       && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
       && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")

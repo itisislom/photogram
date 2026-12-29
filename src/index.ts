@@ -1,4 +1,4 @@
-import { handleClientError, reportServerError } from './errorReports';
+import { describeError, handleClientError, reportServerError } from './errorReports';
 import {
   handleGetAccountKey,
   handleJoinWithAccountKey,
@@ -10,7 +10,7 @@ import { handleIosEmoji, isIosEmojiEnabled } from './functions/emoji';
 import { setIosEmojiEnabled } from './pages/emoji';
 import { Env, User } from './types';
 import { getStyles } from './styles';
-import { handleLogin, handleRegister, handleLogout, handleChangePassword, handlePasswordKdf, handleUpgradePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage } from './auth';
+import { handleLogin, handleRegister, handleLogout, handleChangePassword, handlePasswordKdf, handleUpgradePassword, handleSwitchAccount, handleRemoveAccount, handleDeleteAccount, getUserFromRequest, getSavedAccountsForPage, resolveDeviceSessions } from './auth';
 import { getProfileData, handleUpdateProfile, handleUploadAvatar, handleDeleteAvatar, getExploreData, handleSearchUsers, handleResolveMentions, handleToggleFollow, getFollowersList, getFollowingList } from './profile';
 import { handleCreatePost, handleUpdatePost, getEditablePostForUser, handleDeletePost, handleToggleLike, handleGetPost, handleGetPostLikes, handleGetCommentLikes, getFeedPosts, getPostsByMusicId, getPostsByHashtag, normalizeHashtag, handleGetComments, handleCreateComment, handleDeleteComment, handleToggleCommentLike, handleToggleCommentPin } from './posts';
 import { handleItunesChart, handleItunesSearch, handleItunesStream, handleItunesCover, lookupItunesTrackMeta, isValidItunesTrackId } from './functions/itunes';
@@ -18,6 +18,7 @@ import { handleKlipyTrending, handleKlipySearch } from './functions/klipy';
 import { loginPage } from './pages/login';
 import { registerPage } from './pages/register';
 import { telegramCompletePage } from './pages/telegramComplete';
+import { TELEGRAM_LOGIN_PATH, telegramLoginPage } from './pages/telegramLogin';
 import {
   getTelegramBotUsername,
   prepareTelegramLogin,
@@ -229,9 +230,7 @@ export default {
         false,
       );
     }
-    const allowTelegramWidget =
-      (url.pathname === '/' || url.pathname === '/login' || url.pathname === '/register') &&
-      Boolean(getTelegramBotUsername(activeEnv));
+    const allowTelegramWidget = url.pathname === TELEGRAM_LOGIN_PATH && Boolean(getTelegramBotUsername(activeEnv));
     try {
       let response = await handleRequest(request, activeEnv, url, ctx);
       if (response.status >= 500) {
@@ -251,7 +250,7 @@ export default {
       }
       return withSecurityHeaders(response, isMedia, url, allowTelegramWidget);
     } catch (err: any) {
-      console.error(err);
+      console.error('[server] request failed', describeError(err));
       inBackground(ctx, reportServerError(activeEnv, request, APP_STYLE_VERSION, err));
       return withSecurityHeaders(new Response('Internal Server Error', {
         status: 500,
@@ -497,8 +496,8 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
     if (pathname === '/' && method === 'GET') {
       const user = await getUserFromRequest(env, request);
       if (user) return redirect('/feed', request, setLangCookie);
-      const tg = prepareTelegramLogin(env, request, url, false);
-      return html(() => loginPage(t, userTheme, false, tg.bot, tg.authUrl, '', '/accountlist', true), setLangCookie, isHttps, 200, tg.stateCookie);
+      const signedIn = await getSignedInUserIds(env, request);
+      return html(() => loginPage(t, userTheme, false, telegramLoginHref(env), '', '/accountlist', true, signedIn), setLangCookie, isHttps);
     }
 
     if (pathname === '/') {
@@ -513,7 +512,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const isAdd = Boolean(user && addMode);
       const backHref = isAdd ? sanitizeAuthReturnTo(url.searchParams.get('returnTo'), request, url, '/accountlist') : '/accountlist';
       const hideTgInAddMode = isAdd && (await hasDeviceLinkedTelegramAccount(env, request));
-      const tg = hideTgInAddMode ? { bot: '', authUrl: '' } : prepareTelegramLogin(env, request, url, isAdd);
+      const tgHref = hideTgInAddMode ? '' : telegramLoginHref(env, isAdd ? backHref : '');
       const tgErrCode = (url.searchParams.get('tg_err') || '').trim();
       let initialError = '';
       if (tgErrCode === 'expired') initialError = t.auth.telegramSessionExpired;
@@ -521,7 +520,8 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       else if (tgErrCode === 'rate') initialError = t.auth.errTooManyIpAttempts(10);
       else if (tgErrCode === 'already_added') initialError = t.auth.telegramAlreadyLinked;
       else if (tgErrCode) initialError = t.auth.telegramAuthFailed;
-      return html(() => loginPage(t, userTheme, isAdd, tg.bot, tg.authUrl, initialError, backHref), setLangCookie, isHttps, 200, tg.stateCookie);
+      const signedIn = await getSignedInUserIds(env, request);
+      return html(() => loginPage(t, userTheme, isAdd, tgHref, initialError, backHref, false, signedIn), setLangCookie, isHttps);
     }
 
     if (pathname === '/register' && method === 'GET') {
@@ -531,8 +531,20 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const isAdd = Boolean(user && addMode);
       const backHref = isAdd ? sanitizeAuthReturnTo(url.searchParams.get('returnTo'), request, url, '/accountlist') : '/accountlist';
       const hideTgInAddMode = isAdd && (await hasDeviceLinkedTelegramAccount(env, request));
-      const tg = hideTgInAddMode ? { bot: '', authUrl: '' } : prepareTelegramLogin(env, request, url, isAdd);
-      return html(() => registerPage(t, userTheme, isAdd, tg.bot, tg.authUrl, backHref), setLangCookie, isHttps, 200, tg.stateCookie);
+      const tgHref = hideTgInAddMode ? '' : telegramLoginHref(env, isAdd ? backHref : '');
+      return html(() => registerPage(t, userTheme, isAdd, tgHref, backHref), setLangCookie, isHttps);
+    }
+
+    if (pathname === TELEGRAM_LOGIN_PATH && method === 'GET') {
+      const user = await getUserFromRequest(env, request);
+      const isAdd = Boolean(user && url.searchParams.get('add') === '1');
+      if (user && !isAdd) return redirect('/feed', request, setLangCookie);
+      const returnTo = isAdd ? sanitizeAuthReturnTo(url.searchParams.get('returnTo'), request, url, '/accountlist') : '';
+      const loginHref = isAdd ? `/login?add=1&returnTo=${encodeURIComponent(returnTo)}` : '/login';
+      const hidden = isAdd && (await hasDeviceLinkedTelegramAccount(env, request));
+      const tg = hidden ? { bot: '', authUrl: '' } : prepareTelegramLogin(env, request, url, isAdd);
+      if (!tg.bot) return redirect(loginHref, request, setLangCookie);
+      return html(() => telegramLoginPage(tg.bot, tg.authUrl, loginHref, t, userTheme), setLangCookie, isHttps, 200, tg.stateCookie);
     }
 
     if (pathname === '/auth/telegram' && method === 'GET') {
@@ -1715,6 +1727,16 @@ function generateCspNonce(): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin);
+}
+
+function telegramLoginHref(env: Env, addReturnTo = ''): string {
+  if (!getTelegramBotUsername(env)) return '';
+  return addReturnTo ? `${TELEGRAM_LOGIN_PATH}?add=1&returnTo=${encodeURIComponent(addReturnTo)}` : TELEGRAM_LOGIN_PATH;
+}
+
+async function getSignedInUserIds(env: Env, request: Request): Promise<number[]> {
+  const { entries } = await resolveDeviceSessions(env, request);
+  return entries.map((entry) => entry.user.id);
 }
 
 function withSecurityHeaders(response: Response, isMedia = false, url?: URL, allowTelegramWidget = false): Response {

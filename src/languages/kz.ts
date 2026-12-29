@@ -115,6 +115,8 @@ export const kz: Translations = {
     errDeleteAccountRateLimit: 'Тым көп әрекет. 15 минуттан кейін қайталап көріңіз',
     errNewDeviceCooldown: (mins: number) => `Аккаунтты қорғау үшін жаңа құрылғыдан бұл әрекет ${mins} мин. кейін қолжетімді болады.`,
     orDivider: 'немесе',
+    telegramLoginBtn: 'Telegram арқылы кіру',
+    telegramLoginHint: 'Төмендегі түйме telegram.org сайтынан жүктеледі, сондықтан ол құпиясөз енгізілмейтін бөлек бетте.',
     telegramWelcomeTitle: 'Photogram-ға қош келдіңіз',
     telegramWelcomeSubtitle: 'Тіркелуді аяқтау үшін Telegram деректерін тексеріңіз',
     telegramUsernameReady: 'Telegram пайдаланушы атыңыз бос және автоматты түрде енгізілді',
