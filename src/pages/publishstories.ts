@@ -92,7 +92,7 @@ export function publishStoriesPage(
       </div>
     </div>
   </div>
-  <input type="file" id="psFileInput" accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.avif" style="display:none;">
+  <input type="file" id="psFileInput" accept=".jpg,.jpeg,.jfif,.png,.webp,.gif,.heic,.heif,.avif,.bmp,.tif,.tiff,.jxl,.svg,.ico" style="display:none;">
   ${renderChooseMusicHtml(t)}
 </div>`;
 
@@ -923,7 +923,13 @@ ${renderChooseMusicScript(t)}
   if (fileInput) {
     fileInput.addEventListener('change', async function() {
       var f = this.files && this.files[0];
-      if (!f || !f.type || f.type.indexOf('image/') !== 0) return;
+      if (!f) return;
+      try {
+        f = await window.pgPrepareImage(f);
+      } catch (prepErr) {
+        if (window.showAppToast) window.showAppToast(${safeJsonForScript(t.messages.errInvalidImage)});
+        return;
+      }
       loadBlobIntoStage(f);
       await saveDraftAndThumb(f);
     });
@@ -1036,5 +1042,5 @@ ${renderChooseMusicScript(t)}
 })();
 `;
 
-  return layout(`${t.common.appName} — ${t.stories.publishTitle}`, body, script, t, theme);
+  return layout(`${t.common.appName} - ${t.stories.publishTitle}`, body, script, t, theme);
 }

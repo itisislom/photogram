@@ -1513,5 +1513,5 @@ ${renderCommentsSheetScript(t)}
 })();
 `;
 
-  return layout(`${t.common.appName} — ${t.nav.feed}`, body, script, t, theme);
+  return layout(`${t.common.appName} - ${t.nav.feed}`, body, script, t, theme);
 }

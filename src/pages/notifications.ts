@@ -367,5 +367,5 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 })();
 `;
 
-  return layout(`${t.common.appName} — ${t.notifications.title}`, body, script, t, theme);
+  return layout(`${t.common.appName} - ${t.notifications.title}`, body, script, t, theme);
 }

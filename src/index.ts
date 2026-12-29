@@ -470,6 +470,16 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       }
     }
 
+    if (/^\/imgdec-(heic|tiff|jxl)\.js$/.test(pathname) && method === 'GET' && env.ASSETS) {
+      const assetRes = await env.ASSETS.fetch(request);
+      if (assetRes && assetRes.ok) {
+        const headers = new Headers(assetRes.headers);
+        headers.set('Content-Type', 'application/javascript; charset=utf-8');
+        headers.set('Cache-Control', url.searchParams.get('v') === APP_STYLE_VERSION ? 'public, max-age=31536000, immutable' : 'no-cache, must-revalidate');
+        return new Response(assetRes.body, { status: assetRes.status, headers });
+      }
+    }
+
     if (pathname === '/offline') {
       return html(() => errorPage(t, userTheme), setLangCookie, isHttps);
     }
@@ -1715,6 +1725,8 @@ function withSecurityHeaders(response: Response, isMedia = false, url?: URL, all
 
   if (isMedia) {
     headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  } else if (url && url.pathname.startsWith('/imgdec-')) {
+    headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'");
   } else {
     const wsScheme = url && url.protocol === 'http:' ? 'ws:' : 'wss:';
     const wsOrigin = url ? ` ${wsScheme}//${url.host}` : '';

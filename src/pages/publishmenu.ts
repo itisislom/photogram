@@ -94,7 +94,7 @@ export function publishMenuPage(
       <div class="publishmenu-shutter-row">
         <div class="publishmenu-side-slot${storyMode ? ' publishmenu-story-gallery-slot' : ''}">
           ${storyMode ? `
-          <input type="file" id="pmStoryGalleryInput" accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.avif" style="display:none;">
+          <input type="file" id="pmStoryGalleryInput" accept=".jpg,.jpeg,.jfif,.png,.webp,.gif,.heic,.heif,.avif,.bmp,.tif,.tiff,.jxl,.svg,.ico" style="display:none;">
           <button type="button" class="publishmenu-gallery-btn" id="pmStoryGalleryBtn" aria-label="${esc(t.stories.openGallery)}" title="${esc(t.stories.openGallery)}">
             <img id="pmStoryGalleryThumb" class="publishmenu-gallery-thumb" alt="" style="display:none;">
             <span class="publishmenu-gallery-icon" id="pmStoryGalleryIcon">${GALLERY_MINI_ICON}</span>
@@ -975,7 +975,12 @@ export function publishMenuPage(
     storyGalleryInput.addEventListener('change', async function() {
       var file = this.files && this.files[0];
       if (!file) return;
-      if (!file.type || file.type.indexOf('image/') !== 0) return;
+      try {
+        file = await window.pgPrepareImage(file);
+      } catch (prepErr) {
+        if (window.showAppToast) window.showAppToast(${safeJsonForScript(t.messages.errInvalidImage)});
+        return;
+      }
       try {
         await saveStoryDraftAndThumb(file, 'gallery');
         stopStream();
@@ -1030,5 +1035,5 @@ export function publishMenuPage(
 })();
 `;
 
-  return layout(storyMode ? `${t.common.appName} — ${t.stories.publishTitle}` : `${t.common.appName} — PHOTOGRAM MENU`, body, script, t, theme);
+  return layout(storyMode ? `${t.common.appName} - ${t.stories.publishTitle}` : `${t.common.appName} - PHOTOGRAM MENU`, body, script, t, theme);
 }

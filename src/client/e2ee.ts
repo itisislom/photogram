@@ -29,7 +29,7 @@ const MAX_VOICE_DURATION_MS = 120_000;
 const MAX_WAVEFORM_BARS = 40;
 const MAX_REPLY_NAME_LEN = 40;
 const MAX_REPLY_PREVIEW_LEN = 120;
-const ALLOWED_MEDIA_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_MEDIA_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const ALLOWED_VOICE_MIMES = new Set([
   'audio/webm',
   'audio/webm;codecs=opus',

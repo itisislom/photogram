@@ -60,7 +60,7 @@ export function errorPage(t: Translations = ru, theme?: string): string {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="${statusBarStyle}">
-<title>${esc(t.error.offlineTitle)} — Photogram</title>
+<title>${esc(t.error.offlineTitle)} - Photogram</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png">
 <link rel="apple-touch-icon" href="/icon.jpg">
@@ -315,7 +315,7 @@ body {
       if (titleEl) titleEl.textContent = data.title;
       if (descEl) descEl.textContent = data.desc;
       if (reloadEl) reloadEl.textContent = data.reload;
-      document.title = data.title + ' — Photogram';
+      document.title = data.title + ' - Photogram';
       document.documentElement.lang = safeCode;
 
       document.querySelectorAll('.offline-lang-btn').forEach(function(btn) {

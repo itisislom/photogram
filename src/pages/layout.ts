@@ -45,7 +45,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261229-v110';
+export const APP_STYLE_VERSION = '20261229-v111';
 
 let activeCspNonce = '';
 
@@ -1134,7 +1134,14 @@ window.pgBindCarousel = function(wrap, opts) {
     }
   };
 };
-window.openAvatarCropModal = function(file, opts) {
+window.openAvatarCropModal = async function(rawFile, opts) {
+  var file = null;
+  try {
+    file = rawFile ? await window.pgPrepareImage(rawFile) : null;
+  } catch (prepErr) {
+    if (window.showAppAlert) window.showAppAlert({ message: ${safeJsonForScript(t.messages.errInvalidImage)} });
+    return;
+  }
   opts = opts || {};
   var modal = document.getElementById('avatarCropModal');
   var vp = document.getElementById('avatarCropViewport');
@@ -1145,12 +1152,6 @@ window.openAvatarCropModal = function(file, opts) {
   var cancelBtn = document.getElementById('avatarCropCancelBtn');
   var saveBtn = document.getElementById('avatarCropSaveBtn');
   if (!modal || !vp || !imgEl || !file) return;
-
-  var mime = String(file.type || '').toLowerCase();
-  if (mime && mime.indexOf('image/') !== 0) {
-    if (window.showAppAlert) window.showAppAlert({ message: ${safeJsonForScript(t.messages.errInvalidImage)} });
-    return;
-  }
 
   var state = modal.__pgAvatarState || (modal.__pgAvatarState = {});
   if (typeof state.cleanup === 'function') {
@@ -4381,6 +4382,113 @@ ${renderShareSheetScript(0, t)}
       document.head.appendChild(s);
     });
     return window.__pgE2eeLoadPromise;
+  };
+
+  function sniffImageKind(head, type) {
+    function text(from, to) {
+      var out = '';
+      for (var i = from; i < to && i < head.length; i++) out += String.fromCharCode(head[i]);
+      return out;
+    }
+    if (head[0] === 0xff && head[1] === 0xd8) return 'jpeg';
+    if (head[0] === 0x89 && text(1, 4) === 'PNG') return 'png';
+    if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'webp';
+    if (text(0, 4) === 'GIF8') return 'gif';
+    if ((head[0] === 0xff && head[1] === 0x0a) || text(4, 8) === 'JXL ') return 'jxl';
+    if (text(4, 8) === 'ftyp') return text(8, 32).indexOf('avif') !== -1 ? 'avif' : 'heic';
+    if (text(0, 4) === 'II*' + String.fromCharCode(0) || text(0, 4) === 'MM' + String.fromCharCode(0) + '*') return 'tiff';
+    if (type === 'image/svg+xml' || /^[^<]{0,3}<(\\?xml|svg|!--|!doctype svg)/i.test(text(0, 32))) return 'svg';
+    return 'other';
+  }
+
+  function openNativeImage(blob) {
+    return new Promise(function(resolve, reject) {
+      var url = URL.createObjectURL(blob);
+      var img = new Image();
+      function done() { setTimeout(function() { URL.revokeObjectURL(url); }, 30000); }
+      img.onload = function() { done(); resolve(img); };
+      img.onerror = function() { done(); reject(new Error('unsupported')); };
+      img.src = url;
+    });
+  }
+
+  async function decodeInWorker(kind, file) {
+    var input = await file.arrayBuffer();
+    var worker = new Worker('/imgdec-' + kind + '.js?v=${APP_STYLE_VERSION}');
+    try {
+      var decoded = await new Promise(function(resolve, reject) {
+        var timer = setTimeout(function() { reject(new Error('timeout')); }, 60000);
+        worker.onmessage = function(e) {
+          clearTimeout(timer);
+          if (e.data && e.data.buffer) resolve(e.data);
+          else reject(new Error('unsupported'));
+        };
+        worker.onerror = function() { clearTimeout(timer); reject(new Error('unsupported')); };
+        worker.postMessage(input, [input]);
+      });
+      var canvas = document.createElement('canvas');
+      canvas.width = decoded.width;
+      canvas.height = decoded.height;
+      canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(decoded.buffer), decoded.width, decoded.height), 0, 0);
+      canvas.pgOrientation = decoded.orientation;
+      return canvas;
+    } finally {
+      worker.terminate();
+    }
+  }
+
+  async function encodePreparedImage(source, isVector, maxBytes) {
+    var w = source.naturalWidth || source.width || 1024;
+    var h = source.naturalHeight || source.height || 1024;
+    var turn = { 3: 180, 6: 90, 8: 270 }[source.pgOrientation] || 0;
+    var side = Math.max(w, h);
+    var scale = isVector ? 2048 / side : Math.min(1, 4096 / side);
+    for (var step = 0; step < 6; step++) {
+      var cw = Math.max(1, Math.round(w * scale));
+      var ch = Math.max(1, Math.round(h * scale));
+      var canvas = document.createElement('canvas');
+      canvas.width = turn % 180 ? ch : cw;
+      canvas.height = turn % 180 ? cw : ch;
+      var ctx = canvas.getContext('2d');
+      if (!ctx) break;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate(turn * Math.PI / 180);
+      ctx.drawImage(source, -cw / 2, -ch / 2, cw, ch);
+      var blob = await new Promise(function(resolve) { canvas.toBlob(resolve, 'image/webp', 0.9); });
+      if (!blob || blob.type !== 'image/webp') {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'destination-over';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        blob = await new Promise(function(resolve) { canvas.toBlob(resolve, 'image/jpeg', 0.9); });
+      }
+      if (blob && blob.size <= maxBytes) return blob;
+      scale *= 0.75;
+    }
+    throw new Error('unsupported');
+  }
+
+  window.pgPrepareImage = async function(file, maxBytes) {
+    if (!file || !file.size || file.size > 100 * 1024 * 1024) throw new Error('unsupported');
+    var head = new Uint8Array(await file.slice(0, 32).arrayBuffer());
+    var kind = sniffImageKind(head, String(file.type || '').toLowerCase());
+    var baseName = String(file.name || 'photo').replace(/\\.[^.]*$/, '') || 'photo';
+    if (kind === 'jpeg' || kind === 'png' || kind === 'webp' || kind === 'gif') {
+      if (file.type === 'image/' + kind) return file;
+      return new File([file], baseName + '.' + kind, { type: 'image/' + kind });
+    }
+    var isVector = kind === 'svg';
+    var source;
+    try {
+      source = await openNativeImage(isVector ? new Blob([file], { type: 'image/svg+xml' }) : file);
+    } catch (e) {
+      if (kind !== 'heic' && kind !== 'tiff' && kind !== 'jxl') throw e;
+      if (window.showAppToast) window.showAppToast(${safeJsonForScript(t.common.loading)});
+      source = await decodeInWorker(kind, file);
+    }
+    var blob = await encodePreparedImage(source, isVector, maxBytes || 20 * 1024 * 1024);
+    return new File([blob], baseName + (blob.type === 'image/webp' ? '.webp' : '.jpg'), { type: blob.type });
   };
 
   window.loadPhotogramPassword = function() {

@@ -291,5 +291,5 @@ ${renderBottomNav(isAdminEditingOther ? 'feed' : 'profile', t)}`;
 })();
 `;
 
-  return layout(`${t.common.appName} — ${t.profile.editProfile}`, body, script, t, theme);
+  return layout(`${t.common.appName} - ${t.profile.editProfile}`, body, script, t, theme);
 }

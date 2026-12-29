@@ -3877,7 +3877,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         sendStopTypingNow();
       }
     });
-    fileInput.addEventListener('change', function() {
+    fileInput.addEventListener('change', async function() {
       photoPickerOpen = false;
       if (photoPickerFocusTimer) {
         clearTimeout(photoPickerFocusTimer);
@@ -3888,15 +3888,16 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       }
       var f = this.files && this.files[0];
       if (!f) return;
-      var allowedMime = ['image/jpeg', 'image/png', 'image/webp'];
-      if (f.type && allowedMime.indexOf(f.type) === -1) {
+      try {
+        f = await window.pgPrepareImage(f, 5 * 1024 * 1024);
+      } catch (prepErr) {
         if (window.showAppToast) window.showAppToast(state.errInvalidImage);
-        this.value = '';
+        fileInput.value = '';
         return;
       }
       if (f.size > 5 * 1024 * 1024) {
         if (window.showAppToast) window.showAppToast(state.errImageTooLarge);
-        this.value = '';
+        fileInput.value = '';
         return;
       }
       if (editingMsg && editingMsg.hasPhoto) {
@@ -8204,5 +8205,5 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 })();
 `;
 
-  return layout(`${t.common.appName} — ${t.messages.title}`, body, script, t, theme);
+  return layout(`${t.common.appName} - ${t.messages.title}`, body, script, t, theme);
 }

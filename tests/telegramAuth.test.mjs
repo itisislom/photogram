@@ -1359,6 +1359,18 @@ try {
   assert.ok(!(await faviconSvgRes.text()).includes('r="256"'), 'The tab icon must be the camera itself, without the round background');
   assert.ok(homeGuestHtml.includes('type="image/svg+xml" href="/favicon.svg"'), 'HTML head must use the camera tab icon');
 
+  assert.ok(!/[\u2012-\u2015]/.test(homeGuestHtml), 'Pages must use the short dash only');
+  assert.ok(homeGuestHtml.includes('window.pgPrepareImage'), 'Pages must convert images other browsers cannot open');
+  for (const kind of ['heic', 'tiff', 'jxl']) {
+    const decoderRes = await worker.fetch(new Request(`https://photogramapp.com/imgdec-${kind}.js`), {
+      ...envTg,
+      ASSETS: { fetch: async () => new Response(fs.readFileSync(new URL(`../dist/imgdec-${kind}.js`, import.meta.url))) },
+    });
+    assert.equal(decoderRes.status, 200);
+    assert.equal(decoderRes.headers.get('content-security-policy'), "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'");
+  }
+  assert.ok(!(homeGuestCsp || '').includes('wasm-unsafe-eval'), 'Pages themselves must not allow WebAssembly');
+
   for (const pngRoute of ['/icon.png', '/favicon.png', '/favicon.ico']) {
     const pngRes = await worker.fetch(new Request(`https://photogramapp.com${pngRoute}`), envTg);
     assert.equal(pngRes.status, 200);
@@ -1369,7 +1381,7 @@ try {
   }
   assert.ok(homeGuestHtml.includes('rel="icon" type="image/png" sizes="192x192" href="/favicon.png"'), 'HTML head must advertise the 192x192 camera PNG icon');
 
-  for (const [hlCode, expectedToken] of [['en', 'Photogram (Fotogram) — Share Photos'], ['uz', 'Suratlar, hikoyalar'], ['kz', 'Фото, оқиғалар']]) {
+  for (const [hlCode, expectedToken] of [['en', 'Photogram (Fotogram) - Share Photos'], ['uz', 'Suratlar, hikoyalar'], ['kz', 'Фото, оқиғалар']]) {
     const hlRes = await worker.fetch(new Request(`https://photogramapp.com/?hl=${hlCode}`), envTg);
     assert.equal(hlRes.status, 200);
     const hlHtml = await hlRes.text();
@@ -1710,7 +1722,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261229-v110', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261229-v111', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1748,7 +1760,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261229-v110"')
+    feedMusicHtml.includes('data-app-v="20261229-v111"')
       && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
       && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")

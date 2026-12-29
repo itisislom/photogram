@@ -1710,5 +1710,5 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
 })();
 `;
 
-  return layout(`${t.common.appName} — ${t.nav.explore}`, body, script, t, theme);
+  return layout(`${t.common.appName} - ${t.nav.explore}`, body, script, t, theme);
 }

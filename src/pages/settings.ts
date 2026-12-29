@@ -1781,7 +1781,7 @@ export function settingsPage(currentUser: User, t: Translations = ru, theme?: st
   }
 
   function formatBackupDate(iso) {
-    if (!iso) return '—';
+    if (!iso) return '-';
     try {
       var s = String(iso).trim();
       var d = s.indexOf('T') !== -1 ? new Date(s.indexOf('Z') !== -1 ? s : s + 'Z') : new Date(s.replace(' ', 'T') + 'Z');

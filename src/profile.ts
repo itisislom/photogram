@@ -358,7 +358,7 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
   }
 
   if (!checkContentLength(request, MAX_AVATAR_SIZE + 65536)) {
-    return jsonError('Максимальный размер файла — 2 МБ', 413);
+    return jsonError('Максимальный размер файла - 2 МБ', 413);
   }
 
   let form: FormData;
@@ -378,13 +378,13 @@ export async function handleUploadAvatar(request: Request, env: Env): Promise<Re
   }
 
   if (file.size <= 0 || file.size > MAX_AVATAR_SIZE) {
-    return jsonError('Максимальный размер файла — 2 МБ', 400);
+    return jsonError('Максимальный размер файла - 2 МБ', 400);
   }
 
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);
   if (bytes.byteLength <= 0 || bytes.byteLength > MAX_AVATAR_SIZE) {
-    return jsonError('Максимальный размер файла — 2 МБ', 400);
+    return jsonError('Максимальный размер файла - 2 МБ', 400);
   }
   const detected = validateImageBytes(bytes);
 

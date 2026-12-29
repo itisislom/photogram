@@ -236,11 +236,11 @@ export async function handleCreatePost(request: Request, env: Env): Promise<Resp
   for (let i = 0; i < rawFiles.length; i++) {
     const file = rawFiles[i];
     if (file.size <= 0 || file.size > MAX_POST_IMAGE_SIZE) {
-      return jsonError('Максимальный размер фото — 5 МБ', 400);
+      return jsonError('Максимальный размер фото - 5 МБ', 400);
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.byteLength <= 0 || bytes.byteLength > MAX_POST_IMAGE_SIZE) {
-      return jsonError('Максимальный размер фото — 5 МБ', 400);
+      return jsonError('Максимальный размер фото - 5 МБ', 400);
     }
     totalBytes += bytes.byteLength;
     if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
@@ -590,11 +590,11 @@ export async function handleUpdatePost(request: Request, env: Env): Promise<Resp
         return jsonError('Не все изображения карусели переданы', 400);
       }
       if (mainFile.size <= 0 || mainFile.size > MAX_POST_IMAGE_SIZE) {
-        return jsonError('Максимальный размер фото — 5 МБ', 400);
+        return jsonError('Максимальный размер фото - 5 МБ', 400);
       }
       const bytes = new Uint8Array(await mainFile.arrayBuffer());
       if (bytes.byteLength <= 0 || bytes.byteLength > MAX_POST_IMAGE_SIZE) {
-        return jsonError('Максимальный размер фото — 5 МБ', 400);
+        return jsonError('Максимальный размер фото - 5 МБ', 400);
       }
       totalBytes += bytes.byteLength;
       if (totalBytes > MAX_CAROUSEL_TOTAL_SIZE) {
@@ -1254,7 +1254,7 @@ export async function handleCreateComment(request: Request, env: Env): Promise<R
       content = formatGifCommentContent(parsedGif);
       isGifComment = true;
     } else if (content.length > 500) {
-      return jsonError('Максимальная длина комментария — 500 символов', 400);
+      return jsonError('Максимальная длина комментария - 500 символов', 400);
     }
   }
 

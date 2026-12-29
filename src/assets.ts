@@ -80,7 +80,7 @@ export function getManifestJson(theme?: string): string {
   return JSON.stringify({
     name: "Photogram",
     short_name: "Photogram",
-    description: "Photogram (Фотограм / Fotogram) — photos, stories, music & private E2EE messenger",
+    description: "Photogram (Фотограм / Fotogram) - photos, stories, music & private E2EE messenger",
     categories: ["social", "photo"],
     start_url: "/",
     scope: "/",

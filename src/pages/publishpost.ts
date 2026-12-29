@@ -85,8 +85,8 @@ export function publishPostPage(
           <span class="publishpost-dropzone-text">${esc(t.post.selectPhotoDropzone)}</span>
           <span class="publishpost-select-btn">${esc(t.post.selectPhotoBtn)}</span>
         </label>
-        <input type="file" id="postFileInput" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif" multiple style="display:none">
-        <input type="file" id="postReplaceInput" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif" style="display:none">
+        <input type="file" id="postFileInput" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif,image/bmp,image/tiff,image/jxl,image/svg+xml,.heic,.heif,.avif,.bmp,.tif,.tiff,.jxl,.svg,.ico" multiple style="display:none">
+        <input type="file" id="postReplaceInput" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif,image/bmp,image/tiff,image/jxl,image/svg+xml,.heic,.heif,.avif,.bmp,.tif,.tiff,.jxl,.svg,.ico" style="display:none">
 
         <div class="post-crop-wrap publishpost-crop-wrap" id="postCropWrap" style="display:none;">
           <div class="crop-viewport-stage" id="cropViewportStage">
@@ -262,7 +262,7 @@ ${renderChooseMusicScript(t)}
       var rr = s % 60;
       return mm + ':' + (rr < 10 ? '0' : '') + rr;
     };
-    return ' (' + fmt(m.start) + '–' + fmt(m.end) + ')';
+    return ' (' + fmt(m.start) + '-' + fmt(m.end) + ')';
   }
 
   function renderSelectedMusicUi() {
@@ -704,11 +704,9 @@ ${renderChooseMusicScript(t)}
     }
   }
 
-  function loadImageFile(file) {
+  async function loadImageFile(rawFile) {
+    var file = await window.pgPrepareImage(rawFile);
     return new Promise(function(resolve, reject) {
-      if (!file) return reject(new Error('invalid'));
-      var mime = String(file.type || '').toLowerCase();
-      if (mime && mime.indexOf('image/') !== 0) return reject(new Error('invalid'));
       var objUrl = '';
       try {
         objUrl = URL.createObjectURL(file);
@@ -1622,5 +1620,5 @@ ${renderChooseMusicScript(t)}
 })();
 `;
 
-  return layout(`${t.common.appName} — ${pageTitle}`, body, script, t, theme);
+  return layout(`${t.common.appName} - ${pageTitle}`, body, script, t, theme);
 }

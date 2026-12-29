@@ -40,7 +40,7 @@ export function getBrandHomeSeo(lang: LangCode): {
 } {
   if (lang === 'en') {
     return {
-      title: 'Photogram (Fotogram) — Share Photos, Stories, Music & Private Chat',
+      title: 'Photogram (Fotogram) - Share Photos, Stories, Music & Private Chat',
       description:
         'Photogram (Fotogram / Фотограм) is a fast social platform and end-to-end encrypted messenger to share photos, stories, music, and private messages.',
       keywords: BRAND_KEYWORDS,
@@ -48,24 +48,24 @@ export function getBrandHomeSeo(lang: LangCode): {
   }
   if (lang === 'uz') {
     return {
-      title: 'Photogram (Fotogram) — Suratlar, hikoyalar, musiqa va messenjer',
+      title: 'Photogram (Fotogram) - Suratlar, hikoyalar, musiqa va messenjer',
       description:
-        'Photogram (Fotogram / Фотограм) — suratlar, hikoyalar, musiqa va shifrlangan shaxsiy xabarlar almashish uchun zamonaviy ijtimoiy tarmoq.',
+        'Photogram (Fotogram / Фотограм) - suratlar, hikoyalar, musiqa va shifrlangan shaxsiy xabarlar almashish uchun zamonaviy ijtimoiy tarmoq.',
       keywords: BRAND_KEYWORDS,
     };
   }
   if (lang === 'kz') {
     return {
-      title: 'Photogram (Фотограм) — Фото, оқиғалар, музыка және мессенджер',
+      title: 'Photogram (Фотограм) - Фото, оқиғалар, музыка және мессенджер',
       description:
-        'Photogram (Фотограм / Fotogram) — фотосуреттермен, оқиғалармен, музыкамен және шифрланған жеке хабарламалармен бөлісетін заманауи әлеуметтік желі.',
+        'Photogram (Фотограм / Fotogram) - фотосуреттермен, оқиғалармен, музыкамен және шифрланған жеке хабарламалармен бөлісетін заманауи әлеуметтік желі.',
       keywords: BRAND_KEYWORDS,
     };
   }
   return {
-    title: 'Photogram (Фотограм) — фото, истории, музыка и мессенджер',
+    title: 'Photogram (Фотограм) - фото, истории, музыка и мессенджер',
     description:
-      'Photogram (Фотограм / Fotogram) — социальная сеть и мессенджер со сквозным шифрованием: делитесь фото, историями, музыкой и общайтесь приватно.',
+      'Photogram (Фотограм / Fotogram) - социальная сеть и мессенджер со сквозным шифрованием: делитесь фото, историями, музыкой и общайтесь приватно.',
     keywords: BRAND_KEYWORDS,
   };
 }
@@ -164,19 +164,19 @@ export function getProfilePageSeo(
       : `${CANONICAL_ORIGIN}/icon.jpg`;
   const bioSnippet = user.bio ? String(user.bio).replace(/\s+/g, ' ').trim().slice(0, 140) : '';
 
-  let title = `${cleanDisplay} (@${cleanUsername}) — Photogram (Фотограм)`;
+  let title = `${cleanDisplay} (@${cleanUsername}) - Photogram (Фотограм)`;
   let statsDesc = '';
   if (lang === 'en') {
     title = `${cleanDisplay} (@${cleanUsername}) • Photogram (Fotogram)`;
-    statsDesc = `${followersCount} followers, ${followingCount} following, ${postsCount} posts — see photos and stories from ${cleanDisplay} (@${cleanUsername}) on Photogram.`;
+    statsDesc = `${followersCount} followers, ${followingCount} following, ${postsCount} posts - see photos and stories from ${cleanDisplay} (@${cleanUsername}) on Photogram.`;
   } else if (lang === 'uz') {
     title = `${cleanDisplay} (@${cleanUsername}) • Photogram (Fotogram)`;
-    statsDesc = `${followersCount} obunachi, ${followingCount} obuna, ${postsCount} post — ${cleanDisplay} (@${cleanUsername}) Photogram sahifasi.`;
+    statsDesc = `${followersCount} obunachi, ${followingCount} obuna, ${postsCount} post - ${cleanDisplay} (@${cleanUsername}) Photogram sahifasi.`;
   } else if (lang === 'kz') {
-    title = `${cleanDisplay} (@${cleanUsername}) — Photogram (Фотограм)`;
-    statsDesc = `${followersCount} жазылушы, ${followingCount} жазылым, ${postsCount} жарияланым — ${cleanDisplay} (@${cleanUsername}) Photogram парақшасы.`;
+    title = `${cleanDisplay} (@${cleanUsername}) - Photogram (Фотограм)`;
+    statsDesc = `${followersCount} жазылушы, ${followingCount} жазылым, ${postsCount} жарияланым - ${cleanDisplay} (@${cleanUsername}) Photogram парақшасы.`;
   } else {
-    statsDesc = `${followersCount} подписчиков, ${followingCount} подписок, ${postsCount} публикаций — фото и истории ${cleanDisplay} (@${cleanUsername}) в Photogram (Фотограм).`;
+    statsDesc = `${followersCount} подписчиков, ${followingCount} подписок, ${postsCount} публикаций - фото и истории ${cleanDisplay} (@${cleanUsername}) в Photogram (Фотограм).`;
   }
   const fullDesc = bioSnippet ? `${bioSnippet} • ${statsDesc}` : statsDesc;
 

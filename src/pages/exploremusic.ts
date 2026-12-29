@@ -91,7 +91,7 @@ export function exploreMusicPage(
   }
 })();`;
 
-    return layout(`${em.pageTitle} — ${t.common.appName}`, notFoundBody, notFoundScript, t, theme);
+    return layout(`${em.pageTitle} - ${t.common.appName}`, notFoundBody, notFoundScript, t, theme);
   }
 
   const gridHtml = data.posts.length > 0
@@ -655,5 +655,5 @@ ${renderPostModalScript({ currentUserId: Number(_currentUser?.id || 0), intercep
   }
 })();`;
 
-  return layout(`${displayTitle} — ${em.pageTitle} — ${t.common.appName}`, body, script, t, theme);
+  return layout(`${displayTitle} - ${em.pageTitle} - ${t.common.appName}`, body, script, t, theme);
 }

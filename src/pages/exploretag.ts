@@ -80,7 +80,7 @@ export function exploreTagPage(
   }
 })();`;
 
-    return layout(`${et.pageTitle} — ${t.common.appName}`, notFoundBody, notFoundScript, t, theme);
+    return layout(`${et.pageTitle} - ${t.common.appName}`, notFoundBody, notFoundScript, t, theme);
   }
 
   const displayTag = `#${data.tag}`;
@@ -326,5 +326,5 @@ ${renderPostModalScript({ currentUserId: Number(_currentUser?.id || 0), intercep
   }
 })();`;
 
-  return layout(`${displayTag} — ${et.pageTitle} — ${t.common.appName}`, body, script, t, theme);
+  return layout(`${displayTag} - ${et.pageTitle} - ${t.common.appName}`, body, script, t, theme);
 }
