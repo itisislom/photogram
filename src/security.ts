@@ -257,55 +257,13 @@ export async function acquireCooldownAtomic(
   }
 }
 
-export async function recordFailureAtomic(
-  env: Env,
-  key: string,
-  maxAttempts: number,
-  windowSeconds: number,
-  lockSeconds: number,
-): Promise<{ attempts: number; lockedUntil: number }> {
-  const now = Math.floor(Date.now() / 1000);
-  const nextLock = now + lockSeconds;
-  try {
-    const row = await env.DB.prepare(
-      `INSERT INTO auth_rate_limits (key, attempts, locked_until, updated_at)
-       VALUES (?1, 1, CASE WHEN 1 >= CAST(?2 AS INTEGER) THEN CAST(?4 AS BIGINT) ELSE 0 END, CAST(?5 AS BIGINT))
-       ON CONFLICT(key) DO UPDATE SET
-         attempts = CASE
-           WHEN (CAST(?5 AS BIGINT) - auth_rate_limits.updated_at) > CAST(?3 AS BIGINT) OR (auth_rate_limits.locked_until > 0 AND auth_rate_limits.locked_until <= CAST(?5 AS BIGINT))
-           THEN 1
-           ELSE auth_rate_limits.attempts + 1
-         END,
-         locked_until = CASE
-           WHEN (
-             CASE
-               WHEN (CAST(?5 AS BIGINT) - auth_rate_limits.updated_at) > CAST(?3 AS BIGINT) OR (auth_rate_limits.locked_until > 0 AND auth_rate_limits.locked_until <= CAST(?5 AS BIGINT))
-               THEN 1
-               ELSE auth_rate_limits.attempts + 1
-             END
-           ) >= CAST(?2 AS INTEGER)
-           THEN CAST(?4 AS BIGINT)
-           ELSE 0
-         END,
-         updated_at = CAST(?5 AS BIGINT)
-       RETURNING attempts, locked_until`,
-    )
-      .bind(key, maxAttempts, windowSeconds, nextLock, now)
-      .first<{ attempts: number; locked_until: number }>();
-    if (!row) return { attempts: maxAttempts, lockedUntil: nextLock };
-    return { attempts: Number(row.attempts), lockedUntil: Number(row.locked_until) };
-  } catch {
-    return { attempts: maxAttempts, lockedUntil: nextLock };
-  }
-}
-
 export async function consumeBurstWithLockoutAtomic(
   env: Env,
   key: string,
   maxAttempts: number,
   windowSeconds: number,
   lockSeconds: number,
-): Promise<{ allowed: boolean; lockedUntil: number }> {
+): Promise<{ allowed: boolean; lockedUntil: number; attempts: number }> {
   const now = Math.floor(Date.now() / 1000);
   const nextLock = now + lockSeconds;
   try {
@@ -340,11 +298,11 @@ export async function consumeBurstWithLockoutAtomic(
     )
       .bind(key, maxAttempts, windowSeconds, nextLock, now)
       .first<{ attempts: number; locked_until: number }>();
-    if (!row) return { allowed: false, lockedUntil: nextLock };
+    if (!row) return { allowed: false, lockedUntil: nextLock, attempts: maxAttempts };
     const lockedUntil = Number(row.locked_until || 0);
-    return { allowed: lockedUntil <= now, lockedUntil };
+    return { allowed: lockedUntil <= now, lockedUntil, attempts: Number(row.attempts || 0) };
   } catch {
-    return { allowed: false, lockedUntil: nextLock };
+    return { allowed: false, lockedUntil: nextLock, attempts: maxAttempts };
   }
 }
 

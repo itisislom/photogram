@@ -1095,7 +1095,7 @@ export async function handlePollMessages(request: Request, env: Env, url: URL): 
     };
   });
 
-  if (newMessages.some((m) => m.sender_id !== user.id)) {
+  if (!isIncomingPendingRequest(conv, user.id) && newMessages.some((m) => m.sender_id !== user.id)) {
     const marked = await markConversationRead(env, convId, user.id, conv.cleared_before_id, viewerSlot);
     if (marked > 0) {
       const partnerId = conv.user1_id === Number(user.id) ? conv.user2_id : conv.user1_id;
@@ -1120,7 +1120,7 @@ export async function handlePollMessages(request: Request, env: Env, url: URL): 
     getEditedMessagesInWindow(env, convId, user.id, conv.cleared_before_id, minMsgId, viewerSlot),
     getDeletedMessageIdsInWindow(env, convId, viewerSlot, conv.cleared_before_id, minMsgId),
     getListenedMessageIdsInWindow(env, convId, conv.cleared_before_id, minMsgId, viewerSlot),
-    getUserOnlineStatus(env, partnerIdForPoll),
+    conv.request_status === 'pending' ? Promise.resolve(false) : getUserOnlineStatus(env, partnerIdForPoll),
     getHistoryCopiesForMessages(env, pollMsgIds, user.id),
   ]);
   const messagesWithReactions = newMessages.map((m) => ({
@@ -1316,6 +1316,14 @@ export async function handleSendMessage(request: Request, env: Env, ctx?: Execut
     await env.STORAGE.put(imageKey, buf, {
       httpMetadata: { contentType: 'application/octet-stream' },
     });
+  }
+
+  if (isPendingForRecipient) {
+    const slot = await acquireCooldownAtomic(env, `dm:req:${resolvedConvId}:${user.id}`, 5);
+    if (!slot || (await hasSenderSentInConversation(env, resolvedConvId, user.id))) {
+      if (imageKey) await deleteDmStorageKeys(env, [imageKey]);
+      return jsonResponse({ error: t.security.msgRequestsAwaitingAccept, code: 'REQUEST_PENDING' }, 403);
+    }
   }
 
   const serializedEnvelope = JSON.stringify(verifiedEnvelopes);
@@ -1610,6 +1618,9 @@ export async function handleDeleteConversation(request: Request, env: Env, ctx?:
 
   const conv = await getConversationForUser(env, convId, user.id);
   if (!conv) return jsonError(t.common.authRequired, 403);
+  if (forBoth && conv.request_status === 'pending' && !isIncomingPendingRequest(conv, user.id)) {
+    return jsonResponse({ error: t.security.msgRequestsAwaitingAccept, code: 'REQUEST_PENDING' }, 403);
+  }
 
   const visibleMsgRows = await env.DB.prepare(
     'SELECT id FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id DESC LIMIT 500',
@@ -1732,6 +1743,9 @@ export async function handleClearConversationHistory(request: Request, env: Env,
 
   const conv = await getConversationForUser(env, convId, user.id);
   if (!conv) return jsonError(t.common.authRequired, 403);
+  if (forBoth && conv.request_status === 'pending' && !isIncomingPendingRequest(conv, user.id)) {
+    return jsonResponse({ error: t.security.msgRequestsAwaitingAccept, code: 'REQUEST_PENDING' }, 403);
+  }
 
   const visibleMsgRows = await env.DB.prepare(
     'SELECT id FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id DESC LIMIT 500',

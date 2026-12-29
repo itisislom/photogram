@@ -708,7 +708,7 @@ export const ru: Translations = {
   permissions: {
     sectionTitle: 'Разрешения приложения',
     cameraTitle: 'Камера',
-    cameraDesc: 'Съёмка фото в приложении и сканирование QR',
+    cameraDesc: 'Съёмка фото в приложении',
     micTitle: 'Микрофон',
     micDesc: 'Запись голосовых сообщений в чатах',
     mediaTitle: 'Медиа и файлы',

@@ -1,5 +1,5 @@
 import { Env, MessageHistoryCopy } from './types';
-import { getUserFromRequest } from './auth';
+import { getSessionAgeSeconds, getUserFromRequest } from './auth';
 import { detectLanguage, getTranslations } from './languages';
 import { consumeRateLimitAtomic, parsePositiveId, readJsonWithLimit } from './security';
 
@@ -185,6 +185,8 @@ export async function handleGetHistoryKey(request: Request, env: Env): Promise<R
   );
 }
 
+const HISTORY_KEY_REPLACE_WINDOW_SEC = 900;
+
 export async function handleSaveHistoryKey(request: Request, env: Env): Promise<Response> {
   const t = getTranslations(detectLanguage(request));
   const user = await getUserFromRequest(env, request);
@@ -255,6 +257,11 @@ export async function handleSaveHistoryKey(request: Request, env: Env): Promise<
       kdf_salt_b64: existing.kdf_salt_b64,
       kdf_iterations: Number(existing.kdf_iterations || 310000),
     });
+  }
+
+  const sessionAge = await getSessionAgeSeconds(env, request, Number(user.id));
+  if (sessionAge === null || sessionAge > HISTORY_KEY_REPLACE_WINDOW_SEC) {
+    return jsonError(t.common.authRequired, 403, 'FRESH_SESSION_REQUIRED');
   }
 
   const nextVersion = mode === 'rotate' ? Math.min(100, currentVersion + 1) : currentVersion;

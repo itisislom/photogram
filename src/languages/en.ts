@@ -693,7 +693,7 @@ export const en: Translations = {
   permissions: {
     sectionTitle: 'App permissions',
     cameraTitle: 'Camera',
-    cameraDesc: 'In-app photo capture and QR scanning',
+    cameraDesc: 'In-app photo capture',
     micTitle: 'Microphone',
     micDesc: 'Recording voice messages in chats',
     mediaTitle: 'Media & files',

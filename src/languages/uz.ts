@@ -693,7 +693,7 @@ export const uz: Translations = {
   permissions: {
     sectionTitle: 'Ilova ruxsatlari',
     cameraTitle: 'Kamera',
-    cameraDesc: 'Ilovada suratga olish va QR skanerlash',
+    cameraDesc: 'Ilovada suratga olish',
     micTitle: 'Mikrofon',
     micDesc: 'Chatlarda ovozli xabar yozish',
     mediaTitle: 'Media va fayllar',

@@ -2004,7 +2004,7 @@ export class E2eeClient {
   private accountKeyFetchedAt = 0;
   private senderSigningKeyCache = new Map<
     number,
-    { at: number; keys: Map<number, string>; change: KeyChangeItem | null }
+    { at: number; keys: Map<number, string>; identities: Map<number, string>; change: KeyChangeItem | null; missing: Set<number> }
   >();
 
   constructor(userId: number, backend?: KeyValueBackend, fetchImpl?: BrowserFetch) {
@@ -2399,7 +2399,8 @@ export class E2eeClient {
     if (unpinned.length === 0) return;
 
     const listVersion = Number(deviceList?.list_version || 0);
-    if (listVersion < (await this.store.getPinnedDeviceListVersion(this.userId))) return reject();
+    const pinnedListVersion = await this.store.getPinnedDeviceListVersion(this.userId);
+    if (listVersion < pinnedListVersion) return reject();
     if (!deviceList || listVersion === 0) return;
 
     const listed: SignedDeviceListEntry[] = (deviceList.devices || []).map((e) => ({
@@ -2422,17 +2423,22 @@ export class E2eeClient {
     const signerKey =
       signerId === Number(myDeviceId)
         ? myIdentity
-        : (await pinnedKeyOf(signerId)) || listed.find((e) => e.device_id === signerId)?.identity_key_pub;
-    if (!signerKey) {
-      if (pinnedCount > 0) return reject();
-      return;
-    }
+        : (await pinnedKeyOf(signerId)) ||
+          (pinnedListVersion === 0 ? listed.find((e) => e.device_id === signerId)?.identity_key_pub : '');
     const canonical = buildDeviceListCanonicalMsg(
       this.userId,
       listVersion,
       Boolean(deviceList.is_recovery_reset),
       listed,
     );
+    if (!signerKey) {
+      if (pinnedListVersion > 0) {
+        if (await this.isListSignedByAccount(listVersion, canonical)) return;
+        return reject();
+      }
+      if (pinnedCount > 0) return reject();
+      return;
+    }
     if (!(await verifySignalEd25519(signerKey, canonical, String(deviceList.signal_signature || '')))) return reject();
   }
 
@@ -2853,6 +2859,9 @@ export class E2eeClient {
     }
 
     const pinnedListVer = await this.store.getPinnedDeviceListVersion(targetUserId);
+    if (targetUserId === this.userId && pinnedKeys.size === 0 && pinnedListVer > 0 && this.deviceStatus) {
+      pinnedKeys.set(this.deviceStatus.deviceId, this.deviceStatus.identityKeyPub);
+    }
     const incomingListVer = deviceList ? Number(deviceList.list_version || 0) : 0;
 
     if (pinnedListVer > 0 && (!deviceList || incomingListVer < pinnedListVer)) {
@@ -3051,6 +3060,18 @@ export class E2eeClient {
     const pair = rec ? await unwrapAccountKeyPair(historyKey.keyB64, this.userId, rec) : null;
     if (pair) await this.store.setAccountKeyPair(pair);
     return pair;
+  }
+
+  private async isListSignedByAccount(listVersion: number, canonical: string): Promise<boolean> {
+    const pair = await this.loadAccountKeyPair();
+    const rec = pair ? await this.fetchOwnAccountKey() : null;
+    return Boolean(
+      pair &&
+        rec &&
+        rec.sign_pub === pair.signPub &&
+        Number(rec.list_version) === listVersion &&
+        (await verifyEcdsaP256Local(pair.signPub, canonical, rec.list_signature)),
+    );
   }
 
   private async fetchOwnAccountKey(): Promise<{
@@ -3253,14 +3274,21 @@ export class E2eeClient {
 
   private async getSenderSigningKeys(
     senderId: number,
-  ): Promise<{ keys: Map<number, string>; change: KeyChangeItem | null }> {
+    deviceId: number = 0,
+  ): Promise<{ keys: Map<number, string>; identities: Map<number, string>; change: KeyChangeItem | null }> {
     const cached = this.senderSigningKeyCache.get(senderId);
-    if (cached && Date.now() - cached.at < ACCOUNT_SENDER_CACHE_MS) return cached;
+    if (
+      cached &&
+      Date.now() - cached.at < ACCOUNT_SENDER_CACHE_MS &&
+      (!deviceId || cached.identities.has(deviceId) || cached.missing.has(deviceId))
+    ) {
+      return cached;
+    }
     const res = await this.fetchImpl(`/api/e2ee/keys/identities?user_id=${senderId}`, {
       credentials: 'same-origin',
       cache: 'no-store',
     });
-    if (!res.ok) return { keys: new Map(), change: null };
+    if (!res.ok) return { keys: new Map(), identities: new Map(), change: null };
     const data = (await res.json()) as {
       devices?: RemoteIdentityDevice[];
       device_list?: ServerDeviceList | null;
@@ -3270,7 +3298,7 @@ export class E2eeClient {
       senderId,
       data.devices || [],
       data.device_list,
-      0,
+      senderId === Number(this.userId) ? Number(this.deviceStatus?.deviceId || 0) : 0,
       data.account_key || null,
     );
     const entry = {
@@ -3281,10 +3309,45 @@ export class E2eeClient {
           String(d.signing_key_pub || ''),
         ]),
       ),
+      identities: new Map(
+        (trust.changes.length === 0 ? data.devices || [] : []).map((d) => [Number(d.device_id), d.identity_key_pub]),
+      ),
       change: trust.changes[0] || null,
+      missing: new Set<number>(deviceId ? [deviceId] : []),
     };
     this.senderSigningKeyCache.set(senderId, entry);
     return entry;
+  }
+
+  private async checkUnknownSenderDevice(
+    senderId: number,
+    senderDeviceId: number,
+  ): Promise<{ ok: false; reason: string; userId?: number; deviceId?: number; identityKey?: string } | null> {
+    const addr = makeDeviceAddress(senderId, senderDeviceId);
+    if (await this.store.getTrustedIdentityB64(addr.getName())) return null;
+    const isSelf = senderId === Number(this.userId);
+    const [knownDevices, pinnedListVersion] = await Promise.all([
+      this.store.getKnownDevices(senderId),
+      this.store.getPinnedDeviceListVersion(senderId),
+    ]);
+    const firstContact = knownDevices.length === 0 && pinnedListVersion === 0;
+    const sender = await this.getSenderSigningKeys(senderId, senderDeviceId).catch(() => null);
+    const identityKey = sender?.identities.get(senderDeviceId);
+    if (identityKey) {
+      await this.store.saveIdentity(addr.toString(), base64ToArrayBuffer(identityKey));
+      return null;
+    }
+    if (isSelf) return firstContact ? null : { ok: false, reason: 'SENT_FROM_OTHER_DEVICE' };
+    if (sender?.change) {
+      return {
+        ok: false,
+        reason: 'KEY_CHANGED',
+        userId: senderId,
+        deviceId: sender.change.deviceId,
+        identityKey: sender.change.identityKey,
+      };
+    }
+    return firstContact ? null : { ok: false, reason: 'DECRYPT_ERROR' };
   }
 
   private async tryDecryptFromAccountEnvelope(
@@ -4323,6 +4386,12 @@ export class E2eeClient {
         ok: false,
         reason: senderId === Number(this.userId) ? 'SENT_FROM_OTHER_DEVICE' : 'NOT_FOR_THIS_DEVICE',
       };
+    }
+
+    const refused = await this.checkUnknownSenderDevice(senderId, senderDeviceId);
+    if (refused) {
+      const fromHist = await this.tryDecryptFromHistoryCopy(msg);
+      return fromHist.ok && fromHist.payload ? fromHist : refused;
     }
 
     try {

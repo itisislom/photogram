@@ -693,7 +693,7 @@ export const kz: Translations = {
   permissions: {
     sectionTitle: 'Қолданба рұқсаттары',
     cameraTitle: 'Камера',
-    cameraDesc: 'Қолданбада суретке түсіру және QR сканерлеу',
+    cameraDesc: 'Қолданбада суретке түсіру',
     micTitle: 'Микрофон',
     micDesc: 'Чаттарда дауыстық хабарлама жазу',
     mediaTitle: 'Медиа және файлдар',

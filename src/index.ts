@@ -20,6 +20,7 @@ import { registerPage } from './pages/register';
 import { telegramCompletePage } from './pages/telegramComplete';
 import {
   getTelegramBotUsername,
+  prepareTelegramLogin,
   getPendingTelegramRegistration,
   handleTelegramAvatarPreview,
   handleTelegramCallback,
@@ -496,9 +497,8 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
     if (pathname === '/' && method === 'GET') {
       const user = await getUserFromRequest(env, request);
       if (user) return redirect('/feed', request, setLangCookie);
-      const tgBot = getTelegramBotUsername(env);
-      const tgAuthUrl = tgBot ? `${url.origin}/auth/telegram` : '';
-      return html(() => loginPage(t, userTheme, false, tgBot, tgAuthUrl, '', '/accountlist', true), setLangCookie, isHttps);
+      const tg = prepareTelegramLogin(env, request, url, false);
+      return html(() => loginPage(t, userTheme, false, tg.bot, tg.authUrl, '', '/accountlist', true), setLangCookie, isHttps, 200, tg.stateCookie);
     }
 
     if (pathname === '/') {
@@ -513,8 +513,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const isAdd = Boolean(user && addMode);
       const backHref = isAdd ? sanitizeAuthReturnTo(url.searchParams.get('returnTo'), request, url, '/accountlist') : '/accountlist';
       const hideTgInAddMode = isAdd && (await hasDeviceLinkedTelegramAccount(env, request));
-      const tgBot = hideTgInAddMode ? '' : getTelegramBotUsername(env);
-      const tgAuthUrl = tgBot ? `${url.origin}${isAdd ? '/auth/telegram/add' : '/auth/telegram'}` : '';
+      const tg = hideTgInAddMode ? { bot: '', authUrl: '' } : prepareTelegramLogin(env, request, url, isAdd);
       const tgErrCode = (url.searchParams.get('tg_err') || '').trim();
       let initialError = '';
       if (tgErrCode === 'expired') initialError = t.auth.telegramSessionExpired;
@@ -522,7 +521,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       else if (tgErrCode === 'rate') initialError = t.auth.errTooManyIpAttempts(10);
       else if (tgErrCode === 'already_added') initialError = t.auth.telegramAlreadyLinked;
       else if (tgErrCode) initialError = t.auth.telegramAuthFailed;
-      return html(() => loginPage(t, userTheme, isAdd, tgBot, tgAuthUrl, initialError, backHref), setLangCookie, isHttps);
+      return html(() => loginPage(t, userTheme, isAdd, tg.bot, tg.authUrl, initialError, backHref), setLangCookie, isHttps, 200, tg.stateCookie);
     }
 
     if (pathname === '/register' && method === 'GET') {
@@ -532,9 +531,8 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const isAdd = Boolean(user && addMode);
       const backHref = isAdd ? sanitizeAuthReturnTo(url.searchParams.get('returnTo'), request, url, '/accountlist') : '/accountlist';
       const hideTgInAddMode = isAdd && (await hasDeviceLinkedTelegramAccount(env, request));
-      const tgBot = hideTgInAddMode ? '' : getTelegramBotUsername(env);
-      const tgAuthUrl = tgBot ? `${url.origin}${isAdd ? '/auth/telegram/add' : '/auth/telegram'}` : '';
-      return html(() => registerPage(t, userTheme, isAdd, tgBot, tgAuthUrl, backHref), setLangCookie, isHttps);
+      const tg = hideTgInAddMode ? { bot: '', authUrl: '' } : prepareTelegramLogin(env, request, url, isAdd);
+      return html(() => registerPage(t, userTheme, isAdd, tg.bot, tg.authUrl, backHref), setLangCookie, isHttps, 200, tg.stateCookie);
     }
 
     if (pathname === '/auth/telegram' && method === 'GET') {

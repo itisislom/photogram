@@ -33,6 +33,9 @@ const AUTH_DATE_MAX_AGE_SEC = 300;
 const AUTH_DATE_MAX_FUTURE_SEC = 60;
 const PENDING_COOKIE_NAME = 'pg_tg_pending';
 const PENDING_TTL_SEC = 600;
+const STATE_COOKIE_NAME = 'pg_tg_state';
+const STATE_TTL_SEC = 7 * 24 * 60 * 60;
+const STATE_RE = /^[a-f0-9]{32}$/;
 
 export interface TelegramPendingData {
   v: 1;
@@ -52,6 +55,25 @@ export function getTelegramBotUsername(env: Env): string {
   const botUser = (env.TELEGRAM_BOT_USERNAME || '').trim().replace(/^@+/, '');
   if (!token || !BOT_USERNAME_RE.test(botUser)) return '';
   return botUser;
+}
+
+export function prepareTelegramLogin(
+  env: Env,
+  request: Request,
+  url: URL,
+  addMode: boolean,
+): { bot: string; authUrl: string; stateCookie?: string } {
+  const bot = getTelegramBotUsername(env);
+  if (!bot) return { bot: '', authUrl: '' };
+  const saved = parseCookie(request.headers.get('Cookie') || '', STATE_COOKIE_NAME) || '';
+  const state = STATE_RE.test(saved) ? saved : crypto.randomUUID().replace(/-/g, '');
+  const parts = [`${STATE_COOKIE_NAME}=${state}`, 'HttpOnly', 'SameSite=Lax', 'Path=/', `Max-Age=${STATE_TTL_SEC}`];
+  if (isSecure(request)) parts.push('Secure');
+  return {
+    bot,
+    authUrl: `${url.origin}/auth/telegram${addMode ? '/add' : ''}?state=${state}`,
+    stateCookie: parts.join('; '),
+  };
 }
 
 export async function hasDeviceLinkedTelegramAccount(env: Env, request: Request): Promise<boolean> {
@@ -324,9 +346,14 @@ export async function handleTelegramCallback(
     return redirectWithCookies(addMode ? '/login?add=1&tg_err=rate' : '/login?tg_err=rate', request);
   }
 
+  const savedState = parseCookie(request.headers.get('Cookie') || '', STATE_COOKIE_NAME) || '';
+  if (!STATE_RE.test(savedState) || url.searchParams.get('state') !== savedState) {
+    return redirectWithCookies(addMode ? '/login?add=1&tg_err=expired' : '/login?tg_err=expired', request);
+  }
+
   const fields: Record<string, string> = {};
   url.searchParams.forEach((value, key) => {
-    fields[key] = value;
+    if (key !== 'state') fields[key] = value;
   });
   const hashHex = (fields.hash || '').trim();
   const tgId = (fields.id || '').trim();

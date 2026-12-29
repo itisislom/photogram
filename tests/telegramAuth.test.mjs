@@ -29,7 +29,17 @@ if (typeof crypto.subtle.timingSafeEqual !== 'function') {
 }
 
 const workerMod = await import(new URL('../dist/_worker.js', import.meta.url).href);
-const worker = workerMod.default;
+const TG_STATE = 'a1'.repeat(16);
+const worker = {
+  fetch(request, env, ctx) {
+    if (!/^\/auth\/telegram(\/add)?$/.test(new URL(request.url).pathname)) return workerMod.default.fetch(request, env, ctx);
+    const url = new URL(request.url);
+    url.searchParams.set('state', TG_STATE);
+    const headers = new Headers(request.headers);
+    headers.set('Cookie', [headers.get('Cookie'), `pg_tg_state=${TG_STATE}`].filter(Boolean).join('; '));
+    return workerMod.default.fetch(new Request(url, { headers }), env, ctx);
+  },
+};
 
 const sqlite = new DatabaseSync(':memory:');
 sqlite.exec('PRAGMA foreign_keys = ON;');
@@ -239,7 +249,7 @@ try {
       const expectedTgLang = lang === 'kz' ? 'kk' : lang;
       assert.ok(html.includes('https://telegram.org/js/telegram-widget.js?22'), `${route} (${lang}) missing widget`);
       assert.ok(html.includes(`data-telegram-login="${BOT_USERNAME}"`), `${route} (${lang}) missing bot username`);
-      assert.ok(html.includes('data-auth-url="https://photogramapp.com/auth/telegram"'), `${route} (${lang}) missing auth url`);
+      assert.ok(/data-auth-url="https:\/\/photogramapp\.com\/auth\/telegram\?state=[a-f0-9]{32}"/.test(html), `${route} (${lang}) missing auth url`);
       assert.ok(html.includes('data-request-access="write"'), `${route} (${lang}) missing write access`);
       assert.ok(html.includes(`data-lang="${expectedTgLang}"`), `${route} (${lang}) missing data-lang="${expectedTgLang}"`);
       assert.ok(html.includes('script[data-telegram-login]') && html.includes('var isTgWidget ='), `${route} (${lang}) missing soft-reload Telegram widget remount`);
@@ -635,7 +645,7 @@ try {
     assert.equal(addPageRegular.status, 200);
     const addRegularHtml = await addPageRegular.text();
     assert.ok(
-      addRegularHtml.includes('data-auth-url="https://photogramapp.com/auth/telegram/add"'),
+      /data-auth-url="https:\/\/photogramapp\.com\/auth\/telegram\/add\?state=[a-f0-9]{32}"/.test(addRegularHtml),
       `${addRoute} must still show Telegram widget when device has no Telegram-linked account`,
     );
   }
@@ -1722,7 +1732,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261230-v112', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261230-v113', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1760,7 +1770,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261230-v112"')
+    feedMusicHtml.includes('data-app-v="20261230-v113"')
       && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
       && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")

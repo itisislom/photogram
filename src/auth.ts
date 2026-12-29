@@ -18,7 +18,6 @@ import {
   parsePositiveId,
   purgePublicMediaEdgeCache,
   readJsonWithLimit,
-  recordFailureAtomic,
   releaseQuotaSlotAtomic,
   reserveQuotaSlotAtomic,
 } from './security';
@@ -144,6 +143,16 @@ export async function getSessionCreatedAtMs(env: Env, tokenHash: string, userId:
     .bind(tokenHash, userId)
     .first<{ created_at?: string | Date | null }>();
   return parseSessionTimestampMs(row?.created_at);
+}
+
+export async function getSessionAgeSeconds(env: Env, request: Request, userId: number): Promise<number | null> {
+  const tokenHash = await getSessionHashFromRequest(request);
+  if (!tokenHash) return null;
+  const row = await env.DB.prepare('SELECT created_at FROM sessions WHERE token_hash = ? AND user_id = ?')
+    .bind(tokenHash, userId)
+    .first<{ created_at?: string | Date | null }>();
+  const createdMs = parseSessionTimestampMs(row?.created_at);
+  return createdMs === null ? null : Math.max(0, Math.floor((Date.now() - createdMs) / 1000));
 }
 
 export async function checkNewDeviceSessionCooldown(
@@ -602,7 +611,10 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
   if (rawEmail.length > MAX_EMAIL_LEN) {
     return jsonError(t.common.networkError, 400);
   }
-  const email = rawEmail && EMAIL_RE.test(rawEmail) ? rawEmail : `${username}@photogram.local`;
+  const email =
+    rawEmail && EMAIL_RE.test(rawEmail) && !rawEmail.endsWith('@photogram.local')
+      ? rawEmail
+      : `${username}@photogram.local`;
   const password = typeof form.get('password') === 'string' ? (form.get('password') as string) : '';
   const displayName = (typeof form.get('display_name') === 'string' ? (form.get('display_name') as string) : '').trim();
 
@@ -727,6 +739,11 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
   ]);
 }
 
+const LOGIN_ATTEMPT_LIMIT = 5;
+const LOGIN_LOCK_SEC = 900;
+
+const loginRateKey = (userId: number): string => `login:uid:${Number(userId)}`;
+
 const DUMMY_PASSWORD_HASH = 'v2:100000:00112233445566778899aabbccddeeff:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 export async function handleLogin(request: Request, env: Env): Promise<Response> {
@@ -740,17 +757,6 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
       .bind(now - 86400, now)
       .run();
   } catch {}
-
-  const ipRateRow = await env.DB.prepare(
-    'SELECT attempts, locked_until, updated_at FROM auth_rate_limits WHERE key = ?',
-  )
-    .bind(ipRateKey)
-    .first<{ attempts: number; locked_until: number; updated_at: number }>();
-
-  if (ipRateRow && ipRateRow.locked_until > now) {
-    const remainingMinutes = Math.max(1, Math.ceil((ipRateRow.locked_until - now) / 60));
-    return jsonError(t.auth.errTooManyIpAttempts(remainingMinutes), 429);
-  }
 
   if (!checkContentLength(request, 65536)) {
     return jsonError(t.common.networkError, 413);
@@ -770,16 +776,10 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
     return jsonError(t.auth.errInvalidCredentials, 400);
   }
 
-  const userRateKey = `login:user:${login}`;
-  const userRateRow = await env.DB.prepare(
-    'SELECT attempts, locked_until, updated_at FROM auth_rate_limits WHERE key = ?',
-  )
-    .bind(userRateKey)
-    .first<{ attempts: number; locked_until: number; updated_at: number }>();
-
-  if (userRateRow && userRateRow.locked_until > now) {
-    const remainingMinutes = Math.max(1, Math.ceil((userRateRow.locked_until - now) / 60));
-    return jsonError(t.auth.errAccountLocked(remainingMinutes), 429);
+  const ipRate = await consumeBurstWithLockoutAtomic(env, ipRateKey, LOGIN_ATTEMPT_LIMIT, LOGIN_LOCK_SEC, LOGIN_LOCK_SEC);
+  if (!ipRate.allowed) {
+    const remainingMinutes = Math.max(1, Math.ceil((ipRate.lockedUntil - now) / 60));
+    return jsonError(t.auth.errTooManyIpAttempts(remainingMinutes), 429);
   }
 
   const user = await env.DB.prepare(
@@ -787,6 +787,13 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
   )
     .bind(login, login)
     .first<{ id: number; password_hash: string }>();
+
+  const userRateKey = user ? loginRateKey(user.id) : `login:user:${login}`;
+  const userRate = await consumeBurstWithLockoutAtomic(env, userRateKey, LOGIN_ATTEMPT_LIMIT, LOGIN_LOCK_SEC, LOGIN_LOCK_SEC);
+  if (!userRate.allowed) {
+    const remainingMinutes = Math.max(1, Math.ceil((userRate.lockedUntil - now) / 60));
+    return jsonError(t.auth.errAccountLocked(remainingMinutes), 429);
+  }
 
   if (user && isOutdatedPasswordFormat(password, user.password_hash)) {
     return jsonError(t.auth.errPageOutdated, 409, 'CLIENT_OUTDATED');
@@ -808,12 +815,7 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
   }
 
   if (!user || !valid) {
-    const [ipFail, userFail] = await Promise.all([
-      recordFailureAtomic(env, ipRateKey, 5, 900, 900),
-      recordFailureAtomic(env, userRateKey, 5, 900, 900),
-    ]);
-
-    if (ipFail.attempts >= 5 || userFail.attempts >= 5) {
+    if (ipRate.attempts >= LOGIN_ATTEMPT_LIMIT || userRate.attempts >= LOGIN_ATTEMPT_LIMIT) {
       return jsonError(t.auth.errLoginLocked15m, 429);
     }
     return jsonError(t.auth.errInvalidCredentials, 401);
@@ -914,17 +916,6 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
   const rateKey = `pwchange:user:${currentUser.id}`;
   const now = Math.floor(Date.now() / 1000);
 
-  const rateRow = await env.DB.prepare(
-    'SELECT attempts, locked_until, updated_at FROM auth_rate_limits WHERE key = ?',
-  )
-    .bind(rateKey)
-    .first<{ attempts: number; locked_until: number; updated_at: number }>();
-
-  if (rateRow && rateRow.locked_until > now) {
-    const remainingMinutes = Math.max(1, Math.ceil((rateRow.locked_until - now) / 60));
-    return jsonError(t.auth.errTooManyPwChangeAttempts(remainingMinutes), 429);
-  }
-
   const cooldown = await checkNewDeviceSessionCooldown(env, request, currentUser.id);
   if (!cooldown.allowed) {
     return newDeviceCooldownResponse(
@@ -981,6 +972,12 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     return jsonError(t.auth.errPageOutdated, 409, 'CLIENT_OUTDATED');
   }
 
+  const rate = await consumeBurstWithLockoutAtomic(env, rateKey, LOGIN_ATTEMPT_LIMIT, LOGIN_LOCK_SEC, LOGIN_LOCK_SEC);
+  if (!rate.allowed) {
+    const remainingMinutes = Math.max(1, Math.ceil((rate.lockedUntil - now) / 60));
+    return jsonError(t.auth.errTooManyPwChangeAttempts(remainingMinutes), 429);
+  }
+
   let valid = false;
   try {
     valid = await verifyPassword(currentPassword, userRow.password_hash, env);
@@ -992,8 +989,7 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     throw err;
   }
   if (!valid) {
-    const fail = await recordFailureAtomic(env, rateKey, 5, 900, 900);
-    if (fail.attempts >= 5) {
+    if (rate.attempts >= LOGIN_ATTEMPT_LIMIT) {
       return jsonError(t.auth.errTooManyPwChangeAttempts(15), 429);
     }
     return jsonError(t.auth.errCurrentPasswordWrong, 400);
@@ -1025,12 +1021,8 @@ export async function handleChangePassword(request: Request, env: Env): Promise<
     refreshSessionKey: oldSessionHash ? oldSessionHash.slice(0, 32) : undefined,
   });
 
-  await env.DB.prepare('DELETE FROM auth_rate_limits WHERE key IN (?, ?, ?)')
-    .bind(
-      rateKey,
-      `login:user:${currentUser.username.toLowerCase()}`,
-      `login:user:${String(currentUser.email || '').toLowerCase()}`,
-    )
+  await env.DB.prepare('DELETE FROM auth_rate_limits WHERE key IN (?, ?)')
+    .bind(rateKey, loginRateKey(currentUser.id))
     .run();
 
   const secure = isSecure(request);
