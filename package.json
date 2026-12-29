@@ -11,12 +11,18 @@
     "build:images": "esbuild imgdec-heic=src/client/decoders/heic.ts imgdec-tiff=src/client/decoders/tiff.ts imgdec-jxl=src/client/decoders/jxl.ts --bundle --format=iife --target=es2020 --minify --loader:.wasm=binary --define:process=undefined --define:import.meta.url=undefined --external:fs --external:path \"--banner:js=/* Photogram image decoders: libheif-js (LGPL-3.0), UTIF.js (MIT), @jsquash/jxl (Apache-2.0) | https://github.com/itisislom/photogram */\" --outdir=dist",
     "build:pages": "esbuild src/client/e2ee.ts --bundle --format=iife --target=es2020 --minify \"--banner:js=/* Photogram E2EE Client (GPL-3.0-only) | Source & License: https://github.com/itisislom/photogram/blob/main/src/client/LICENSE-GPL-3.0.txt | Includes qrcode-generator (MIT, Copyright (c) 2016 Kazuhiko Arase) */\" --outfile=dist/e2ee.js && npm run build:images && esbuild src/index.ts --bundle --format=esm --target=es2022 --outfile=dist/_worker.js && node -e \"const fs = require('fs'); ['icon.svg', 'icon.jpg', 'public/push-badge.svg', 'public/manifest.webmanifest', 'public/sw.js', 'public/_headers', 'public/google8204d54255a0546e.html', 'public/icon.png'].forEach(f => fs.copyFileSync(f, 'dist/' + f.split(/[/\\\\]/).pop()));\"",
     "deploy:pages": "npm run build:pages && wrangler pages deploy dist --project-name=photogramapp",
-    "test": "node tests/e2ee.test.mjs && node tests/backup.test.mjs && node tests/push.test.mjs && node tests/historySync.test.mjs && node tests/moderation.test.mjs && node tests/telegramAuth.test.mjs && node tests/authRegister.test.mjs && node tests/recommendations.test.mjs && node tests/storyReply.test.mjs",
+    "test": "node tests/dbBackup.test.mjs && node tests/errorReports.test.mjs && node tests/e2ee.test.mjs && node tests/backup.test.mjs && node tests/push.test.mjs && node tests/historySync.test.mjs && node tests/moderation.test.mjs && node tests/telegramAuth.test.mjs && node tests/authRegister.test.mjs && node tests/recommendations.test.mjs && node tests/storyReply.test.mjs",
+    "backup": "node tools/db-backup.mjs backup",
+    "backup:key": "node tools/db-backup.mjs key",
+    "backup:check": "node tools/db-backup.mjs check",
+    "backup:restore": "node tools/db-backup.mjs restore",
+    "errors": "node tools/errors.mjs",
     "db:local": "wrangler d1 execute photogram-db --local --file=src/db/schema.sql",
     "db:remote": "wrangler d1 execute photogram-db --remote --file=src/db/schema.sql"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241230.0",
+    "@electric-sql/pglite": "^0.6.4",
     "typescript": "^5.7.0",
     "wrangler": "^3.99.0"
   },

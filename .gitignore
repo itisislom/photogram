@@ -23,4 +23,5 @@ scripts/
 skills-lock.json
 *.pem
 *.key
-
+*.pgbackup
+*.pgbackup.partial

@@ -1,3 +1,4 @@
+import { handleClientError, reportServerError } from './errorReports';
 import {
   handleGetAccountKey,
   handleJoinWithAccountKey,
@@ -232,6 +233,9 @@ export default {
       Boolean(getTelegramBotUsername(activeEnv));
     try {
       let response = await handleRequest(request, activeEnv, url, ctx);
+      if (response.status >= 500) {
+        inBackground(ctx, reportServerError(activeEnv, request, APP_STYLE_VERSION, { name: `HTTP ${response.status}` }));
+      }
       if (
         request.method === 'GET' &&
         request.headers.get('X-Requested-With') === 'photogram-spa' &&
@@ -247,6 +251,7 @@ export default {
       return withSecurityHeaders(response, isMedia, url, allowTelegramWidget);
     } catch (err: any) {
       console.error(err);
+      inBackground(ctx, reportServerError(activeEnv, request, APP_STYLE_VERSION, err));
       return withSecurityHeaders(new Response('Internal Server Error', {
         status: 500,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' }
@@ -254,6 +259,10 @@ export default {
     }
   },
 };
+
+function inBackground(ctx: ExecutionContext | undefined, task: Promise<void>): void {
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
+}
 
 function isValidTimeZone(tz: string): boolean {
   if (!tz || tz.length > 64 || !/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(tz)) {
@@ -1217,6 +1226,10 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
 
     if ((pathname === '/api/profile/follow' || pathname === '/api/users/follow') && method === 'POST') {
       return handleToggleFollow(request, env);
+    }
+
+    if (pathname === '/api/client-error' && method === 'POST') {
+      return handleClientError(env, request);
     }
 
     if (pathname === '/api/telemetry' && method === 'POST') {

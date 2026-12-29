@@ -45,7 +45,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261229-v111';
+export const APP_STYLE_VERSION = '20261230-v112';
 
 let activeCspNonce = '';
 
@@ -108,6 +108,61 @@ ${seoHeadHtml}
 <link rel="apple-touch-icon" href="/icon.jpg">
 <link rel="manifest" href="/manifest.webmanifest">
 <title>${esc(title)}</title>
+${trustedScriptOpen()}
+(function() {
+  if (window.__pgErrorReports) return;
+  window.__pgErrorReports = true;
+  var sent = 0;
+  var seen = {};
+  function clean(raw) {
+    var text = String(raw || '').slice(0, 2000);
+    var property = /\\((?:reading|setting) '[A-Za-z_$][\\w$]{0,40}'\\)/.exec(text);
+    text = text
+      .replace(property ? property[0] : '', '')
+      .replace(/["'\\u0060\\u00ab\\u2018\\u201c][\\s\\S]*["'\\u0060\\u00bb\\u2019\\u201d]/, '*')
+      .replace(/["\\u0060\\u00ab\\u2018\\u201c][\\s\\S]*$/, '*')
+      .replace(/[a-z][a-z0-9+.-]*:\\/\\/\\S+/gi, 'URL')
+      .replace(/\\S+@\\S+/g, 'EMAIL')
+      .replace(/[^\\x20-\\x7e]+/g, ' ')
+      .slice(0, 300);
+    return property ? text + ' ' + property[0] : text;
+  }
+  function frames(raw) {
+    return String(raw || '').split('\\n').filter(function(line) {
+      return /^\\s*at .*:\\d+\\)?\\s*$/.test(line) || /^[\\w$.<>\\/]*@.*:\\d+\\s*$/.test(line);
+    }).slice(0, 8).map(function(line) {
+      return line.replace(/[?#][^:)\\s]*/g, '').replace(/(\\/(?:u|messages|requests|media|editpost)\\/)[^:)\\s]*/g, '$1x').slice(0, 300);
+    }).join('\\n');
+  }
+  function report(error, fallback) {
+    try {
+      var isError = error && typeof error === 'object' && typeof error.message === 'string';
+      if (!isError && !fallback) return;
+      var name = isError ? String(error.name || 'Error') : 'Error';
+      var message = clean(isError ? error.message : fallback);
+      var stack = isError ? String(error.stack || '') : '';
+      if (name === 'AbortError' || name === 'NotAllowedError') return;
+      if (/^Script error|ResizeObserver loop|Failed to fetch|Load failed|NetworkError|network error/i.test(message)) return;
+      if (/-extension:\\/\\//.test(stack)) return;
+      var key = name + '|' + message;
+      if (seen[key] || sent >= 5) return;
+      seen[key] = true;
+      sent++;
+      fetch('/api/client-error', {
+        method: 'POST',
+        credentials: 'omit',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, message: message, stack: frames(stack), path: location.pathname.replace(/^(\\/[^\\/]*\\/).+/, '$1x'), version: '${APP_STYLE_VERSION}' })
+      }).catch(function() {});
+    } catch (e) {}
+  }
+  window.addEventListener('error', function(ev) {
+    if (ev.error || ev.message) report(ev.error, ev.message);
+  });
+  window.addEventListener('unhandledrejection', function(ev) { report(ev.reason, ''); });
+})();
+</script>
 ${trustedScriptOpen()}
 (function() {
   var t;

@@ -215,7 +215,10 @@ Photogram/
 │   ├── storyReply.test.mjs             # E2EE story replies: delivery, single send, failure, request policy & D1 variable limit suite
 │   ├── moderation.test.mjs             # Workers AI moderation, ADMIN_PERMISSIONS, account deletion, exploremusic, exploretag, KLIPY GIF, cooldown & recommendations suite
 │   ├── telegramAuth.test.mjs           # Telegram Login, canonical redirects, link previews, media cache purge & Message Requests suite
+│   ├── errorReports.test.mjs           # Error collection: privacy, limits & Telegram alerts suite
+│   ├── dbBackup.test.mjs               # Encrypted database backup & verified restore suite (PGlite)
 │   └── authRegister.test.mjs           # Atomic registration quotas, v2 PASSWORD_PEPPER, weak passwords, browser login key, DB & session failure suite
+├── tools/                              # Database backup & restore, list of recorded errors
 ├── workers/
 │   └── realtime/
 │       ├── src/index.ts                # Durable Object UserHub (WebSocket Hibernation)
@@ -245,7 +248,7 @@ npm install
 ```
 
 ### 2. Configure Environment & Bindings
-Copy `wrangler.toml.example` to `wrangler.toml` and configure your Cloudflare R2 bucket, service binding to `photogram-realtime`, and secrets (`DATABASE_URL` for Neon PostgreSQL, `PASSWORD_PEPPER` for `v2` password hashing, VAPID keys for Web Push, `KLIPY_API` for GIF search/trending, `TELEGRAM_BOT_TOKEN` & `TELEGRAM_BOT_USERNAME` for Telegram Login, optional `IOS_EMOJI=on` to enable iOS-style emoji images; native system emoji are used by default) in `.dev.vars` locally or in Cloudflare Pages project settings.
+Copy `wrangler.toml.example` to `wrangler.toml` and configure your Cloudflare R2 bucket, service binding to `photogram-realtime`, and secrets (`DATABASE_URL` for Neon PostgreSQL, `PASSWORD_PEPPER` for `v2` password hashing, VAPID keys for Web Push, `KLIPY_API` for GIF search/trending, `TELEGRAM_BOT_TOKEN` & `TELEGRAM_BOT_USERNAME` for Telegram Login, optional `ALERT_TELEGRAM_CHAT_ID` for error alerts from the same bot, optional `IOS_EMOJI=on` to enable iOS-style emoji images; native system emoji are used by default) in `.dev.vars` locally or in Cloudflare Pages project settings.
 
 ### 3. Build, Test & Run Locally
 Build the client E2EE bundle + Pages worker and run the automated E2EE & security test suite:
@@ -266,6 +269,17 @@ Apply any pending SQL migrations in `src/db/migrations/` to Neon PostgreSQL, the
 npm run deploy:realtime
 npm run deploy:pages
 ```
+
+### 5. Errors & Backups
+Server failures and uncaught browser errors are grouped in the `error_events` table for 30 days. Quoted text, links, emails, long codes and usernames in addresses are cut out before storing. `npm run errors` lists them.
+
+```bash
+npm run backup:key                 # once: adds BACKUP_KEY to .dev.vars
+npm run backup                     # encrypted snapshot of the database in ~/Photogram-backups
+npm run backup:check -- <file>     # verify a file
+npm run backup:restore -- <file>   # into the empty database in RESTORE_DATABASE_URL
+```
+Keep `BACKUP_KEY` and `PASSWORD_PEPPER` in a password manager: without the first a backup cannot be opened, without the second nobody can sign in with a password after a restore. Media files in R2 are not part of the backup.
 
 ---
 

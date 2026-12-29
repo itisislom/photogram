@@ -479,6 +479,23 @@ CREATE TABLE IF NOT EXISTS message_history_copies (
 
 CREATE INDEX IF NOT EXISTS idx_msg_history_copies_user_conv ON message_history_copies(user_id, conversation_id, message_id DESC);
 
+CREATE TABLE IF NOT EXISTS error_events (
+    fingerprint   TEXT    PRIMARY KEY,
+    source        TEXT    NOT NULL,
+    name          TEXT    NOT NULL,
+    message       TEXT    NOT NULL DEFAULT '',
+    stack         TEXT    NOT NULL DEFAULT '',
+    route         TEXT    NOT NULL DEFAULT '',
+    app_version   TEXT    NOT NULL DEFAULT '',
+    browser       TEXT    NOT NULL DEFAULT '',
+    hits          INTEGER NOT NULL DEFAULT 1,
+    first_seen_at BIGINT  NOT NULL,
+    last_seen_at  BIGINT  NOT NULL,
+    alerted_at    BIGINT  NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_error_events_last_seen ON error_events(last_seen_at);
+
 CREATE OR REPLACE FUNCTION datetime(t text) RETURNS timestamptz AS $$
   SELECT CASE WHEN t = 'now' THEN clock_timestamp() ELSE t::timestamptz END
 $$ LANGUAGE sql;
