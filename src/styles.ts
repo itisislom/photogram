@@ -873,7 +873,7 @@ body {
   border-radius: 50%;
   object-fit: cover;
   background: var(--bg-secondary);
-  border: 2px solid #2196F3;
+  border: none;
   display: flex;
   align-items: center;
   justify-content: center;

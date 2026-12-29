@@ -46,8 +46,11 @@ window.pgGlide = (function() {
     el.__pgGlideBound = true;
     var host = el === document.scrollingElement ? window : el;
     host.addEventListener('touchstart', function() { stop(el); }, { passive: true });
-    host.addEventListener('wheel', function() {
-      if (el.__pgGlide && !el.__pgGlide.keepOnWheel) stop(el);
+    host.addEventListener('wheel', function(e) {
+      var state = el.__pgGlide;
+      if (!state || state.keepOnWheel) return;
+      var sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+      if (sideways === (state.axis === 'x')) stop(el);
     }, { passive: true });
   }
 
@@ -74,7 +77,7 @@ window.pgGlide = (function() {
     var limit = STIFFNESS * Math.abs(gap);
     var v0 = Math.max(-limit, Math.min(limit, Number(opts.velocity) || 0));
     var drift = v0 + STIFFNESS * gap;
-    var state = { to: to, snap: snap, onEnd: opts.onEnd || null, keepOnWheel: Boolean(opts.keepOnWheel), raf: 0, guard: 0 };
+    var state = { axis: axis, to: to, snap: snap, onEnd: opts.onEnd || null, keepOnWheel: Boolean(opts.keepOnWheel), raf: 0, guard: 0 };
     var startTs = performance.now();
     el.__pgGlide = state;
     function step() {

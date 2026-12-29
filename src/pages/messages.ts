@@ -1766,7 +1766,7 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
   async function startEditMode(msgId, row) {
     if (!msgId || !row || !inputEl) return;
     var startKind = row.getAttribute('data-msg-kind') || '';
-    if (startKind === 'voice' || startKind === 'post' || startKind === 'story' || row.querySelector('.dm-voice-msg, .voice-bubble, .shared-post-bubble, .shared-story-bubble')) return;
+    if (startKind === 'voice' || startKind === 'gif' || startKind === 'post' || startKind === 'story' || row.querySelector('.dm-msg-gif, .dm-voice-msg, .voice-bubble, .shared-post-bubble, .shared-story-bubble')) return;
     cancelReplyMode();
     var currentText = '';
     var existingMedia = null;
@@ -5249,7 +5249,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
       var rowKindCtx = row.getAttribute('data-msg-kind') || '';
       var isVoiceRow = rowKindCtx === 'voice' || Boolean(row.querySelector('.dm-voice-msg, .voice-bubble'));
       var isPostRow = rowKindCtx === 'post' || rowKindCtx === 'story' || Boolean(row.querySelector('.shared-post-bubble, .shared-story-bubble'));
-      var canEditMsg = !isReqLocked && row.classList.contains('mine') && !isVoiceRow && !isPostRow && !row.querySelector('.dm-msg-decrypt-err');
+      var isGifRow = rowKindCtx === 'gif' || Boolean(row.querySelector('.dm-msg-gif'));
+      var canEditMsg = !isReqLocked && row.classList.contains('mine') && !isVoiceRow && !isGifRow && !isPostRow && !row.querySelector('.dm-msg-decrypt-err');
       msgEditBtn.style.display = canEditMsg ? 'flex' : 'none';
     }
     if (msgDeleteBtn) {
