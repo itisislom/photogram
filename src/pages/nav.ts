@@ -1,3 +1,4 @@
+import { LOGO_OUTLINE } from '../assets';
 import { Translations, ru } from '../languages';
 import { esc } from './layout';
 
@@ -20,5 +21,5 @@ export function renderBottomNav(activeTab: 'feed' | 'explore' | 'profile' | 'cre
 }
 
 export function renderBrand(): string {
-  return '<div class="top-bar-title top-bar-brand"><img src="/icon.svg?v=2" width="28" height="28" alt="" draggable="false"><span>Photogram</span></div>';
+  return `<div class="top-bar-title top-bar-brand">${LOGO_OUTLINE}<span>Photogram</span></div>`;
 }

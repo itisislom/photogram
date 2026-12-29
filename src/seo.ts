@@ -341,6 +341,8 @@ export function buildRobotsTxt(): string {
     'Allow: /icon.png',
     'Allow: /icon.jpg',
     'Allow: /favicon.ico',
+    'Allow: /favicon.svg',
+    'Allow: /favicon.png',
     'Allow: /manifest.webmanifest',
   ];
 

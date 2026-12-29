@@ -1,4 +1,5 @@
 import { ICON_JPG_BASE64 } from './iconJpgBase64';
+import { FAVICON_PNG_BASE64 } from './faviconPngBase64';
 import { ICON_PNG_BASE64 } from './iconPngBase64';
 
 export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
@@ -22,6 +23,25 @@ export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51
 </svg>`;
 
 export const LOGO_MARK = `<svg viewBox="64 74 384 384" fill="#FFFFFF" aria-hidden="true"><path fill-rule="evenodd" d="M203 132h106c13 0 25 7 32 18l13 22h18c35 0 60 25 60 60v108c0 35-25 60-60 60H140c-35 0-60-25-60-60V232c0-35 25-60 60-60h18l13-22c7-11 19-18 32-18zM256 206a78 78 0 1 0 0 156 78 78 0 0 0 0-156z"/><circle cx="256" cy="284" r="42"/></svg>`;
+
+export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="72 82 368 368" width="192" height="192">
+  <defs>
+    <linearGradient id="photogram-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4FB8FF"/>
+      <stop offset="1" stop-color="#1F6BF0"/>
+    </linearGradient>
+    <radialGradient id="photogram-glow" cx="1" cy="1" r="1.05">
+      <stop offset="0" stop-color="#FFC25C"/>
+      <stop offset=".42" stop-color="#FF7A9C"/>
+      <stop offset="1" stop-color="#FF7A9C" stop-opacity="0"/>
+    </radialGradient>
+    <path id="photogram-camera" fill-rule="evenodd" d="M203 132h106c13 0 25 7 32 18l13 22h18c35 0 60 25 60 60v108c0 35-25 60-60 60H140c-35 0-60-25-60-60V232c0-35 25-60 60-60h18l13-22c7-11 19-18 32-18zM256 206a78 78 0 1 0 0 156 78 78 0 0 0 0-156zM256 242a42 42 0 1 0 0 84 42 42 0 0 0 0-84z"/>
+  </defs>
+  <use href="#photogram-camera" fill="url(#photogram-gradient)"/>
+  <use href="#photogram-camera" fill="url(#photogram-glow)"/>
+</svg>`;
+
+export const LOGO_OUTLINE = `<svg viewBox="60 70 392 392" width="28" height="28" fill="none" stroke="currentColor" stroke-width="32" stroke-linejoin="round" aria-hidden="true"><path d="M203 132h106c13 0 25 7 32 18l13 22h18c35 0 60 25 60 60v108c0 35-25 60-60 60H140c-35 0-60-25-60-60V232c0-35 25-60 60-60h18l13-22c7-11 19-18 32-18z"/><circle cx="256" cy="284" r="64"/></svg>`;
 
 export const PUSH_BADGE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="64 74 384 384" width="96" height="96">
   <style>
@@ -49,6 +69,10 @@ export function getIconJpgBytes(): Uint8Array {
 
 export function getIconPngBytes(): Uint8Array {
   return decodeBase64Bytes(ICON_PNG_BASE64);
+}
+
+export function getFaviconPngBytes(): Uint8Array {
+  return decodeBase64Bytes(FAVICON_PNG_BASE64);
 }
 
 export function getManifestJson(theme?: string): string {

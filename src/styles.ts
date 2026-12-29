@@ -14080,9 +14080,9 @@ body:has(.modal-backdrop.visible, .comments-sheet-backdrop.visible, .likelist-sh
   letter-spacing: -0.6px;
 }
 
-.top-bar-brand img {
+.top-bar-brand svg {
   display: block;
-  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .bottom-nav-item.active .nav-fill {

@@ -45,7 +45,7 @@ const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-export const APP_STYLE_VERSION = '20261228-v109';
+export const APP_STYLE_VERSION = '20261229-v110';
 
 let activeCspNonce = '';
 
@@ -102,9 +102,9 @@ export function layout(
 <meta name="apple-mobile-web-app-title" content="Photogram">
 <meta name="application-name" content="Photogram">
 ${seoHeadHtml}
-<link rel="icon" type="image/svg+xml" href="/icon.svg?v=2">
-<link rel="icon" type="image/png" sizes="192x192" href="/icon.png">
-<link rel="shortcut icon" href="/icon.png">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="/favicon.png">
+<link rel="shortcut icon" href="/favicon.png">
 <link rel="apple-touch-icon" href="/icon.jpg">
 <link rel="manifest" href="/manifest.webmanifest">
 <title>${esc(title)}</title>

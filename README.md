@@ -150,7 +150,7 @@ Photogram/
 ├── public/
 │   ├── _headers                        # Static security & cache headers
 │   ├── google8204d54255a0546e.html     # Google Search Console verification file
-│   ├── icon.png                        # 192x192 circular favicon PNG
+│   ├── icon.png                        # 192x192 circular app icon PNG
 │   ├── manifest.webmanifest            # PWA application manifest
 │   ├── push-badge.svg                  # Adaptive monochrome camera badge for OS push status bar
 │   └── sw.js                           # Service Worker & Web Push handler

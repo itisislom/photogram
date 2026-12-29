@@ -1354,7 +1354,12 @@ try {
   const iconSvgText = await iconSvgRes.text();
   assert.ok(iconSvgText.includes('<circle cx="256" cy="256" r="256"'), 'icon.svg must fill full circle without rounded-rect gap');
 
-  for (const pngRoute of ['/icon.png', '/favicon.ico']) {
+  const faviconSvgRes = await worker.fetch(new Request('https://photogramapp.com/favicon.svg'), envTg);
+  assert.equal(faviconSvgRes.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+  assert.ok(!(await faviconSvgRes.text()).includes('r="256"'), 'The tab icon must be the camera itself, without the round background');
+  assert.ok(homeGuestHtml.includes('type="image/svg+xml" href="/favicon.svg"'), 'HTML head must use the camera tab icon');
+
+  for (const pngRoute of ['/icon.png', '/favicon.png', '/favicon.ico']) {
     const pngRes = await worker.fetch(new Request(`https://photogramapp.com${pngRoute}`), envTg);
     assert.equal(pngRes.status, 200);
     assert.equal(pngRes.headers.get('content-type'), 'image/png');
@@ -1362,7 +1367,7 @@ try {
     assert.equal(pngBytes[0], 0x89);
     assert.equal(pngBytes[1], 0x50);
   }
-  assert.ok(homeGuestHtml.includes('rel="icon" type="image/png" sizes="192x192" href="/icon.png"'), 'HTML head must advertise 192x192 circular PNG icon');
+  assert.ok(homeGuestHtml.includes('rel="icon" type="image/png" sizes="192x192" href="/favicon.png"'), 'HTML head must advertise the 192x192 camera PNG icon');
 
   for (const [hlCode, expectedToken] of [['en', 'Photogram (Fotogram) — Share Photos'], ['uz', 'Suratlar, hikoyalar'], ['kz', 'Фото, оқиғалар']]) {
     const hlRes = await worker.fetch(new Request(`https://photogramapp.com/?hl=${hlCode}`), envTg);
@@ -1705,7 +1710,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261228-v109', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261229-v110', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1743,7 +1748,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261228-v109"')
+    feedMusicHtml.includes('data-app-v="20261229-v110"')
       && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
       && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")
