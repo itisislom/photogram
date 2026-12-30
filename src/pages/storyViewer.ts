@@ -153,12 +153,15 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var ringCache = { byUserId: {}, byUsername: {} };
   var checkedRingAt = { uid: {}, uname: {} };
   var localSeenIds = {};
+  var localLikes = {};
+  var removedIds = {};
   var activeFeedPromise = null;
   var activeRingsPromise = null;
   var hydrateTimer = null;
 
   function isStoryActive(it, now) {
     if (!it || (!it.dataUrl && !it.imageUrl && !it.imageKey)) return false;
+    if (removedIds[String(it.id || '')]) return false;
     var created = Number(it.createdAt || 0);
     if (!Number.isFinite(created) || created <= 0) return false;
     var exp = Number(it.expiresAt || (created + STORY_TTL_MS));
@@ -189,9 +192,28 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (rObj.username) ringCache.byUsername[rObj.username] = rObj;
   }
 
-  function storeUserStoriesInCache(uid, uname, list) {
+  function isStoryLiked(it) {
+    var own = it ? localLikes[String(it.id || '')] : null;
+    return own ? own.liked : Boolean(it && it.liked);
+  }
+
+  function mergeLocalLikes(list, askedAt) {
+    for (var i = 0; i < list.length; i++) {
+      var own = localLikes[String(list[i].id || '')];
+      if (!own) continue;
+      if (askedAt && !own.busy && askedAt >= own.settledAt) {
+        own.liked = Boolean(list[i].liked);
+        own.confirmed = own.liked;
+      } else {
+        list[i].liked = own.liked;
+      }
+    }
+  }
+
+  function storeUserStoriesInCache(uid, uname, list, askedAt) {
     var now = Date.now();
     var fresh = Array.isArray(list) ? list.filter(function(it) { return isStoryActive(it, now); }) : [];
+    mergeLocalLikes(fresh, askedAt || 0);
     var uidStr = uid ? String(uid) : '';
     var unameLow = uname ? String(uname).trim().toLowerCase() : '';
     if (fresh.length > 0) {
@@ -269,9 +291,14 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     return curUid > 0 ? (Number(item.authorId || 0) === curUid) : Boolean(item.id && String(item.id).indexOf('local_') === 0);
   }
 
-  function seedServerFeed(ownList, groups) {
-    var own = Array.isArray(ownList) ? ownList.slice() : [];
-    var grps = Array.isArray(groups) ? groups.slice() : [];
+  function seedServerFeed(ownList, groups, askedAt) {
+    var isKept = function(it) { return Boolean(it && !removedIds[String(it.id || '')]); };
+    var own = Array.isArray(ownList) ? ownList.filter(isKept) : [];
+    var grps = (Array.isArray(groups) ? groups : []).filter(function(g) {
+      if (!g || !Array.isArray(g.stories)) return false;
+      g.stories = g.stories.filter(isKept);
+      return g.stories.length > 0;
+    });
     storyCache.ownStories = own;
     storyCache.followedGroups = grps;
     storyCache.byUserId = {};
@@ -281,7 +308,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     storyCache.fetchedAt = Date.now();
     var curUid = Number(window.__pgStoriesCurrentUserId || window.__pgE2eeUserId || 0);
     if (own.length > 0) {
-      storeUserStoriesInCache(own[0].authorId || curUid, own[0].authorUsername || '', own);
+      storeUserStoriesInCache(own[0].authorId || curUid, own[0].authorUsername || '', own, askedAt);
     } else if (curUid > 0) {
       checkedRingAt.uid[String(curUid)] = Date.now();
     }
@@ -289,7 +316,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       var g = grps[i];
       if (!g || !Array.isArray(g.stories) || !g.stories.length) continue;
       var u = g.user || {};
-      storeUserStoriesInCache(u.id || g.stories[0].authorId, u.username || g.stories[0].authorUsername, g.stories);
+      storeUserStoriesInCache(u.id || g.stories[0].authorId, u.username || g.stories[0].authorUsername, g.stories, askedAt);
     }
     applyRingsToRoot(document, true);
     return storyCache;
@@ -305,6 +332,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       return storyCache;
     }
     activeFeedPromise = (async function() {
+      var askedAt = Date.now();
       try {
         var res = await fetch('/api/stories/feed', {
           method: 'GET',
@@ -314,7 +342,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
           var d = await res.json().catch(function() { return null; });
           if (d && d.success) {
             if (d.currentUserId) window.__pgStoriesCurrentUserId = Number(d.currentUserId);
-            seedServerFeed(d.ownStories || [], d.followedGroups || []);
+            seedServerFeed(d.ownStories || [], d.followedGroups || [], askedAt);
           }
         }
       } catch (e) {}
@@ -663,6 +691,14 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     likeBtn.setAttribute('aria-pressed', liked ? 'true' : 'false');
   }
 
+  async function loadChatStoryLike(item) {
+    item.fromChat = false;
+    var serverItem = await findServerStory(item);
+    if (!serverItem) return;
+    item.liked = Boolean(serverItem.liked);
+    if (stories[activeIdx] === item) syncLikeBtn(isStoryLiked(item));
+  }
+
   function warmStoryMusic(list, idx) {
     if (!Array.isArray(list) || !window.pgItunes || typeof window.pgItunes.resolve !== 'function') return;
     var indices = [idx - 1, idx + 1, idx + 2];
@@ -822,7 +858,9 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       warmStoryMusic(stories, activeIdx);
     }
     var isOwn = isOwnStoryItem(item);
-    if (deleteBtn) deleteBtn.style.display = isOwn ? 'flex' : 'none';
+    var canDelete = isOwn || Boolean(item.canDelete);
+    if (deleteBtn) deleteBtn.style.display = canDelete ? 'flex' : 'none';
+    if (moreBtn) moreBtn.style.display = canDelete ? '' : 'none';
     if (likeBtn) likeBtn.style.display = isOwn ? 'none' : 'flex';
     if (item.id) markStorySeen(item.id, item);
     if (!Array.isArray(item.viewers)) item.viewers = [];
@@ -830,8 +868,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     var viewsCount = typeof item.viewersCount === 'number' ? item.viewersCount : item.viewers.length;
     if (viewsBtn) viewsBtn.style.display = isOwn ? 'inline-flex' : 'none';
     if (replyPill) replyPill.style.display = isOwn ? 'none' : 'flex';
-    var likedByCurrent = Boolean(item.liked);
-    syncLikeBtn(likedByCurrent);
+    syncLikeBtn(isStoryLiked(item));
+    if (item.fromChat && !isOwn) loadChatStoryLike(item);
     renderProgressSegments();
     warmUpcoming();
     stopTicker();
@@ -922,6 +960,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (uidStr && /^[0-9]+$/.test(uidStr)) qs.push('user_id=' + encodeURIComponent(uidStr));
     if (unameStr) qs.push('username=' + encodeURIComponent(unameStr));
     if (!qs.length) return null;
+    var askedAt = Date.now();
     try {
       var res = await fetch('/api/stories/user?' + qs.join('&'), {
         method: 'GET',
@@ -930,8 +969,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       if (!res.ok) return null;
       var d = await res.json().catch(function() { return null; });
       if (!d || !d.success || !Array.isArray(d.stories)) return null;
-      storeUserStoriesInCache(Number(d.userId || uidStr || 0), unameStr, d.stories);
-      return d.stories;
+      storeUserStoriesInCache(Number(d.userId || uidStr || 0), unameStr, d.stories, askedAt);
+      return d.stories.filter(function(it) { return !removedIds[String(it.id || '')]; });
     } catch (fe) {
       return null;
     }
@@ -1079,6 +1118,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
             return;
           }
         }
+        if (delId) removedIds[delId] = true;
         stories.splice(activeIdx, 1);
         if (typeof optsRef.onDelete === 'function') {
           try { optsRef.onDelete(delId, stories.slice()); } catch (de) {}
@@ -1142,42 +1182,52 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     });
   }
 
-  var likeBusy = false;
+  async function sendStoryLike(sid, own) {
+    if (own.busy) return;
+    own.busy = true;
+    while (own.liked !== own.confirmed) {
+      var saved = false;
+      try {
+        var res = await fetch('/api/stories/like', {
+          method: 'POST',
+          credentials: 'same-origin',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ story_id: Number(sid), liked: own.liked })
+        });
+        var d = await res.json().catch(function() { return null; });
+        if (res.ok && d && d.success) {
+          own.confirmed = Boolean(d.liked);
+          saved = true;
+        }
+      } catch (le) {}
+      if (!saved) {
+        own.liked = own.confirmed;
+        if (window.showAppToast) window.showAppToast(cfg.networkError);
+      }
+    }
+    own.busy = false;
+    own.settledAt = Date.now();
+    var shown = stories[activeIdx];
+    if (shown && String(shown.id) === sid) {
+      shown.liked = own.liked;
+      syncLikeBtn(own.liked);
+    }
+  }
+
   if (likeBtn) {
-    likeBtn.addEventListener('click', async function(e) {
+    likeBtn.addEventListener('click', function(e) {
       e.stopPropagation();
       var item = stories[activeIdx];
-      if (!item || isOwnStoryItem(item) || likeBusy) return;
+      if (!item || isOwnStoryItem(item)) return;
       var sid = String(item.id || '');
-      var prevLiked = Boolean(item.liked);
-      item.liked = !prevLiked;
-      syncLikeBtn(item.liked);
-      if (/^[0-9]+$/.test(sid)) {
-        likeBusy = true;
-        try {
-          var res = await fetch('/api/stories/like', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ story_id: Number(sid) })
-          });
-          var d = await res.json().catch(function() { return null; });
-          if (res.ok && d && d.success) {
-            item.liked = Boolean(d.liked);
-          } else {
-            item.liked = prevLiked;
-          }
-        } catch (le) {
-          item.liked = prevLiked;
-        }
-        likeBusy = false;
-        if (stories[activeIdx] && String(stories[activeIdx].id) === sid) {
-          syncLikeBtn(item.liked);
-        }
-      }
-      if (typeof optsRef.onToggleLike === 'function') {
-        try { optsRef.onToggleLike(item.id, item.liked, item); } catch (le) {}
-      }
+      if (!/^[0-9]+$/.test(sid)) return;
+      var before = isStoryLiked(item);
+      var own = localLikes[sid] || (localLikes[sid] = { liked: before, confirmed: before, busy: false, settledAt: 0 });
+      own.liked = !before;
+      item.liked = own.liked;
+      syncLikeBtn(own.liked);
+      sendStoryLike(sid, own);
     });
   }
 

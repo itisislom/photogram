@@ -60,6 +60,7 @@ export interface SerializedStoryItem {
   music: SerializedStoryMusic | null;
   liked: boolean;
   viewedByMe: boolean;
+  canDelete: boolean;
   viewersCount?: number;
   viewers?: SerializedStoryViewer[];
 }
@@ -201,6 +202,7 @@ async function hydrateStoriesForRows(
   env: Env,
   rows: StoryDbRow[],
   viewerUserId: number,
+  canDeleteAny: boolean,
 ): Promise<SerializedStoryItem[]> {
   if (!rows || rows.length === 0) return [];
 
@@ -314,6 +316,7 @@ async function hydrateStoriesForRows(
       music,
       liked: likedByMeSet.has(sidNum),
       viewedByMe: viewedByMeSet.has(sidNum),
+      canDelete: isOwn || canDeleteAny,
     };
 
     if (isOwn) {
@@ -401,6 +404,7 @@ async function loadStoryAuthorSignals(
 export async function getStoriesFeedForUser(
   env: Env,
   currentUserId: number,
+  canDeleteAny: boolean,
 ): Promise<{
   ownStories: SerializedStoryItem[];
   followedGroups: FollowedStoryGroup[];
@@ -426,7 +430,7 @@ export async function getStoriesFeedForUser(
     .bind(nowIso, currentUserId)
     .all<StoryDbRow>();
 
-  const hydrated = await hydrateStoriesForRows(env, (rowsRes.results || []).slice().reverse(), currentUserId);
+  const hydrated = await hydrateStoriesForRows(env, (rowsRes.results || []).slice().reverse(), currentUserId, canDeleteAny);
   const ownStories: SerializedStoryItem[] = [];
   const byAuthor = new Map<number, SerializedStoryItem[]>();
 
@@ -604,6 +608,7 @@ export async function handleCreateStory(request: Request, env: Env): Promise<Res
     music: m,
     liked: false,
     viewedByMe: false,
+    canDelete: true,
     viewers: [],
     viewersCount: 0,
   };
@@ -619,7 +624,7 @@ export async function handleGetStoriesFeed(request: Request, env: Env): Promise<
   if (!allowed) return jsonError('Too many requests', 429);
 
   await pruneExpiredStories(env);
-  const feed = await getStoriesFeedForUser(env, currentUser.id);
+  const feed = await getStoriesFeedForUser(env, currentUser.id, hasAdminPermission(currentUser, env, 'posts.delete'));
   return jsonResponse({
     success: true,
     currentUserId: Number(currentUser.id),
@@ -775,7 +780,7 @@ export async function handleGetUserStories(request: Request, env: Env, url: URL)
     .bind(targetUser.id, nowIso)
     .all<StoryDbRow>();
 
-  const stories = await hydrateStoriesForRows(env, rowsRes.results || [], viewerId);
+  const stories = await hydrateStoriesForRows(env, rowsRes.results || [], viewerId, hasAdminPermission(viewer, env, 'posts.delete'));
   return jsonResponse({ success: true, userId: Number(targetUser.id), stories });
 }
 
@@ -816,7 +821,7 @@ export async function handleToggleStoryLike(request: Request, env: Env): Promise
   const allowed = await consumeRateLimitAtomic(env, `story:like:${currentUser.id}`, 60, 60);
   if (!allowed) return jsonError('Too many requests', 429);
 
-  const parsed = await readJsonWithLimit<{ story_id?: unknown }>(request, 4096);
+  const parsed = await readJsonWithLimit<{ story_id?: unknown; liked?: unknown }>(request, 4096);
   if (!parsed.ok) return jsonError('Bad request', parsed.status);
   const storyId = parsePositiveId(parsed.data?.story_id);
   if (!storyId) return jsonError('Invalid story id', 400);
@@ -845,7 +850,11 @@ export async function handleToggleStoryLike(request: Request, env: Env): Promise
     .bind(storyId, currentUser.id)
     .first<{ story_id: number }>();
 
-  let liked = false;
+  const wanted = typeof parsed.data?.liked === 'boolean' ? parsed.data.liked : !existing;
+  if (wanted === Boolean(existing)) {
+    return jsonResponse({ success: true, liked: wanted });
+  }
+
   if (existing) {
     await env.DB.prepare('DELETE FROM story_likes WHERE story_id = ?1 AND user_id = ?2')
       .bind(storyId, currentUser.id)
@@ -856,7 +865,6 @@ export async function handleToggleStoryLike(request: Request, env: Env): Promise
       type: 'story_like',
       storyId,
     });
-    liked = false;
   } else {
     await env.DB.prepare('INSERT OR IGNORE INTO story_likes (story_id, user_id, created_at) VALUES (?1, ?2, ?3)')
       .bind(storyId, currentUser.id, nowIso)
@@ -867,11 +875,10 @@ export async function handleToggleStoryLike(request: Request, env: Env): Promise
       type: 'story_like',
       storyId,
     });
-    liked = true;
   }
-  await adjustAffinity(env, Number(currentUser.id), Number(story.user_id), liked ? STORY_LIKE_AFFINITY : -STORY_LIKE_AFFINITY);
+  await adjustAffinity(env, Number(currentUser.id), Number(story.user_id), wanted ? STORY_LIKE_AFFINITY : -STORY_LIKE_AFFINITY);
 
-  return jsonResponse({ success: true, liked });
+  return jsonResponse({ success: true, liked: wanted });
 }
 
 export async function handleDeleteStory(request: Request, env: Env): Promise<Response> {

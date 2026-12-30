@@ -1657,6 +1657,23 @@ try {
   assert.equal(bobLikeRes.status, 200);
   assert.equal((await bobLikeRes.json()).liked, true);
 
+  const bobSetLike = async (liked) => (await worker.fetch(
+    new Request('https://photogramapp.com/api/stories/like', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, Origin: 'https://photogramapp.com', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ story_id: Number(createAliceJson.story.id), liked }),
+    }),
+    envTg,
+  )).json();
+  const likeRows = () => sqlite.prepare('SELECT COUNT(*) AS n FROM story_likes WHERE story_id = ? AND user_id = ?').get(Number(createAliceJson.story.id), bobUserId).n;
+  assert.equal((await bobSetLike(true)).liked, true, 'Liking an already liked story MUST NOT remove the like');
+  assert.equal(likeRows(), 1);
+  assert.equal((await bobSetLike(false)).liked, false);
+  assert.equal((await bobSetLike(false)).liked, false, 'Removing a missing like MUST NOT add one');
+  assert.equal(likeRows(), 0);
+  assert.equal((await bobSetLike(true)).liked, true);
+  assert.equal(likeRows(), 1);
+
   const bobViewersForbidden = await worker.fetch(
     new Request(`https://photogramapp.com/api/stories/viewers?story_id=${createAliceJson.story.id}`, {
       headers: { Cookie: bobSessionCookie },
@@ -1691,6 +1708,35 @@ try {
     envTg,
   );
   assert.equal(bobDeleteForbidden.status, 403, 'Non-author must get 403 on story delete');
+
+  const storiesOfAlice = async (cookie, env) => (await (
+    await worker.fetch(new Request(`https://photogramapp.com/api/stories/user?user_id=${aliceId}`, { headers: cookie ? { Cookie: cookie } : {} }), env)
+  ).json()).stories;
+  const envStoryAdmin = { ...envTg, ADMIN_PERMISSIONS: `${bobUserId}:posts.delete` };
+  const envOtherAdmin = { ...envTg, ADMIN_PERMISSIONS: `${bobUserId}:comments.delete` };
+  const canDeleteFlags = async (cookie, env) => {
+    const flags = new Set((await storiesOfAlice(cookie, env)).map((st) => st.canDelete));
+    assert.equal(flags.size, 1);
+    return flags.has(true);
+  };
+  assert.equal(await canDeleteFlags(bobSessionCookie, envTg), false, 'A regular viewer MUST NOT see the delete action');
+  assert.equal(await canDeleteFlags('', envStoryAdmin), false, 'A guest MUST NOT see the delete action');
+  assert.equal(await canDeleteFlags(bobSessionCookie, envOtherAdmin), false, 'Other admin rights MUST NOT allow deleting stories');
+  assert.equal(await canDeleteFlags(bobSessionCookie, envStoryAdmin), true, 'An admin MUST see the delete action on stories of others');
+  assert.equal(await canDeleteFlags(aliceSessionCookie, envTg), true, 'The author MUST see the delete action');
+  const moderatedId = Number(sqlite.prepare('INSERT INTO stories (user_id, image_key, created_at, expires_at) VALUES (?, ?, ?, ?)')
+    .run(aliceId, 'stories/moderated.webp', new Date().toISOString(), new Date(Date.now() + 3600000).toISOString()).lastInsertRowid);
+  const deleteModerated = (env) => worker.fetch(
+    new Request('https://photogramapp.com/api/stories/delete', {
+      method: 'POST',
+      headers: { Cookie: bobSessionCookie, Origin: 'https://photogramapp.com', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ story_id: moderatedId }),
+    }),
+    env,
+  );
+  assert.equal((await deleteModerated(envOtherAdmin)).status, 403);
+  assert.equal((await deleteModerated(envStoryAdmin)).status, 200, 'An admin MUST be able to delete a story of another user');
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM stories WHERE id = ?').get(moderatedId).n, 0);
 
   const aliceDeleteOk = await worker.fetch(
     new Request('https://photogramapp.com/api/stories/delete', {
@@ -1748,7 +1794,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261230-v115', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261230-v116', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1786,7 +1832,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261230-v115"')
+    feedMusicHtml.includes('data-app-v="20261230-v116"')
       && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
       && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")

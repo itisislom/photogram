@@ -2570,7 +2570,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         authorAvatar: avKey,
         authorVerified: Boolean(ss.authorVerified),
         music: ss.music || null,
-        liked: false
+        liked: false,
+        fromChat: true
       }], 0);
     });
 

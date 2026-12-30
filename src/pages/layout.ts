@@ -47,7 +47,7 @@ const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="no
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
 declare const __E2EE_INTEGRITY__: string;
 
-export const APP_STYLE_VERSION = '20261230-v115';
+export const APP_STYLE_VERSION = '20261230-v116';
 const E2EE_INTEGRITY = typeof __E2EE_INTEGRITY__ === 'string' ? __E2EE_INTEGRITY__ : '';
 
 let activeCspNonce = '';

@@ -491,7 +491,11 @@ window.addEventListener('keydown', function() {
   window.__pgKeyInWindow = Boolean(document.querySelector('.modal-backdrop.visible, .comments-sheet-backdrop.visible, .likelist-sheet-backdrop.visible, .share-sheet-backdrop.visible, .choosemusic-backdrop.visible, .story-viewer-backdrop.visible'));
 }, true);
 window.pgSheetDim = function(sheet, progress) {
-  var base = document.documentElement.getAttribute('data-theme') === 'dark' ? 0.75 : 0.6;
+  if (!sheet.style.backgroundColor) {
+    var alpha = /^rgba\\([^)]*,\\s*([0-9.]+)\\)$/.exec(getComputedStyle(sheet).backgroundColor);
+    sheet.__pgDimBase = alpha ? Number(alpha[1]) : 1;
+  }
+  var base = sheet.__pgDimBase;
   var gone = Math.max(0, Math.min(1, progress));
   sheet.style.backgroundColor = 'rgba(0, 0, 0, ' + Math.max(0.05, base * (1 - gone * 0.75)).toFixed(3) + ')';
 };

@@ -1245,7 +1245,9 @@ ${renderCommentsSheetScript(t)}
     var currentGroups = Array.isArray(initialFeed.followedGroups) ? initialFeed.followedGroups.slice() : [];
 
     if (window.pgStories && typeof window.pgStories.seedServerFeed === 'function') {
-      window.pgStories.seedServerFeed(ownStories, currentGroups);
+      var seeded = window.pgStories.seedServerFeed(ownStories, currentGroups);
+      ownStories = seeded.ownStories.slice();
+      currentGroups = seeded.followedGroups.slice();
     }
 
     function paintFollowedGroups(groups) {
@@ -1367,7 +1369,14 @@ ${renderCommentsSheetScript(t)}
       if (Number(uid) === Number(i18n.currentUserId || 0)) {
         ownStories = Array.isArray(remaining) ? remaining : [];
         syncOwnStoryRing(true);
+        return;
       }
+      currentGroups = currentGroups.filter(function(g) {
+        if (Number(g.user.id) !== Number(uid)) return true;
+        g.stories = Array.isArray(remaining) ? remaining : [];
+        return g.stories.length > 0;
+      });
+      paintFollowedGroups(currentGroups);
     };
 
     function syncOwnStoryRing(showRing) {

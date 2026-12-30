@@ -584,7 +584,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       await pruneExpiredStories(env);
       const [feedData, storiesFeed] = await Promise.all([
         getPersonalizedFeed(env, user.id),
-        getStoriesFeedForUser(env, user.id),
+        getStoriesFeedForUser(env, user.id, hasAdminPermission(user, env, 'posts.delete')),
       ]);
       return html(
         () => feedPage(
