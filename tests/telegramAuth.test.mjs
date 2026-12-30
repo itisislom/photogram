@@ -1874,6 +1874,7 @@ try {
       && feedMusicHtml.includes('id="storyViewerViewsBtn"')
       && feedMusicHtml.includes('id="storyViewerViewsCount"')
       && feedMusicHtml.includes('window.pgStories.syncRings(bodyEl)')
+      && feedMusicHtml.includes("if (viewersSheet && viewersSheet.classList.contains('visible')) window.closeStoryViewerList();")
       && feedMusicHtml.includes('if (window.pgOnStoryViewed) window.pgOnStoryViewed(ev);')
       && feedMusicHtml.includes('pointerDownStartedOnTapZones')
       && feedMusicHtml.includes('forceRestart: true')

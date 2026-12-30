@@ -1153,6 +1153,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     }
     var viewerOpts = ownerViewerOpts(ownerId);
     viewerOpts.queue = queue;
+    var viewersSheet = document.getElementById('storyViewerListSheet');
+    if (viewersSheet && viewersSheet.classList.contains('visible')) window.closeStoryViewerList();
     return window.openStoryViewer(list, startAt, viewerOpts);
   }
 
