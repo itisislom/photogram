@@ -419,7 +419,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
     }
     sheet.style.transition = '';
     sheet.style.opacity = '';
-    sheet.style.backgroundColor = '';
+    if (fromPop || fromSwipe !== true) sheet.style.backgroundColor = '';
     if (fromPop) {
       sheet.classList.add('pg-no-transition');
       sheet.classList.remove('visible');
@@ -591,9 +591,7 @@ export function renderGifPickerScript(t: Translations = ru): string {
     var closeThreshold = Math.min(panelHeight * 0.28, 140);
     sheet.style.transition = '';
     if (dragCurrentY > closeThreshold || (dragCurrentY > 40 && dragVelocityY > 0.55)) {
-      panel.style.transition = window.pgSheetOut(panelHeight - dragCurrentY, dragVelocityY);
-      void panel.offsetHeight;
-      panel.style.transform = 'translate3d(0, 100%, 0)';
+      window.pgSheetLeave(panel, dragCurrentY, dragVelocityY);
       closeGifPicker(false, true);
     } else {
       sheet.style.opacity = '';

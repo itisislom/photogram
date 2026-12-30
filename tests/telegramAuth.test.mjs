@@ -716,6 +716,7 @@ try {
   );
   assert.equal(profileRes.status, 200);
   const profileHtml = await profileRes.text();
+  assert.ok(profileHtml.includes('<a href="/feed" class="top-bar-title top-bar-brand">'), 'Profile logo must lead to the feed');
   assert.ok(profileHtml.includes('href="/login?add=1&amp;returnTo=%2Fprofile"'), 'Profile switcher Add Account must pass returnTo=/profile');
 
   const accListRes = await worker.fetch(
@@ -1795,7 +1796,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261230-v120', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261230-v121', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1837,7 +1838,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261230-v120"')
+    feedMusicHtml.includes('data-app-v="20261230-v121"')
       && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
       && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")
@@ -1873,6 +1874,10 @@ try {
       && exploreCrossfadeHtml.includes('&limit=18')
       && feedMusicHtml.includes('id="storyViewerViewsBtn"')
       && feedMusicHtml.includes('id="storyViewerViewsCount"')
+      && feedMusicHtml.includes('<div class="top-bar-title top-bar-brand">')
+      && feedMusicHtml.includes('window.pgSheetLeave = function')
+      && feedMusicHtml.split('window.pgSheetLeave(').length > 4
+      && !feedMusicHtml.includes('window.pgSheetOut(panelHeight')
       && feedMusicHtml.includes('window.pgStories.syncRings(bodyEl)')
       && feedMusicHtml.includes("if (viewersSheet && viewersSheet.classList.contains('visible')) window.closeStoryViewerList();")
       && feedMusicHtml.includes('if (window.pgOnStoryViewed) window.pgOnStoryViewed(ev);')

@@ -438,9 +438,7 @@ export function renderLikeListScript(t: Translations = ru): string {
     sheet.style.transition = '';
     var wasGrabberTap = dragStartedOnGrabber && dragMaxMoved < 8;
     if (wasGrabberTap || dragCurrentY > closeThreshold || (dragCurrentY > 36 && dragVelocityY > 0.45)) {
-      panel.style.transition = window.pgSheetOut(panelHeight - dragCurrentY, dragVelocityY);
-      void panel.offsetHeight;
-      panel.style.transform = 'translate3d(0, 100%, 0)';
+      window.pgSheetLeave(panel, dragCurrentY, dragVelocityY);
       window.closeLikeList(true, false);
     } else {
       sheet.style.backgroundColor = '';

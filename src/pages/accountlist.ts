@@ -152,7 +152,7 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
     isDragging = false;
     sheet.style.transition = '';
     sheet.style.opacity = '';
-    sheet.style.backgroundColor = '';
+    if (!fromDrag) sheet.style.backgroundColor = '';
     sheet.classList.remove('visible');
     sheet.setAttribute('aria-hidden', 'true');
     if (closeTimer) clearTimeout(closeTimer);
@@ -245,9 +245,7 @@ export function renderAccountSwitcherSheetScript(t: Translations = ru): string {
     var closeThreshold = Math.min(panelHeight * 0.25, 110);
     sheet.style.transition = '';
     if (currentY > closeThreshold || (currentY > 36 && velocityY > 0.5)) {
-      panel.style.transition = window.pgSheetOut(panelHeight - currentY, velocityY);
-      void panel.offsetHeight;
-      panel.style.transform = 'translate3d(0, 100%, 0)';
+      window.pgSheetLeave(panel, currentY, velocityY);
       closeSheet(true, false);
     } else {
       sheet.style.opacity = '';

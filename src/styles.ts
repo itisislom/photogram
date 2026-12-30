@@ -14124,6 +14124,7 @@ body:has(.modal-backdrop.visible, .comments-sheet-backdrop.visible, .likelist-sh
   font-size: 20px;
   font-weight: 800;
   letter-spacing: -0.6px;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .top-bar-brand svg {

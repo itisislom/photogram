@@ -597,6 +597,7 @@ export const kz: Translations = {
     deviceApprovingBtn: 'Расталуда...',
     deviceApproveSuccess: 'Құрылғы расталды',
     deviceErrUnverified: 'Бұл құрылғының кілттерін растау мүмкін болмады. Бетті жаңартып, кодтарды қайта салыстырыңыз.',
+    deviceErrLimit: (max) => `${max} құрылғы расталған, бұл ең көбі. Қажетсіздерін Баптауларда жойып, қайталап көріңіз.`,
     deviceRevokeBtn: 'Ажырату',
     deviceRevokeConfirm: 'Бұл құрылғыны қорғалған хат алмасудан ажыратасыз ба?',
     deviceRevokeSuccess: 'Құрылғы ажыратылды',

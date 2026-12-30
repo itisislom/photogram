@@ -1034,8 +1034,7 @@ export function renderChooseMusicScript(t: Translations = ru): string {
       var velocity = currentDy / elapsed;
       if (currentDy > 90 || (currentDy > 35 && velocity > 0.45)) {
         sheet.__pgFlung = true;
-        sheet.style.transition = window.pgSheetOut(Math.max(0, sheet.offsetHeight - currentDy), velocity);
-        sheet.style.transform = 'translate3d(0, 100%, 0)';
+        window.pgSheetLeave(sheet, currentDy, velocity);
         closeModal(true);
       } else {
         sheet.style.transition = '';

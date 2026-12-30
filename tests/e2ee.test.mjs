@@ -358,6 +358,82 @@ assert.strictEqual(raceRows.filter((r) => Number(r.is_primary) === 1).length, 1)
 assert.strictEqual(raceRows.filter((r) => r.approval_status === 'pending').length, 1);
 console.log('5. Atomic first-device registration race PASSED');
 
+const realRandomValues = crypto.getRandomValues;
+const rejectedIds = [0, 16381, 16382, 16383];
+let servedRejected = 0;
+crypto.getRandomValues = function (target) {
+  realRandomValues.call(crypto, target);
+  if (target.byteLength === 2 && servedRejected < rejectedIds.length) {
+    new Uint16Array(target.buffer, target.byteOffset, 1)[0] = rejectedIds[servedRejected++];
+  }
+  return target;
+};
+const regIdAcc = await registerUser('regid_user', 'RegId', 'StrongPass789!');
+const regIdBackend = createMemoryBackend();
+const regIdDev = new E2eeClient(regIdAcc.userId, regIdBackend, makeWorkerFetch(regIdAcc.token));
+clientsToClose.push(regIdDev);
+try {
+  await regIdDev.ensureInitialized();
+} finally {
+  delete crypto.getRandomValues;
+}
+assert.strictEqual(crypto.getRandomValues, realRandomValues);
+assert.strictEqual(servedRejected, rejectedIds.length);
+const freshRegId = await regIdBackend.get('meta', 'registrationId');
+assert.ok(freshRegId > 0 && freshRegId <= 16380);
+
+for (const [i, badId] of rejectedIds.entries()) {
+  sqlite.prepare("DELETE FROM auth_rate_limits WHERE key LIKE 'reg:%'").run();
+  const acc = await registerUser(`regid_stuck_${i}`, 'Stuck', 'StrongPass789!');
+  const backend = createMemoryBackend();
+  let blockRegister = true;
+  const realFetch = makeWorkerFetch(acc.token);
+  const gatedFetch = (input, init) => (blockRegister && String(input).includes('/api/e2ee/keys/register')
+    ? Promise.resolve(new Response('{}', { status: 400 }))
+    : realFetch(input, init));
+  const first = new E2eeClient(acc.userId, backend, gatedFetch);
+  clientsToClose.push(first);
+  await assert.rejects(first.ensureInitialized(), /Failed to register E2EE device keys/);
+  await backend.put('meta', 'registrationId', badId);
+  const deviceBefore = await backend.get('meta', 'deviceId');
+  const identityBefore = new Uint8Array((await first.store.getIdentityKeyPair()).pubKey);
+  blockRegister = false;
+  const reopened = new E2eeClient(acc.userId, backend, gatedFetch);
+  clientsToClose.push(reopened);
+  assert.strictEqual(await reopened.ensureInitialized(), deviceBefore);
+  assert.deepStrictEqual(new Uint8Array((await reopened.store.getIdentityKeyPair()).pubKey), identityBefore);
+  const healedId = await backend.get('meta', 'registrationId');
+  assert.ok(healedId > 0 && healedId <= 16380);
+  const row = sqlite.prepare('SELECT device_id, registration_id, approval_status FROM e2ee_devices WHERE user_id = ?').all(acc.userId);
+  assert.strictEqual(row.length, 1);
+  assert.strictEqual(Number(row[0].registration_id), healedId);
+  assert.strictEqual(row[0].approval_status, 'approved');
+}
+console.log('5b. Registration ids outside the accepted range are never issued and saved ones are replaced PASSED');
+sqlite.prepare("DELETE FROM auth_rate_limits WHERE key LIKE 'reg:%'").run();
+
+const fullAcc = await registerUser('full_devices', 'Full', 'StrongPass789!');
+const fullDev = new E2eeClient(fullAcc.userId, createMemoryBackend(), makeWorkerFetch(fullAcc.token));
+const extraDev = new E2eeClient(fullAcc.userId, createMemoryBackend(), makeWorkerFetch(fullAcc.token));
+clientsToClose.push(fullDev, extraDev);
+await fullDev.ensureInitialized();
+const extraId = await extraDev.ensureInitialized();
+const fillerRow = sqlite.prepare("SELECT * FROM e2ee_devices WHERE user_id = ? AND approval_status = 'approved'").get(fullAcc.userId);
+delete fillerRow.id;
+for (let i = 1; i <= 9; i++) {
+  const row = { ...fillerRow, device_id: 700000 + i, is_primary: 0 };
+  const cols = Object.keys(row);
+  sqlite.prepare(`INSERT INTO e2ee_devices (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...Object.values(row));
+}
+await assert.rejects(fullDev.approvePendingDevice(extraId), (err) => {
+  assert.strictEqual(err.code, 'MAX_DEVICES_REACHED');
+  assert.ok(/10 /.test(err.message), err.message);
+  return true;
+});
+sqlite.prepare('DELETE FROM e2ee_devices WHERE user_id = ? AND device_id BETWEEN 700001 AND 700009').run(fullAcc.userId);
+assert.strictEqual((await fullDev.approvePendingDevice(extraId)).success, true);
+console.log('5c. A full device list is named as the reason and approval works once there is room PASSED');
+
 const bobToken2 = await loginUser('bob_e2ee', 'StrongPass456!');
 const bobDev2Backend = createMemoryBackend();
 const bobDev2 = new E2eeClient(bobAcc.userId, bobDev2Backend, makeWorkerFetch(bobToken2));

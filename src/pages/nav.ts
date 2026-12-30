@@ -20,6 +20,9 @@ export function renderBottomNav(activeTab: 'feed' | 'explore' | 'profile' | 'cre
   </nav>`;
 }
 
-export function renderBrand(): string {
-  return `<div class="top-bar-title top-bar-brand">${LOGO_OUTLINE}<span>Photogram</span></div>`;
+export function renderBrand(homeHref = ''): string {
+  const inner = `${LOGO_OUTLINE}<span>Photogram</span>`;
+  return homeHref
+    ? `<a href="${esc(homeHref)}" class="top-bar-title top-bar-brand">${inner}</a>`
+    : `<div class="top-bar-title top-bar-brand">${inner}</div>`;
 }

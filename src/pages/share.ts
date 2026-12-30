@@ -520,7 +520,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     } else {
       sheet.style.transition = '';
       sheet.style.opacity = '';
-      sheet.style.backgroundColor = '';
+      if (fromSwipe !== true) sheet.style.backgroundColor = '';
       if (fromSwipe !== true && panel) {
         panel.style.transition = '';
         panel.style.transform = '';
@@ -598,9 +598,7 @@ export function renderShareSheetScript(currentUserId: number, t: Translations = 
     var closeThreshold = Math.min(panelHeight * 0.28, 140);
     sheet.style.transition = '';
     if (sheetCurrentY > closeThreshold || (sheetCurrentY > 40 && sheetVelocityY > 0.55)) {
-      panel.style.transition = window.pgSheetOut(panelHeight - sheetCurrentY, sheetVelocityY);
-      void panel.offsetHeight;
-      panel.style.transform = 'translate3d(0, 100%, 0)';
+      window.pgSheetLeave(panel, sheetCurrentY, sheetVelocityY);
       window.closeShareSheet(false, true);
     } else {
       sheet.style.opacity = '';

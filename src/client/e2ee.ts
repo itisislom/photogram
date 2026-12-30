@@ -576,6 +576,18 @@ function equalBuffers(a: ArrayBuffer, b: ArrayBuffer): boolean {
   return diff === 0;
 }
 
+const MAX_REGISTRATION_ID = 16380;
+
+function isValidRegistrationId(id: unknown): id is number {
+  return Number.isInteger(id) && Number(id) > 0 && Number(id) <= MAX_REGISTRATION_ID;
+}
+
+function createRegistrationId(): number {
+  let id = KeyHelper.generateRegistrationId();
+  while (!isValidRegistrationId(id)) id = KeyHelper.generateRegistrationId();
+  return id;
+}
+
 function randomPositiveInt31(): number {
   const arr = new Uint32Array(1);
   crypto.getRandomValues(arr);
@@ -2232,11 +2244,16 @@ export class E2eeClient {
     let spkSigB64 = await this.store.getSignedPreKeySig();
     let spkKp = spkId ? await this.store.loadSignedPreKey(spkId) : undefined;
 
+    if (regId !== undefined && !isValidRegistrationId(regId)) {
+      regId = createRegistrationId();
+      await this.store.setLocalRegistrationId(regId);
+    }
+
     let freshlyCreated = false;
     if (!deviceId || !regId || !identityKp || !spkId || !spkKp || !spkSigB64) {
       freshlyCreated = true;
       deviceId = randomPositiveInt31();
-      regId = KeyHelper.generateRegistrationId();
+      regId = createRegistrationId();
       identityKp = await KeyHelper.generateIdentityKeyPair();
       spkId = 1;
       const signedPreKey = await KeyHelper.generateSignedPreKey(identityKp, spkId);

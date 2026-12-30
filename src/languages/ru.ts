@@ -612,6 +612,7 @@ export const ru: Translations = {
     deviceApprovingBtn: 'Подтверждение...',
     deviceApproveSuccess: 'Устройство подтверждено',
     deviceErrUnverified: 'Не удалось подтвердить ключи этого устройства. Обновите страницу и сверьте коды ещё раз.',
+    deviceErrLimit: (max) => `Подтверждено уже ${max} устройств, это максимум. Удалите ненужные в Настройках и повторите.`,
     deviceRevokeBtn: 'Отключить',
     deviceRevokeConfirm: 'Отключить это устройство от защищённой переписки?',
     deviceRevokeSuccess: 'Устройство отключено',

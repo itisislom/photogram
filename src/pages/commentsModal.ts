@@ -774,10 +774,8 @@ export function renderCommentsSheetScript(t: Translations = ru): string {
     var closeThreshold = Math.min(panelHeight * 0.28, 140);
     if (sheetCurrentY > closeThreshold || (sheetCurrentY > 40 && sheetVelocityY > 0.55)) {
       sheet.style.transition = 'opacity 0.22s cubic-bezier(0.32, 0.72, 0, 1)';
-      panel.style.transition = window.pgSheetOut(panelHeight - sheetCurrentY, sheetVelocityY);
-      void panel.offsetHeight;
+      window.pgSheetLeave(panel, sheetCurrentY, sheetVelocityY);
       sheet.style.opacity = '0';
-      panel.style.transform = 'translate3d(0, 100%, 0)';
       panel.style.opacity = '0';
       window.closeCommentsSheet(true);
     } else {

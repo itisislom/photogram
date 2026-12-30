@@ -103,7 +103,7 @@ export function profilePage(data: ProfileData, t: Translations = ru, theme?: str
   const body = `
 <div class="app-layout">
   <header class="top-bar">
-    ${renderBrand()}
+    ${renderBrand('/feed')}
     ${is_owner ? `<button class="top-bar-action" id="openMenuBtn" type="button" aria-label="${escapeHtml(t.profile.menuTitle)}">${MENU_ICON}</button>` : ''}
   </header>
 

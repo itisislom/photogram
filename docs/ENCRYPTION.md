@@ -54,3 +54,7 @@
 - **Unencrypted message rows**: the app still displays old rows marked as unencrypted, so whoever can write to the database could insert a fake message. This does not let them read real ones.
 - **Login lock**: five wrong passwords lock sign-in to that account for 15 minutes, so someone who knows a username can block new sign-ins for that time. Open sessions keep working.
 - **No independent audit**: the code has not been reviewed by an outside specialist yet.
+
+## Device limit
+
+An account can have up to 10 approved devices. When the list is full, approving another one is refused with a message that asks to remove an unused device in Settings.

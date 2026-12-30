@@ -597,6 +597,7 @@ export const en: Translations = {
     deviceApprovingBtn: 'Approving...',
     deviceApproveSuccess: 'Device approved',
     deviceErrUnverified: "This device's keys could not be verified. Refresh the page and compare the codes again.",
+    deviceErrLimit: (max) => `${max} devices are already approved, which is the maximum. Remove the ones you do not need in Settings and try again.`,
     deviceRevokeBtn: 'Remove',
     deviceRevokeConfirm: 'Remove this device from protected chats?',
     deviceRevokeSuccess: 'Device removed',

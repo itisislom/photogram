@@ -1116,7 +1116,7 @@ export async function handleCreateDeviceChallenge(request: Request, env: Env): P
     signing_key_pub: r.signing_key_pub || '',
   }));
   if (approvedList.length >= MAX_DEVICES_PER_USER) {
-    return jsonError(t.common.networkError, 409, 'MAX_DEVICES_REACHED');
+    return jsonError(t.security.deviceErrLimit(MAX_DEVICES_PER_USER), 409, 'MAX_DEVICES_REACHED');
   }
 
   const challengeId = randomHex(16);
@@ -1285,7 +1285,7 @@ export async function handleApproveE2eeDevice(request: Request, env: Env): Promi
     signing_key_pub: r.signing_key_pub || '',
   }));
   if (approvedList.length >= MAX_DEVICES_PER_USER) {
-    return jsonError(t.common.networkError, 409, 'MAX_DEVICES_REACHED');
+    return jsonError(t.security.deviceErrLimit(MAX_DEVICES_PER_USER), 409, 'MAX_DEVICES_REACHED');
   }
 
   const expectedDevices: SignedDeviceListEntry[] = [

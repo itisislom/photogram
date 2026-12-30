@@ -535,6 +535,7 @@ export interface Translations {
     deviceApprovingBtn: string;
     deviceApproveSuccess: string;
     deviceErrUnverified: string;
+    deviceErrLimit: (max: number) => string;
     deviceRevokeBtn: string;
     deviceRevokeConfirm: string;
     deviceRevokeSuccess: string;

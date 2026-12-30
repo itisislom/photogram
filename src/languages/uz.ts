@@ -597,6 +597,7 @@ export const uz: Translations = {
     deviceApprovingBtn: 'Tasdiqlanmoqda...',
     deviceApproveSuccess: 'Qurilma tasdiqlandi',
     deviceErrUnverified: 'Bu qurilma kalitlarini tasdiqlab bo‘lmadi. Sahifani yangilab, kodlarni qayta solishtiring.',
+    deviceErrLimit: (max) => `Allaqachon ${max} ta qurilma tasdiqlangan, bu eng ko‘pi. Keraksizlarini Sozlamalarda o‘chirib, qayta urinib ko‘ring.`,
     deviceRevokeBtn: 'Uzish',
     deviceRevokeConfirm: 'Ushbu qurilmani himoyalangan yozishmadan uzasizmi?',
     deviceRevokeSuccess: 'Qurilma uzildi',

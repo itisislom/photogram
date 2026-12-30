@@ -306,7 +306,7 @@ export async function handleJoinWithAccountKey(request: Request, env: Env): Prom
     return jsonError(t.common.networkError, 409, 'TARGET_CHANGED');
   }
   if (approved.length >= MAX_DEVICES_PER_USER) {
-    return jsonError(t.common.networkError, 409, 'MAX_DEVICES_REACHED');
+    return jsonError(t.security.deviceErrLimit(MAX_DEVICES_PER_USER), 409, 'MAX_DEVICES_REACHED');
   }
   if ((await getSessionOlderThanDeviceRemoval(env, request, user.id)) !== null) {
     return jsonError(t.common.networkError, 403, 'PASSWORD_REQUIRED');

@@ -540,5 +540,12 @@ window.pgSheetOut = function(rest, velocity) {
   var ms = Math.round(Math.max(170, Math.min(300, rest * 1.8 / Math.max(0.9, velocity))));
   return 'transform ' + ms + 'ms cubic-bezier(0.25, 0.7, 0.35, 1), opacity ' + ms + 'ms ease';
 };
+window.pgSheetLeave = function(panel, dragged, velocity) {
+  var restTop = panel.getBoundingClientRect().top - dragged;
+  var target = Math.max(dragged, Math.ceil(window.innerHeight - restTop));
+  panel.style.transition = window.pgSheetOut(target - dragged, velocity);
+  void panel.offsetHeight;
+  panel.style.transform = 'translate3d(0, ' + target + 'px, 0)';
+};
 `;
 }
