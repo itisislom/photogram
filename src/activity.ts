@@ -19,6 +19,8 @@ export interface ActivitySummary {
 export interface ActivityLikedPostItem {
   post_id: number;
   image_key: string;
+  image_width: number;
+  image_height: number;
   caption: string;
   author_username: string;
   author_display_name: string;
@@ -62,6 +64,8 @@ export interface ActivityFollowItem {
 export interface ActivityPostItem {
   id: number;
   image_key: string;
+  image_width: number;
+  image_height: number;
   caption: string;
   created_at: string;
   likes_count: number;
@@ -162,7 +166,7 @@ export async function getActivitySectionData(
 
   if (section === 'likes') {
     const res = await env.DB.prepare(
-      `SELECT l.post_id, p.image_key, p.caption, u.username AS author_username, u.display_name AS author_display_name, u.is_verified AS author_is_verified, l.created_at AS liked_at
+      `SELECT l.post_id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, u.username AS author_username, u.display_name AS author_display_name, u.is_verified AS author_is_verified, l.created_at AS liked_at
        FROM likes l
        JOIN posts p ON p.id = l.post_id
        JOIN users u ON u.id = p.user_id
@@ -245,7 +249,7 @@ export async function getActivitySectionData(
 
   if (section === 'posts') {
     const res = await env.DB.prepare(
-      `SELECT p.id, p.image_key, p.caption, p.created_at,
+      `SELECT p.id, p.image_key, COALESCE(p.image_width, 0) AS image_width, COALESCE(p.image_height, 0) AS image_height, p.caption, p.created_at,
               (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
               (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
        FROM posts p

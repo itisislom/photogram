@@ -58,7 +58,7 @@ export function renderStoryViewerHtml(t: Translations = ru): string {
       </div>
 
       <div class="story-viewer-bottom">
-        <button type="button" class="story-views-btn" id="storyViewerViewsBtn" style="display:none;" aria-label="${escapeHtml(t.stories.viewersAria)}" title="${escapeHtml(t.stories.viewersTitle)}">${EYE_ICON}</button>
+        <button type="button" class="story-views-btn" id="storyViewerViewsBtn" style="display:none;" aria-label="${escapeHtml(t.stories.viewersAria)}" title="${escapeHtml(t.stories.viewersTitle)}">${EYE_ICON}<span class="story-views-count" id="storyViewerViewsCount" aria-hidden="true"></span></button>
         <div class="story-reply-pill" id="storyReplyPill">
           <input type="text" class="story-reply-input" id="storyReplyInput" maxlength="400" autocomplete="off" enterkeyhint="send" placeholder="${escapeHtml(t.stories.sendMessagePlaceholder)}" aria-label="${escapeHtml(t.stories.sendMessagePlaceholder)}">
           <button type="button" class="story-reply-send-btn" id="storyReplySendBtn" aria-label="${escapeHtml(t.share.send)}" title="${escapeHtml(t.share.send)}">${STORY_REPLY_SEND_ICON}</button>
@@ -73,6 +73,7 @@ export function renderStoryViewerHtml(t: Translations = ru): string {
 export function renderStoryViewerScript(t: Translations = ru): string {
   const cfg = safeJsonForScript({
     deleteStoryConfirm: t.stories.deleteStoryConfirm,
+    viewersAria: t.stories.viewersAria,
     deleteBtn: t.common.delete,
     cancelBtn: t.common.cancel,
     storyTitle: t.stories.publishTitle,
@@ -113,6 +114,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   var closeBtn = document.getElementById('storyViewerCloseBtn');
   var tapZones = document.getElementById('storyViewerTapZones');
   var viewsBtn = document.getElementById('storyViewerViewsBtn');
+  var viewsCountEl = document.getElementById('storyViewerViewsCount');
   var replyPill = document.getElementById('storyReplyPill');
   var replyInput = document.getElementById('storyReplyInput');
   var replySendBtn = document.getElementById('storyReplySendBtn');
@@ -865,8 +867,12 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (item.id) markStorySeen(item.id, item);
     if (!Array.isArray(item.viewers)) item.viewers = [];
     if (!Array.isArray(item.likers)) item.likers = [];
-    var viewsCount = typeof item.viewersCount === 'number' ? item.viewersCount : item.viewers.length;
+    if (typeof item.viewersCount !== 'number') item.viewersCount = item.viewers.length;
     if (viewsBtn) viewsBtn.style.display = isOwn ? 'inline-flex' : 'none';
+    if (isOwn) {
+      showViewsCount(item.viewersCount, false);
+      if (Date.now() - (item.viewersAskedAt || 0) > 15000) refreshViewers(item);
+    }
     if (replyPill) replyPill.style.display = isOwn ? 'none' : 'flex';
     syncLikeBtn(isStoryLiked(item));
     if (item.fromChat && !isOwn) loadChatStoryLike(item);
@@ -878,6 +884,102 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     startedAt = performance.now();
     rafId = requestAnimationFrame(tick);
   }
+
+  function makeDigit() {
+    var col = document.createElement('span');
+    col.className = 'pg-roll-digit';
+    var strip = document.createElement('span');
+    strip.className = 'pg-roll-strip';
+    for (var d = 0; d < 10; d++) {
+      var cell = document.createElement('span');
+      cell.textContent = String(d);
+      strip.appendChild(cell);
+    }
+    col.appendChild(strip);
+    return col;
+  }
+
+  function showViewsCount(count, animate) {
+    if (!viewsCountEl) return;
+    var n = Math.max(0, Number(count) || 0);
+    if (viewsBtn) viewsBtn.setAttribute('aria-label', cfg.viewersAria + (n > 0 ? ': ' + n : ''));
+    if (!animate) viewsCountEl.classList.add('is-instant');
+    if (n > 0) {
+      var text = window.formatPhotogramCompactCount ? window.formatPhotogramCompactCount(n) : String(n);
+      var cols = viewsCountEl.children;
+      while (cols.length > text.length) viewsCountEl.removeChild(cols[0]);
+      while (cols.length < text.length) viewsCountEl.insertBefore(document.createElement('span'), cols[0] || null);
+      for (var i = 0; i < text.length; i++) {
+        var ch = text.charAt(i);
+        var isDigit = ch >= '0' && ch <= '9';
+        if (!isDigit) {
+          if (cols[i].className || cols[i].textContent !== ch) {
+            var plain = document.createElement('span');
+            plain.textContent = ch;
+            viewsCountEl.replaceChild(plain, cols[i]);
+          }
+          continue;
+        }
+        if (cols[i].className !== 'pg-roll-digit') {
+          viewsCountEl.replaceChild(makeDigit(), cols[i]);
+          if (animate) void viewsCountEl.offsetWidth;
+        }
+        cols[i].firstElementChild.style.transform = 'translateY(-' + (Number(ch) * 10) + '%)';
+      }
+    }
+    viewsCountEl.classList.toggle('is-shown', n > 0);
+    if (!animate) {
+      void viewsCountEl.offsetWidth;
+      viewsCountEl.classList.remove('is-instant');
+    }
+  }
+
+  function syncViewsCount(item) {
+    if (isOpen && item && stories[activeIdx] === item && isOwnStoryItem(item)) showViewsCount(item.viewersCount, true);
+  }
+
+  function refreshViewers(item) {
+    var sid = String(item.id || '');
+    if (!/^[0-9]+$/.test(sid)) return;
+    item.viewersAskedAt = Date.now();
+    fetch('/api/stories/viewers?story_id=' + encodeURIComponent(sid), {
+      method: 'GET',
+      credentials: 'same-origin'
+    }).then(function(res) {
+      return res.ok ? res.json().catch(function() { return null; }) : null;
+    }).then(function(d) {
+      if (!d || !d.success || !Array.isArray(d.viewers)) return;
+      item.viewers = d.viewers;
+      item.viewersCount = d.viewers.length < 300 ? d.viewers.length : Math.max(300, Number(item.viewersCount) || 0);
+      syncViewsCount(item);
+      if (stories[activeIdx] === item && typeof window.updateStoryViewerList === 'function') {
+        window.updateStoryViewerList(d.viewers);
+      }
+    }).catch(function() {});
+  }
+
+  window.pgOnStoryViewed = function(ev) {
+    var sid = String(ev.story_id || '');
+    var vid = Number(ev.viewer_id || 0);
+    if (!sid || !vid) return;
+    var found = [];
+    var lists = [stories, storyCache.ownStories].concat(Object.keys(storyCache.byUserId).map(function(k) { return storyCache.byUserId[k]; }));
+    lists.forEach(function(list) {
+      (list || []).forEach(function(it) {
+        if (it && String(it.id) === sid && found.indexOf(it) === -1) found.push(it);
+      });
+    });
+    found.forEach(function(it) {
+      if (!Array.isArray(it.viewers)) it.viewers = [];
+      if (!it.liveViewers) it.liveViewers = {};
+      if (it.liveViewers[vid] || it.viewers.some(function(v) { return Number(v.userId) === vid; })) return;
+      it.liveViewers[vid] = true;
+      it.viewersCount = (Number(it.viewersCount) || 0) + 1;
+      syncViewsCount(it);
+      var sheet = document.getElementById('storyViewerListSheet');
+      if (isOpen && stories[activeIdx] === it && sheet && sheet.classList.contains('visible') && Date.now() - (it.viewersAskedAt || 0) > 2500) refreshViewers(it);
+    });
+  };
 
   function closeViewer(fromPop) {
     if (!isOpen) return;
@@ -1160,22 +1262,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
             if (isOpen) resumePlayback();
           }
         });
-        if (/^[0-9]+$/.test(sid)) {
-          fetch('/api/stories/viewers?story_id=' + encodeURIComponent(sid), {
-            method: 'GET',
-            credentials: 'same-origin'
-          }).then(function(res) {
-            return res.ok ? res.json().catch(function() { return null; }) : null;
-          }).then(function(d) {
-            if (d && d.success && Array.isArray(d.viewers)) {
-              item.viewers = d.viewers;
-              item.viewersCount = d.viewers.length;
-              if (typeof window.updateStoryViewerList === 'function') {
-                window.updateStoryViewerList(d.viewers);
-              }
-            }
-          }).catch(function() {});
-        }
+        refreshViewers(item);
       } else {
         resumePlayback();
       }

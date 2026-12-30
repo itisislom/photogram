@@ -1239,6 +1239,7 @@ try {
       await worker.fetch(new Request(`https://photogramapp.com${pagePath}`, { headers: { Cookie: bobSessionCookie } }), envTg)
     ).text();
     assert.ok(pHtml.includes('id="viewPostModal"'), `${pagePath} must render #viewPostModal`);
+    assert.ok(pHtml.includes('else closedResetTimer = setTimeout(resetClosedView, 320);') && pHtml.includes('!fromPop && !window.__pgClosingByBack && chatReturnTarget'), `${pagePath}: a closing post must keep its scroll position until it is hidden`);
     assert.ok(pHtml.includes('window.openPostModalById'), `${pagePath} must expose openPostModalById`);
     assert.ok((pHtml.match(/id="appShareSheet"/g) || []).length === 1, `${pagePath} must render #appShareSheet exactly once`);
   }
@@ -1794,7 +1795,7 @@ try {
   console.log('26. Pics/Feed/Stories dual-deck music crossfade, silent-WAV mobile unlock & nearby pre-resolution PASSED');
 
   const stylesCssRes = await worker.fetch(
-    new Request('https://photogramapp.com/app.css?v=20261230-v116', { headers: { Cookie: aliceSessionCookie } }),
+    new Request('https://photogramapp.com/app.css?v=20261230-v118', { headers: { Cookie: aliceSessionCookie } }),
     envTg,
   );
   assert.equal(stylesCssRes.status, 200);
@@ -1807,7 +1808,8 @@ try {
       && !/pgNav(?:Push|Pop)In|data-nav-kind="(?:push|pop)"|dmThreadSlide|pg-view-/.test(stylesCssText)
       && stylesCssText.includes('.pg-ambient canvas')
       && !stylesCssText.includes('.explore-grid-item:hover img')
-      && stylesCssText.includes('@media (hover: hover)')
+      && !/explore-item-likes-badge|profile-grid-overlay|explore-mosaic-grid/.test(stylesCssText)
+      && stylesCssText.includes('grid-row: span var(--pg-h, 20)')
       && stylesCssText.includes('.story-viewer-time')
       && stylesCssText.includes('.story-viewer-music-source')
       && stylesCssText.includes('.explore-load-skeleton')
@@ -1818,7 +1820,7 @@ try {
       && stylesCssText.includes('.story-share-btn')
       && stylesCssText.includes('z-index: 22200;')
       && stylesCssText.includes('drop-shadow(0 1px 4px rgba(0, 0, 0, 0.78))'),
-    '/app.css must include v104 instant navigation without slides, blurred photo background, hover-only Explore badge without image scale, story age/iTunes source styles, Explore skeleton tiles, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
+    '/app.css must include v104 instant navigation without slides, blurred photo background, photo grids without like previews and with real proportions, story age/iTunes source styles, Explore skeleton tiles, Telegram voice bars, expanded Pics likes count button, and shadowed story eye/share buttons',
   );
   const messagesNavRes = await worker.fetch(
     new Request('https://photogramapp.com/messages', { headers: { Cookie: aliceSessionCookie } }),
@@ -1832,7 +1834,7 @@ try {
     '/messages (voice waveforms & instant chat switch)',
   );
   assert.ok(
-    feedMusicHtml.includes('data-app-v="20261230-v116"')
+    feedMusicHtml.includes('data-app-v="20261230-v118"')
       && feedMusicHtml.includes("var wantMuted = opts.startMuted === undefined ? soundOff : Boolean(opts.startMuted);")
       && feedMusicHtml.includes('function isPageFrozen(')
       && feedMusicHtml.includes("p === '/messages'")
@@ -1867,12 +1869,13 @@ try {
       && exploreCrossfadeHtml.includes('data-pics-src=')
       && exploreCrossfadeHtml.includes('&limit=18')
       && feedMusicHtml.includes('id="storyViewerViewsBtn"')
-      && !feedMusicHtml.includes('id="storyViewerViewsCount"')
+      && feedMusicHtml.includes('id="storyViewerViewsCount"')
+      && feedMusicHtml.includes('if (window.pgOnStoryViewed) window.pgOnStoryViewed(ev);')
       && feedMusicHtml.includes('pointerDownStartedOnTapZones')
       && feedMusicHtml.includes('forceRestart: true')
       && feedMusicHtml.includes('stopStoryMusic(true)')
       && messagesNavHtml.includes('setCoverSrcSafe'),
-    'Explore must use eager grid batch loading + infinite-scroll skeleton tiles + instant thumb-to-full Pics upgrade + separated Pics like-count tap button; Story viewer must hide count beside eye icon; Post modal must reset music cover before load',
+    'Explore must use eager grid batch loading + infinite-scroll skeleton tiles + instant thumb-to-full Pics upgrade + separated Pics like-count tap button; Story viewer must show the live viewers count under the eye icon; Post modal must reset music cover before load',
   );
   assert.ok(
     exploreCrossfadeHtml.includes('window.pgGlide = (function()')

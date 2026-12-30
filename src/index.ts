@@ -1335,11 +1335,11 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
     }
 
     if (pathname === '/api/stories/view' && method === 'POST') {
-      return handleMarkStoryViewed(request, env);
+      return handleMarkStoryViewed(request, env, ctx);
     }
 
     if (pathname === '/api/stories/like' && method === 'POST') {
-      return handleToggleStoryLike(request, env);
+      return handleToggleStoryLike(request, env, ctx);
     }
 
     if (pathname === '/api/stories/delete' && method === 'POST') {

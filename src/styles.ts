@@ -1167,14 +1167,6 @@ body {
   transition: opacity 0.2s;
 }
 
-.explore-mosaic-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 2px;
-  grid-auto-flow: dense;
-  width: 100%;
-}
-
 .explore-grid-item {
   position: relative;
   width: 100%;
@@ -1187,56 +1179,12 @@ body {
   padding: 0;
 }
 
-.explore-mosaic-grid .explore-grid-item:nth-child(10n + 2) {
-  grid-column: span 2;
-  grid-row: span 2;
-}
-
 .explore-grid-item img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
   transition: opacity 0.2s ease;
-}
-
-.explore-item-likes-badge {
-  position: absolute;
-  bottom: 6px;
-  left: 6px;
-  background: rgba(0, 0, 0, 0.72);
-  color: #FFFFFF;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 7px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.15s ease, visibility 0.15s ease;
-}
-
-@media (hover: hover) {
-  .explore-grid-item:hover .explore-item-likes-badge {
-    opacity: 1;
-    visibility: visible;
-  }
-}
-
-.explore-grid-item:focus-visible .explore-item-likes-badge {
-  opacity: 1;
-  visibility: visible;
-}
-
-.explore-badge-part {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
 }
 
 .post-caption-block {
@@ -1755,13 +1703,14 @@ html[data-nav-kind="tab"] .bottom-nav {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.2s ease, visibility 0.2s ease;
+  transition: opacity 0.24s cubic-bezier(0.4, 0, 0.3, 1), visibility 0.24s ease;
 }
 
 .modal-backdrop.visible {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  transition: opacity 0.28s cubic-bezier(0.4, 0, 0.3, 1), visibility 0s;
 }
 
 .modal-content {
@@ -1777,12 +1726,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   gap: 14px;
   max-height: min(90dvh, 760px);
   overflow-y: auto;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.modal-backdrop.visible .modal-content {
-  opacity: 1;
 }
 
 .modal-header {
@@ -2280,7 +2223,7 @@ html[data-nav-kind="tab"] .bottom-nav {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.2s ease, visibility 0.2s ease;
+  transition: opacity 0.24s cubic-bezier(0.4, 0, 0.3, 1), visibility 0.24s ease;
 }
 
 .pics-modal.visible {
@@ -2638,12 +2581,12 @@ html[data-nav-kind="tab"] .bottom-nav {
   display: block;
 }
 
-.pg-refreshing .explore-mosaic-grid {
+.pg-refreshing #exploreGrid {
   opacity: 0.45;
   pointer-events: none;
 }
 
-.explore-mosaic-grid {
+#exploreGrid {
   transition: opacity 0.2s ease;
 }
 
@@ -2905,39 +2848,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   position: relative;
 }
 
-.profile-grid-overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.38);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  opacity: 0;
-  transition: opacity 0.15s ease;
-  color: #FFFFFF;
-  font-size: 14px;
-  font-weight: 700;
-  pointer-events: none;
-}
-
-.profile-grid-item:hover .profile-grid-overlay {
-  opacity: 1;
-}
-
-.profile-grid-stat {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.profile-grid-stat svg {
-  width: 18px;
-  height: 18px;
-  fill: #FFFFFF;
-  stroke: #FFFFFF;
-}
-
 
 .post-view-comments-section {
   display: flex;
@@ -2975,6 +2885,8 @@ html[data-nav-kind="tab"] .bottom-nav {
   font-size: 13px;
   line-height: 1.4;
   word-break: break-word;
+  border-radius: 10px;
+  transition: background-color 0.5s ease;
 }
 
 .comment-avatar {
@@ -3498,8 +3410,6 @@ html[data-nav-kind="tab"] .bottom-nav {
 .app-alert-backdrop {
   z-index: 30000;
   background: var(--modal-overlay);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 
 .app-alert-content {
@@ -3582,8 +3492,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   inset: 0;
   background: var(--modal-overlay);
   z-index: 15000;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -3592,7 +3500,7 @@ html[data-nav-kind="tab"] .bottom-nav {
   will-change: opacity;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  transition: opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1), background-color 0.3s ease;
+  transition: opacity 0.3s cubic-bezier(0.4, 0, 0.3, 1), background-color 0.3s ease;
 }
 
 .comments-sheet-backdrop.visible {
@@ -3787,8 +3695,6 @@ html[data-nav-kind="tab"] .bottom-nav {
   inset: 0;
   background: var(--modal-overlay);
   z-index: 16000;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -3796,7 +3702,7 @@ html[data-nav-kind="tab"] .bottom-nav {
   pointer-events: none;
   overscroll-behavior: contain;
   touch-action: none;
-  transition: opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1), background-color 0.3s ease;
+  transition: opacity 0.3s cubic-bezier(0.4, 0, 0.3, 1), background-color 0.3s ease;
 }
 
 .likelist-sheet-backdrop.visible {
@@ -4452,9 +4358,8 @@ html[data-nav-kind="tab"] .bottom-nav {
 }
 
 .post-related-item {
-  flex: 0 0 100px;
-  width: 100px;
-  height: 100px;
+  flex: 0 0 auto;
+  height: 132px;
   aspect-ratio: 1 / 1;
   position: relative;
   border: none;
@@ -8017,8 +7922,6 @@ body.dm-lock-scroll {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
-  border-radius: 18px;
-  overflow: hidden;
 }
 
 .activity-grid-tile {
@@ -8394,7 +8297,7 @@ body.dm-lock-scroll {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.2s ease, visibility 0.2s ease, background-color 0.3s ease;
+  transition: opacity 0.3s cubic-bezier(0.4, 0, 0.3, 1), visibility 0.3s ease, background-color 0.3s ease;
 }
 
 .share-sheet-backdrop.visible {
@@ -10472,12 +10375,13 @@ body.dm-lock-scroll {
   box-sizing: border-box;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.18s ease;
+  transition: opacity 0.24s cubic-bezier(0.4, 0, 0.3, 1);
 }
 
 .add-source-modal.visible {
   opacity: 1;
   pointer-events: auto;
+  transition: opacity 0.28s cubic-bezier(0.4, 0, 0.3, 1);
 }
 
 .add-source-card {
@@ -10836,7 +10740,7 @@ body.dm-lock-scroll {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.2s ease, visibility 0.2s ease;
+  transition: opacity 0.24s cubic-bezier(0.4, 0, 0.3, 1), visibility 0.24s ease;
 }
 
 .choosemusic-backdrop.visible {
@@ -13451,7 +13355,7 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.2s ease, visibility 0.2s ease;
+  transition: opacity 0.24s cubic-bezier(0.4, 0, 0.3, 1), visibility 0.24s ease;
 }
 
 .story-viewer-backdrop.visible {
@@ -13806,6 +13710,7 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
   border-radius: 50%;
   backdrop-filter: blur(18px) saturate(1.4);
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  position: relative;
 }
 
 .story-views-btn svg {
@@ -14082,6 +13987,114 @@ html[data-theme="dark"] .pg-story-avatar-ring.is-seen {
 .story-viewer-list-row,
 .add-source-option {
   transition: background-color 0.25s ease;
+}
+
+.pg-masonry-host {
+  width: 100%;
+  container-type: inline-size;
+}
+
+.pg-masonry {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  width: 100%;
+}
+
+.pg-masonry > .profile-empty {
+  grid-column: 1 / -1;
+}
+
+.pg-masonry > .pg-tile {
+  border-radius: 6px;
+}
+
+@supports (width: 1cqw) {
+  .pg-masonry {
+    gap: 0 3px;
+    grid-auto-flow: dense;
+    grid-auto-rows: calc((100cqw - 6px) / 60);
+  }
+
+  .pg-masonry > .pg-tile {
+    aspect-ratio: auto;
+    height: calc(100% - 3px);
+    grid-row: span var(--pg-h, 20);
+  }
+
+  .pg-masonry > .profile-empty {
+    grid-row: span 24;
+  }
+}
+
+.story-views-btn svg {
+  transition: transform 0.42s cubic-bezier(0.3, 1.35, 0.5, 1);
+}
+
+.story-views-btn:has(.story-views-count.is-shown) svg {
+  transform: translateY(-3px);
+}
+
+.story-views-count {
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  border-radius: 9px;
+  background: rgba(22, 22, 26, 0.86);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+  opacity: 0;
+  transform: translateX(-50%) scale(0.5);
+  transition: opacity 0.22s ease, transform 0.42s cubic-bezier(0.3, 1.35, 0.5, 1);
+}
+
+.story-views-count.is-shown {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+
+.story-views-count.is-instant,
+.story-views-count.is-instant * {
+  transition: none;
+}
+
+.pg-roll-digit {
+  display: inline-block;
+  height: 16px;
+  overflow: hidden;
+}
+
+.pg-roll-strip {
+  display: block;
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pg-roll-strip > span {
+  display: block;
+  height: 16px;
+}
+
+@media (min-width: 601px) {
+  .comments-sheet-backdrop.visible .comments-sheet-panel,
+  .likelist-sheet-backdrop.visible .likelist-sheet-panel,
+  .share-sheet-backdrop.visible .share-sheet-panel {
+    transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  }
+
+  #viewPostModal .post-view-modal-content {
+    height: min(90dvh, 760px);
+  }
 }
 
 body:has(.modal-backdrop.visible, .comments-sheet-backdrop.visible, .likelist-sheet-backdrop.visible, .share-sheet-backdrop.visible, .choosemusic-backdrop.visible, .story-viewer-backdrop.visible, .pics-modal.visible, .add-source-modal.visible) {

@@ -1,3 +1,4 @@
+import { emitUserEvent } from './realtime';
 import { Env, User } from './types';
 import { getUserFromRequest } from './auth';
 import { moderatePostImages } from './functions/moderation';
@@ -784,7 +785,26 @@ export async function handleGetUserStories(request: Request, env: Env, url: URL)
   return jsonResponse({ success: true, userId: Number(targetUser.id), stories });
 }
 
-export async function handleMarkStoryViewed(request: Request, env: Env): Promise<Response> {
+async function recordStoryView(
+  env: Env,
+  storyId: number,
+  ownerId: number,
+  viewerId: number,
+  nowIso: string,
+  ctx?: ExecutionContext,
+): Promise<void> {
+  const res = await env.DB.prepare(
+    'INSERT OR IGNORE INTO story_views (story_id, viewer_id, viewed_at) VALUES (?1, ?2, ?3)',
+  )
+    .bind(storyId, viewerId, nowIso)
+    .run();
+  if (ownerId === viewerId || !(Number(res.meta?.changes) > 0)) return;
+  const sent = emitUserEvent(env, ownerId, { type: 'story.viewed', story_id: storyId, viewer_id: viewerId });
+  if (ctx) ctx.waitUntil(sent);
+  else await sent;
+}
+
+export async function handleMarkStoryViewed(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const currentUser = await getUserFromRequest(env, request);
   if (!currentUser) return jsonError('Unauthorized', 401);
 
@@ -805,16 +825,12 @@ export async function handleMarkStoryViewed(request: Request, env: Env): Promise
 
   if (!story) return jsonError('Story not found', 404);
 
-  await env.DB.prepare(
-    'INSERT OR IGNORE INTO story_views (story_id, viewer_id, viewed_at) VALUES (?1, ?2, ?3)',
-  )
-    .bind(storyId, currentUser.id, nowIso)
-    .run();
+  await recordStoryView(env, storyId, Number(story.user_id), Number(currentUser.id), nowIso, ctx);
 
   return jsonResponse({ success: true });
 }
 
-export async function handleToggleStoryLike(request: Request, env: Env): Promise<Response> {
+export async function handleToggleStoryLike(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const currentUser = await getUserFromRequest(env, request);
   if (!currentUser) return jsonError('Unauthorized', 401);
 
@@ -838,11 +854,7 @@ export async function handleToggleStoryLike(request: Request, env: Env): Promise
     return jsonError('Cannot like own story', 400);
   }
 
-  await env.DB.prepare(
-    'INSERT OR IGNORE INTO story_views (story_id, viewer_id, viewed_at) VALUES (?1, ?2, ?3)',
-  )
-    .bind(storyId, currentUser.id, nowIso)
-    .run();
+  await recordStoryView(env, storyId, Number(story.user_id), Number(currentUser.id), nowIso, ctx);
 
   const existing = await env.DB.prepare(
     'SELECT story_id FROM story_likes WHERE story_id = ?1 AND user_id = ?2',

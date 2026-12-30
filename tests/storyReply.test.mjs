@@ -61,11 +61,16 @@ const DB = {
     return out;
   },
 };
+const hubEvents = [];
 const env = {
   DB,
   PASSWORD_PEPPER: 'unit-test-pepper-value',
   STORAGE: { async put() {}, async get() { return null; }, async delete() {} },
-  REALTIME_HUB: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response(JSON.stringify({ ok: true, online: true })) }) },
+  REALTIME_HUB: { idFromName: (n) => n, get: (name) => ({ fetch: async (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    if (new URL(req.url).pathname === '/emit') hubEvents.push({ to: name, event: (await req.json()).event });
+    return new Response(JSON.stringify({ ok: true, online: true }));
+  } }) },
 };
 
 async function api(cookie, urlPath, init = {}) {
@@ -124,7 +129,7 @@ function makeBrowser(user) {
   const doc = { activeElement: null };
   class El {
     constructor() {
-      this.listeners = {}; this.classes = new Set(); this.style = {}; this.dataset = {}; this.attrs = {}; this.value = ''; this.textContent = ''; this.innerHTML = '';
+      this.listeners = {}; this.classes = new Set(); this.style = {}; this.dataset = {}; this.attrs = {}; this.value = ''; this.textContent = ''; this.innerHTML = ''; this.children = [];
       this.classList = {
         add: (...c) => c.forEach((x) => this.classes.add(x)),
         remove: (...c) => c.forEach((x) => this.classes.delete(x)),
@@ -140,7 +145,13 @@ function makeBrowser(user) {
     }
     setAttribute(k, v) { this.attrs[k] = v; }
     getAttribute(k) { return this.attrs[k] ?? null; }
-    appendChild() {}
+    get firstElementChild() { return this.children[0] || null; }
+    get className() { return [...this.classes].join(' '); }
+    set className(v) { this.classes = new Set(String(v).split(' ').filter(Boolean)); }
+    appendChild(c) { this.children.push(c); return c; }
+    insertBefore(c, ref) { this.children.splice(ref ? this.children.indexOf(ref) : this.children.length, 0, c); return c; }
+    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+    replaceChild(c, old) { this.children[this.children.indexOf(old)] = c; return old; }
     querySelector() { return null; }
     querySelectorAll() { return []; }
     getBoundingClientRect() { return { left: 0, width: 100 }; }
@@ -351,6 +362,40 @@ console.log('2. Visible send button and strings in four languages PASSED');
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(own.sends().length, 0, 'Replying to your own story must be impossible');
   console.log('6. Message requests, recipient policy, missing keys and own stories PASSED');
+}
+
+{
+  const owner = await makeUser('owner_v');
+  const seenId = addStory(owner);
+  const viewed = () => hubEvents.filter((e) => e.event?.type === 'story.viewed');
+  const post = (path, who) => api(who.cookie, path, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://photogramapp.com' }, body: JSON.stringify({ story_id: seenId, liked: true }) });
+  hubEvents.length = 0;
+  assert.equal((await post('/api/stories/view', owner)).status, 200);
+  assert.equal(viewed().length, 0, 'Own view must not be reported');
+  assert.equal((await post('/api/stories/view', viewerUser)).status, 200);
+  assert.equal((await post('/api/stories/view', viewerUser)).status, 200);
+  assert.deepEqual(viewed().map((e) => [e.to, e.event.story_id, e.event.viewer_id]), [[`u:${owner.id}`, seenId, viewerUser.id]], 'A new viewer is reported once and only to the author');
+  assert.equal((await post('/api/stories/like', viewerUser)).status, 200);
+  assert.equal(viewed().length, 1);
+
+  const b = makeBrowser(owner);
+  const count = b.el('storyViewerViewsCount');
+  const shown = () => count.children.map((c) => (c.className === 'pg-roll-digit' ? c.children[0].style.transform.match(/-(\d+)0?%/)[1].replace(/0$/, '') || '0' : c.textContent)).join('');
+  const list = await storiesOf(owner, owner);
+  assert.equal(list[0].viewersCount, 1);
+  b.win.openStoryViewer(list, 0);
+  assert.ok(count.classes.has('is-shown'));
+  assert.equal(shown(), '1');
+  b.win.openStoryViewer([{ ...list[0], id: 'local_1', viewersCount: 0 }], 0);
+  assert.ok(!count.classes.has('is-shown'), 'Zero viewers must show nothing');
+  b.win.openStoryViewer([{ ...list[0], id: 'local_1', viewersCount: 42 }], 0);
+  assert.equal(shown(), '42');
+  b.win.openStoryViewer(list, 0);
+  const live = { type: 'story.viewed', story_id: seenId, viewer_id: eve.id };
+  b.win.pgOnStoryViewed(live);
+  b.win.pgOnStoryViewed(live);
+  assert.equal(shown(), '2', 'The same viewer must be counted once');
+  console.log('7. Story viewers count and the live event for the author PASSED');
 }
 
 console.log('All story reply tests PASSED');

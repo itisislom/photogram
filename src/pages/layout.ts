@@ -47,7 +47,7 @@ const EDIT_POST_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="no
 const CLOSE_MODAL_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
 declare const __E2EE_INTEGRITY__: string;
 
-export const APP_STYLE_VERSION = '20261230-v116';
+export const APP_STYLE_VERSION = '20261230-v118';
 const E2EE_INTEGRITY = typeof __E2EE_INTEGRITY__ === 'string' ? __E2EE_INTEGRITY__ : '';
 
 let activeCspNonce = '';
@@ -4052,6 +4052,10 @@ ${renderShareSheetScript(0, t)}
 
       function handleGlobalEvent(ev) {
         if (!ev || typeof ev.type !== 'string') return;
+        if (ev.type === 'story.viewed') {
+          if (window.pgOnStoryViewed) window.pgOnStoryViewed(ev);
+          return;
+        }
         if (ev.type === 'unread.updated') {
           if (typeof ev.messages === 'number' && window.updateUnreadMessagesBadge) {
             window.updateUnreadMessagesBadge(ev.messages);
@@ -6797,7 +6801,9 @@ ${iosEmojiScript ? `${trustedScriptOpen()}${iosEmojiScript}</script>
     if (overlayStack.length > 0 && sameRoute) {
       var top = overlayStack.pop();
       if (top && typeof top.closeFn === 'function') {
-        try { top.closeFn(true); } catch (e) {}
+        window.__pgClosingByBack = true;
+        try { top.closeFn(!window.matchMedia('(hover: hover) and (pointer: fine)').matches); } catch (e) {}
+        window.__pgClosingByBack = false;
       }
       return;
     }

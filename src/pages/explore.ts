@@ -1,16 +1,15 @@
 import { ExploreData, User } from '../types';
 import { layout, escapeHtml, safeJsonForScript, renderVerifiedBadge, MORE_DOTS_ICON, TRASH_POST_ICON, POST_SOUND_ON_ICON, POST_SOUND_OFF_ICON, POST_MUSIC_MINI_ICON, postMediaUrl } from './layout';
 import { renderBottomNav, CLOSE_ICON } from './nav';
-import { COMMENT_ICON, MINI_COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
+import { COMMENT_ICON, renderCommentsSheetHtml, renderCommentsSheetScript } from './commentsModal';
 import { SHARE_ICON } from './share';
-import { renderSkeleton } from './motion';
+import { renderSkeleton, tileStyle } from './motion';
 import { Translations } from '../languages/types';
 import { ru } from '../languages/ru';
 import { formatLocalizedFullDate, formatLocalizedTime, getClientDateFormat, formatCompactCount } from '../languages';
 
 const SEARCH_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 const HEART_ICON = `<svg class="heart-icon-svg" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
-const MINI_HEART_ICON = `<svg viewBox="0 0 24 24" width="12" height="12" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
 const HEART_BURST_ICON = `<svg viewBox="0 0 24 24" width="88" height="88" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="filter: drop-shadow(0 4px 16px rgba(0,0,0,0.5));"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
 const CAROUSEL_BADGE_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M18 2H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/><path d="M4 8H2v12a2 2 0 0 0 2 2h12v-2H4V8z"/></svg>`;
 const CAROUSEL_PREV_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`;
@@ -103,10 +102,10 @@ export function explorePage(
 
   const postsGridHtml = postList.length > 0
     ? `
-    <div class="explore-section">
-      <div class="explore-mosaic-grid" id="exploreGrid">
+    <div class="explore-section pg-masonry-host">
+      <div class="pg-masonry" id="exploreGrid">
         ${postList.map((p, idx) => `
-          <button class="explore-grid-item post-item-btn" type="button"
+          <button class="explore-grid-item pg-tile post-item-btn" type="button"${tileStyle(p.image_width, p.image_height)}
             data-post-id="${p.id}"
             data-author-id="${p.user_id}"
             data-author-verified="${p.is_verified ? '1' : '0'}"
@@ -116,10 +115,6 @@ export function explorePage(
             data-is-liked="${p.is_liked ? '1' : '0'}">
             <img src="${postMediaUrl(p.image_key, 'thumb')}" alt="${escapeHtml(t.nav.explore)}" loading="eager" decoding="async"${idx < 9 ? ' fetchpriority="high"' : ''}>
             ${Array.isArray(p.media) && p.media.length > 1 ? `<span class="grid-carousel-badge" aria-hidden="true">${CAROUSEL_BADGE_ICON}</span>` : ''}
-            <div class="explore-item-likes-badge">
-              <span class="explore-badge-part">${MINI_HEART_ICON} <span class="badge-count">${p.likes_count ?? 0}</span></span>
-              <span class="explore-badge-part">${MINI_COMMENT_ICON} <span class="badge-comments-count">${p.comments_count ?? 0}</span></span>
-            </div>
           </button>
         `).join('')}
       </div>
@@ -1042,8 +1037,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     if (gridBtn) {
       gridBtn.dataset.isLiked = newLiked ? '1' : '0';
       gridBtn.dataset.likesCount = newCount;
-      var badgeEl = gridBtn.querySelector('.badge-count');
-      if (badgeEl) badgeEl.textContent = newCount;
     }
 
     try {
@@ -1064,8 +1057,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
         if (gridBtn) {
           gridBtn.dataset.isLiked = serverLiked ? '1' : '0';
           gridBtn.dataset.likesCount = serverCount;
-          var bEl = gridBtn.querySelector('.badge-count');
-          if (bEl) bEl.textContent = serverCount;
         }
       } else {
         if (likeBtn) {
@@ -1076,8 +1067,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
         if (gridBtn) {
           gridBtn.dataset.isLiked = wasLiked ? '1' : '0';
           gridBtn.dataset.likesCount = prevCount;
-          var bEl2 = gridBtn.querySelector('.badge-count');
-          if (bEl2) bEl2.textContent = prevCount;
         }
         if (res.status === 401 || (data && data.error && (data.error.includes('авториз') || data.error.includes('войти')))) {
           if (window.showAppAlert) window.showAppAlert({ isAuth: true, message: data ? data.error : '' });
@@ -1092,8 +1081,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       if (gridBtn) {
         gridBtn.dataset.isLiked = wasLiked ? '1' : '0';
         gridBtn.dataset.likesCount = prevCount;
-        var bEl3 = gridBtn.querySelector('.badge-count');
-        if (bEl3) bEl3.textContent = prevCount;
       }
       if (window.showAppAlert) window.showAppAlert({ message: i18n.networkError });
     } finally {
@@ -1201,8 +1188,6 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
                 if (countEl) countEl.textContent = newCount;
                 if (gridBtn) {
                   gridBtn.dataset.commentsCount = newCount;
-                  var bCount = gridBtn.querySelector('.badge-comments-count');
-                  if (bCount) bCount.textContent = newCount;
                 }
               }
             });
@@ -1290,7 +1275,7 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
     var gridEl = document.getElementById('exploreGrid');
     if (gridEl) return gridEl;
     if (!defaultContent) return null;
-    defaultContent.innerHTML = '<div class="explore-section"><div class="explore-mosaic-grid" id="exploreGrid"></div></div>';
+    defaultContent.innerHTML = '<div class="explore-section pg-masonry-host"><div class="pg-masonry" id="exploreGrid"></div></div>';
     return document.getElementById('exploreGrid');
   }
 
@@ -1332,13 +1317,10 @@ window.__pgCurrentUserProfile = ${safeJsonForScript({
       var fullUrl = isWebpPost ? (mediaBase + '?v=full') : mediaBase;
 
       var isCarousel = Array.isArray(p.media) && p.media.length > 1;
-      gridHtml += '<button class="explore-grid-item post-item-btn" type="button" data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-index="' + idx + '" data-likes-count="' + likes + '" data-comments-count="' + comments + '" data-is-liked="' + liked + '">' +
+      var tileSpan = window.pgTileSpan(p.image_width, p.image_height);
+      gridHtml += '<button class="explore-grid-item pg-tile post-item-btn" type="button"' + (tileSpan ? ' style="--pg-h:' + tileSpan + '"' : '') + ' data-post-id="' + Number(p.id) + '" data-author-id="' + Number(p.user_id) + '" data-author-verified="' + (Number(p.is_verified) === 1 ? '1' : '0') + '" data-index="' + idx + '" data-likes-count="' + likes + '" data-comments-count="' + comments + '" data-is-liked="' + liked + '">' +
         '<img src="' + thumbUrl + '" alt="Explore" loading="eager" decoding="async">' +
         (isCarousel ? '<span class="grid-carousel-badge" aria-hidden="true">' + ${safeJsonForScript(CAROUSEL_BADGE_ICON)} + '</span>' : '') +
-        '<div class="explore-item-likes-badge">' +
-          '<span class="explore-badge-part">' + ${safeJsonForScript(MINI_HEART_ICON)} + ' <span class="badge-count">' + likes + '</span></span>' +
-          '<span class="explore-badge-part">' + ${safeJsonForScript(MINI_COMMENT_ICON)} + ' <span class="badge-comments-count">' + comments + '</span></span>' +
-        '</div>' +
       '</button>';
 
       var pw = Number(p.image_width) || 0;

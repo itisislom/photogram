@@ -17,8 +17,32 @@ export function renderSkeleton(kind: SkeletonKind, count: number): string {
   return `<div class="pg-skel pg-skel-${kind}" aria-hidden="true">${ITEMS[kind].repeat(count)}</div>`;
 }
 
+const TILE_UNITS = 20;
+const TILE_MIN_RATIO = 9 / 16;
+const TILE_MAX_RATIO = 1.91;
+
+export function tileRatio(width: unknown, height: unknown): number {
+  const w = Number(width) || 0;
+  const h = Number(height) || 0;
+  return w > 0 && h > 0 ? Math.max(TILE_MIN_RATIO, Math.min(TILE_MAX_RATIO, w / h)) : 0;
+}
+
+export function tileStyle(width: unknown, height: unknown): string {
+  const ratio = tileRatio(width, height);
+  return ratio > 0 ? ` style="--pg-h:${Math.round(TILE_UNITS / ratio)}"` : '';
+}
+
 export function renderMotionScript(): string {
   return `
+window.pgTileRatio = function(w, h) {
+  w = Number(w) || 0;
+  h = Number(h) || 0;
+  return w > 0 && h > 0 ? Math.max(${TILE_MIN_RATIO}, Math.min(${TILE_MAX_RATIO}, w / h)) : 0;
+};
+window.pgTileSpan = function(w, h) {
+  var ratio = window.pgTileRatio(w, h);
+  return ratio > 0 ? String(Math.round(${TILE_UNITS} / ratio)) : '';
+};
 window.pgGlide = (function() {
   var STIFFNESS = 0.0155;
 
@@ -156,7 +180,19 @@ window.pgGlide = (function() {
     });
   }, { rootMargin: '240px' }) : null;
 
+  function fitTile(img) {
+    var tile = img.closest('.pg-tile');
+    if (!tile || tile.style.getPropertyValue('--pg-h')) return;
+    var fit = function() {
+      var span = window.pgTileSpan(img.naturalWidth, img.naturalHeight);
+      if (span) tile.style.setProperty('--pg-h', span);
+    };
+    if (isReady(img)) fit();
+    else img.addEventListener('load', fit, { once: true });
+  }
+
   function watchPhoto(img) {
+    if (!img.__pgWatched) fitTile(img);
     if (!photoIo || img.__pgWatched) return;
     img.__pgWatched = true;
     var host = img.closest(HOSTS);
@@ -229,7 +265,7 @@ export function renderTouchMotionScript(): string {
   var HOLDABLE = '.dm-msg-bubble, .comment-item';
   var IGNORED = 'input, textarea, select, [contenteditable="true"], [disabled], [aria-disabled="true"], .likelist-sheet-grabber-hit, .story-tap-zone';
   var MENUS = '.dm-ctx-menu, .dm-thread-dropdown, .crop-aspect-menu, .publishmenu-aspect-menu, .story-viewer-menu, .comment-ctx-menu';
-  var WINDOWS = '.modal-backdrop, .story-viewer-backdrop, .choosemusic-backdrop';
+  var WINDOWS = '.modal-backdrop, .story-viewer-backdrop, .choosemusic-backdrop, .add-source-modal';
   var ZOOMED = '#viewPostModal, #dmPhotoLightbox, .story-viewer-backdrop';
   var TOASTS = '.app-bottom-toast';
   var FRAMES = 24;
@@ -377,7 +413,7 @@ export function renderTouchMotionScript(): string {
   function slide(el, open) {
     el.animate(
       open ? [{ translate: '0 100%' }, { translate: '0 0' }] : [{ translate: '0 0' }, { translate: '0 100%' }],
-      { duration: open ? 460 : 220, easing: open ? 'cubic-bezier(0.32, 0.72, 0, 1)' : 'cubic-bezier(0.4, 0, 1, 1)' }
+      { duration: open ? 460 : 260, easing: open ? 'cubic-bezier(0.32, 0.72, 0, 1)' : 'cubic-bezier(0.4, 0, 1, 1)' }
     );
   }
 
@@ -415,7 +451,7 @@ export function renderTouchMotionScript(): string {
     var story = el.matches('.story-viewer-backdrop');
     var zoomed = el.matches(ZOOMED);
     if (open) popIn(card, story ? 0.3 : (zoomed ? 0.86 : 0.9), zoomed);
-    else popOut(card, story ? 0.55 : (zoomed ? 0.9 : 0.95), 200);
+    else popOut(card, story ? 0.55 : (zoomed ? 0.9 : 0.95), 260);
   }
 
   function heartBeat(btn) {

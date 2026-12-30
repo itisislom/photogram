@@ -533,12 +533,12 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
 
     if (apiSec === 'likes' || apiSec === 'posts') {
       var grid = document.createElement('div');
-      grid.className = 'activity-photo-grid';
+      grid.className = 'activity-photo-grid pg-masonry';
       currentItems.forEach(function(item) {
         var pid = apiSec === 'likes' ? item.post_id : item.id;
         var author = apiSec === 'likes' ? item.author_username : cfg.currentUser.username;
         var tile = document.createElement(selectMode ? 'button' : 'a');
-        tile.className = 'activity-grid-tile' + (selectedIds[String(pid)] ? ' is-selected' : '');
+        tile.className = 'activity-grid-tile pg-tile' + (selectedIds[String(pid)] ? ' is-selected' : '');
         if (selectMode) {
           tile.type = 'button';
           tile.addEventListener('click', function() {
@@ -547,6 +547,8 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         } else {
           tile.href = '/u/' + encodeURIComponent(author) + '?post=' + encodeURIComponent(String(pid)) + '&from=back';
         }
+        var span = window.pgTileSpan(item.image_width, item.image_height);
+        if (span) tile.style.setProperty('--pg-h', span);
         var img = document.createElement('img');
         img.src = safeMediaUrl(item.image_key, 'thumb');
         img.alt = item.caption || '';
@@ -578,7 +580,10 @@ ${renderPostModalScript({ currentUserId: Number(currentUser.id), interceptPostLi
         }
         grid.appendChild(tile);
       });
-      listRoot.appendChild(grid);
+      var gridHost = document.createElement('div');
+      gridHost.className = 'pg-masonry-host';
+      gridHost.appendChild(grid);
+      listRoot.appendChild(gridHost);
       syncSelectControls();
       return;
     }

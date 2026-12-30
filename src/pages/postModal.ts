@@ -342,8 +342,6 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
       var gridBtn = document.querySelector('.post-item-btn[data-post-id="' + activePostId + '"]');
       if (gridBtn) {
         gridBtn.dataset.commentsCount = count;
-        var gridCountSpan = gridBtn.querySelector('.grid-comments-val');
-        if (gridCountSpan) gridCountSpan.textContent = count;
       }
     }
   }
@@ -746,6 +744,29 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
   }
 
   var commentsLoadSeq = 0;
+  var prefetchedComments = null;
+  var openSettledAt = 0;
+
+  function requestComments(postId) {
+    return fetch('/api/posts/comments?post_id=' + encodeURIComponent(postId));
+  }
+
+  function glideToComments(el, loadSeq, isTarget) {
+    setTimeout(function() {
+      var body = viewModal ? viewModal.querySelector('.post-view-scroll-body') : null;
+      if (!body || loadSeq !== commentsLoadSeq || !el.isConnected || !viewModal.classList.contains('visible')) return;
+      var box = body.getBoundingClientRect();
+      var row = el.getBoundingClientRect();
+      var lead = isTarget ? Math.max(12, (body.clientHeight - row.height) / 2) : 48;
+      window.pgGlide(body, 'y', body.scrollTop + row.top - box.top - lead, {
+        onEnd: function() {
+          if (!isTarget) return;
+          el.classList.add('is-highlighted');
+          setTimeout(function() { el.classList.remove('is-highlighted'); }, 1900);
+        }
+      });
+    }, Math.max(40, openSettledAt - performance.now()));
+  }
 
   async function loadComments(postId, expectedCount) {
     if (!viewCommentsList) return;
@@ -761,13 +782,17 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     }
 
     try {
-      var res = await fetch('/api/posts/comments?post_id=' + encodeURIComponent(postId));
+      var ready = prefetchedComments && prefetchedComments.postId === String(postId) ? prefetchedComments.request : null;
+      prefetchedComments = null;
+      var res = await (ready || requestComments(postId));
       var data = await res.json();
       clearTimeout(loadingTimer);
       if (loadSeq !== commentsLoadSeq) return;
       if (res.ok && data.success) {
         currentPostAuthor = data.post_author || null;
+        var hadSkeleton = Boolean(viewCommentsList.querySelector('.pg-skel'));
         renderCommentsList(data.comments || []);
+        if (!hadSkeleton && data.comments && data.comments.length > 0) window.pgSoftIn(viewCommentsList, 320);
         updateCommentsCountUI(data.comments_count || 0);
         if (pendingFocusCommentId > 0 || pendingFocusComments) {
           var focusCid = pendingFocusCommentId;
@@ -781,17 +806,9 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
               repBlock.classList.add('is-expanded');
               updateThreadToggleLabel(repBlock.closest('.comment-thread'));
             }
-            setTimeout(function() {
-              try { targetCommentEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (se) {}
-              targetCommentEl.classList.add('is-highlighted');
-              setTimeout(function() {
-                targetCommentEl.classList.remove('is-highlighted');
-              }, 2200);
-            }, 80);
+            glideToComments(targetCommentEl, loadSeq, true);
           } else if (focusAny && viewCommentsList) {
-            setTimeout(function() {
-              try { viewCommentsList.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (se) {}
-            }, 80);
+            glideToComments(viewCommentsList, loadSeq, false);
           }
         } else if (pendingRestoreScrollTop > 0 && viewModal) {
           var rsTop = pendingRestoreScrollTop;
@@ -954,7 +971,9 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
                 return '/media/' + encodeURIComponent(mk) + (mk.slice(-5) === '.webp' ? '?v=full' : '');
               }))
             : '';
+          var relRatio = window.pgTileRatio(p.image_width, p.image_height);
           html += '<button type="button" class="post-related-item post-item-btn" ' +
+            (relRatio ? 'style="aspect-ratio:' + relRatio.toFixed(4) + '" ' : '') +
             'data-post-id="' + p.id + '" ' +
             'data-author-id="' + p.user_id + '" ' +
             'data-author-username="' + escapeHtmlClient(p.username || '') + '" ' +
@@ -983,6 +1002,7 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
         });
         grid.innerHTML = html;
         sec.style.display = 'block';
+        window.pgSoftIn(sec, 320);
         if (window.initTelemetryObserver) window.initTelemetryObserver();
         grid.querySelectorAll('.post-related-item').forEach(function(item) {
           item.onclick = function() {
@@ -1112,7 +1132,9 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     if (window.__pgStopExploreMusicAudio) {
       try { window.__pgStopExploreMusicAudio(); } catch (ae) {}
     }
+    clearTimeout(closedResetTimer);
     var scrollBody = viewModal.querySelector('.post-view-scroll-body');
+    window.pgGlide.stop(scrollBody);
     var restoreScrollTop = (opts && typeof opts.restoreScrollTop === 'number' && opts.restoreScrollTop > 0) ? opts.restoreScrollTop : 0;
     pendingRestoreScrollTop = restoreScrollTop;
     if (scrollBody) scrollBody.scrollTop = restoreScrollTop;
@@ -1355,7 +1377,9 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
       viewModal.classList.add('visible');
       void viewModal.offsetWidth;
       viewModal.classList.remove('pg-no-transition');
+      openSettledAt = 0;
     } else {
+      if (!viewModal.classList.contains('visible')) openSettledAt = performance.now() + 280;
       viewModal.classList.add('visible');
     }
     if (scrollBody && restoreScrollTop > 0) {
@@ -1380,12 +1404,30 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
     }
   }
 
-  function closePostView(fromPop) {
+  var closedResetTimer = null;
+
+  function resetClosedView() {
+    if (!viewModal || viewModal.classList.contains('visible')) return;
     stopViewMusicMarquee();
+    if (viewMusicCover) {
+      viewMusicCover.onload = null;
+      viewMusicCover.onerror = null;
+      viewMusicCover.removeAttribute('data-cover-track-id');
+      viewMusicCover.removeAttribute('src');
+      viewMusicCover.style.display = 'none';
+    }
+    if (viewMusicIcon) viewMusicIcon.style.display = 'inline-flex';
+    var scrollBody = viewModal.querySelector('.post-view-scroll-body');
+    if (scrollBody) scrollBody.scrollTop = 0;
+  }
+
+  function closePostView(fromPop) {
+    window.pgGlide.stop(viewModal ? viewModal.querySelector('.post-view-scroll-body') : null);
+    if (viewMusicToggleBtn) viewMusicToggleBtn.setAttribute('data-music-toggle-post', '');
     if (window.pgPostMusic && window.pgPostMusic.stop) window.pgPostMusic.stop();
     if (window.endModalDwell) window.endModalDwell();
     cancelReplyMode();
-    if (!fromPop && chatReturnTarget) {
+    if (!fromPop && !window.__pgClosingByBack && chatReturnTarget) {
       var targetPath = chatReturnTarget;
       var useHistBack = chatReturnUseHistoryBack;
       chatReturnTarget = '';
@@ -1427,16 +1469,10 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
         viewModal.classList.remove('visible');
       }
     }
-    if (viewMusicCover) {
-      viewMusicCover.onload = null;
-      viewMusicCover.onerror = null;
-      viewMusicCover.removeAttribute('data-cover-track-id');
-      viewMusicCover.removeAttribute('src');
-      viewMusicCover.style.display = 'none';
-    }
-    if (viewMusicIcon) viewMusicIcon.style.display = 'inline-flex';
-    var scrollBody = viewModal ? viewModal.querySelector('.post-view-scroll-body') : null;
-    if (scrollBody) scrollBody.scrollTop = 0;
+    clearTimeout(closedResetTimer);
+    if (fromPop) resetClosedView();
+    else closedResetTimer = setTimeout(resetClosedView, 320);
+    commentsLoadSeq++;
     activePostId = null;
     activePostDataset = null;
     pendingRestoreScrollTop = 0;
@@ -2102,6 +2138,9 @@ ${currentUserId > 0 ? `window.__pgStoriesCurrentUserId = ${currentUserId};` : ''
       try { window.pgPostMusic.prepareGesture(); } catch (ge) {}
     }
     var mySeq = ++postModalFetchSeq;
+    var early = { postId: String(pid), request: requestComments(String(pid)) };
+    early.request.catch(function() {});
+    prefetchedComments = early;
     try {
       var res = await fetch('/api/posts/get?id=' + encodeURIComponent(String(pid)), {
         credentials: 'same-origin',

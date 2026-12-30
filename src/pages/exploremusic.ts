@@ -1,4 +1,4 @@
-import { renderSkeleton } from './motion';
+import { renderSkeleton, tileStyle } from './motion';
 import { User } from '../types';
 import { ExploreMusicPostItem } from '../posts';
 import { Translations } from '../languages/types';
@@ -26,8 +26,6 @@ const MUSIC_NOTE_ICON = `<svg viewBox="0 0 24 24" width="32" height="32" fill="n
 const PLAY_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
 const PAUSE_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4.5" height="16" rx="1"/><rect x="13.5" y="4" width="4.5" height="16" rx="1"/></svg>`;
 const APPLE_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.79-.96 2.84 1.04.08 2.09-.52 2.72-1.3z"/></svg>`;
-const HEART_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
-const COMMENT_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
 const CAROUSEL_BADGE_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M18 2H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/><path d="M4 8H2v12a2 2 0 0 0 2 2h12v-2H4V8z"/></svg>`;
 
 function renderGridTile(p: ExploreMusicPostItem, fallbackAlt: string, originalLabel: string): string {
@@ -35,14 +33,10 @@ function renderGridTile(p: ExploreMusicPostItem, fallbackAlt: string, originalLa
   const href = `/u/${encodeURIComponent(p.username)}?post=${p.id}&from=back`;
   const thumbSrc = postMediaUrl(p.image_key, 'thumb');
   const altText = p.caption ? p.caption.slice(0, 100) : fallbackAlt;
-  return `<a href="${href}" class="profile-grid-item exploremusic-grid-item${p.is_original ? ' is-original' : ''}" data-post-id="${p.id}">
+  return `<a href="${href}" class="profile-grid-item pg-tile exploremusic-grid-item${p.is_original ? ' is-original' : ''}" data-post-id="${p.id}"${tileStyle(p.image_width, p.image_height)}>
     <img src="${thumbSrc}" alt="${escapeHtml(altText)}" loading="lazy" decoding="async">
     ${p.is_original ? `<span class="grid-original-badge">${escapeHtml(originalLabel)}</span>` : ''}
     ${isCarousel ? `<span class="grid-carousel-badge" aria-hidden="true">${CAROUSEL_BADGE_ICON}</span>` : ''}
-    <div class="profile-grid-overlay">
-      <div class="profile-grid-stat">${HEART_ICON} <span>${p.likes_count ?? 0}</span></div>
-      <div class="profile-grid-stat">${COMMENT_ICON} <span>${p.comments_count ?? 0}</span></div>
-    </div>
   </a>`;
 }
 
@@ -95,10 +89,10 @@ export function exploreMusicPage(
   }
 
   const gridHtml = data.posts.length > 0
-    ? `<div class="profile-grid exploremusic-grid" id="exploreMusicGrid">
+    ? `<div class="profile-grid pg-masonry exploremusic-grid" id="exploreMusicGrid">
         ${data.posts.map((p) => renderGridTile(p, displayTitle, t.common.originalBadge)).join('')}
       </div>`
-    : `<div class="profile-grid exploremusic-grid" id="exploreMusicGrid" style="display:none;"></div>
+    : `<div class="profile-grid pg-masonry exploremusic-grid" id="exploreMusicGrid" style="display:none;"></div>
        <div class="profile-empty exploremusic-empty" id="exploreMusicEmpty">${escapeHtml(em.noPostsYet)}</div>`;
 
   const body = `
@@ -151,7 +145,7 @@ export function exploreMusicPage(
       </div>
     </section>
 
-    <section class="exploremusic-grid-section">
+    <section class="exploremusic-grid-section pg-masonry-host">
       ${gridHtml}
       <div class="exploremusic-loader" id="exploreMusicLoader" style="display:${data.hasMore ? 'flex' : 'none'};">${renderSkeleton('grid', 3)}</div>
     </section>
@@ -178,8 +172,6 @@ export function exploreMusicPage(
       unknownTrack: em.unknownTrack,
     },
     icons: {
-      heart: HEART_ICON,
-      comment: COMMENT_ICON,
       carousel: CAROUSEL_BADGE_ICON,
     },
   });
@@ -529,7 +521,9 @@ ${renderPostModalScript({ currentUserId: Number(_currentUser?.id || 0), intercep
 
   function createPostTile(p) {
     var a = document.createElement('a');
-    a.className = 'profile-grid-item exploremusic-grid-item';
+    a.className = 'profile-grid-item pg-tile exploremusic-grid-item';
+    var span = window.pgTileSpan(p.image_width, p.image_height);
+    if (span) a.style.setProperty('--pg-h', span);
     a.href = '/u/' + encodeURIComponent(String(p.username || '')) + '?post=' + encodeURIComponent(String(p.id)) + '&from=back';
     a.setAttribute('data-post-id', String(p.id));
 
@@ -548,26 +542,6 @@ ${renderPostModalScript({ currentUserId: Number(_currentUser?.id || 0), intercep
       a.appendChild(badge);
     }
 
-    var overlay = document.createElement('div');
-    overlay.className = 'profile-grid-overlay';
-
-    var likeStat = document.createElement('div');
-    likeStat.className = 'profile-grid-stat';
-    likeStat.innerHTML = cfg.icons.heart + ' ';
-    var likeSpan = document.createElement('span');
-    likeSpan.textContent = String(Number(p.likes_count) || 0);
-    likeStat.appendChild(likeSpan);
-
-    var commentStat = document.createElement('div');
-    commentStat.className = 'profile-grid-stat';
-    commentStat.innerHTML = cfg.icons.comment + ' ';
-    var commentSpan = document.createElement('span');
-    commentSpan.textContent = String(Number(p.comments_count) || 0);
-    commentStat.appendChild(commentSpan);
-
-    overlay.appendChild(likeStat);
-    overlay.appendChild(commentStat);
-    a.appendChild(overlay);
     return a;
   }
 
