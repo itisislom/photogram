@@ -23,6 +23,8 @@ Build the client E2EE bundle + Pages worker and run the automated E2EE & securit
 npm run build:pages
 npm test
 ```
+GitHub Actions (`.github/workflows/ci.yml`) runs the type check, the build and all tests on Linux with Node.js 24 and 26 for every push to `main` and every pull request. Packages are installed with `npm ci`, exactly as recorded in `package-lock.json`. It uses no secrets and does not deploy.
+
 Start the realtime Durable Objects worker and the main Pages dev server in separate terminals:
 ```bash
 npm run dev:realtime

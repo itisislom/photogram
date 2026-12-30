@@ -3,7 +3,8 @@ import nodeCrypto from 'node:crypto';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/_worker.js';
-import '../dist/e2ee.js';
+
+new Function('process', 'require', 'module', fs.readFileSync(new URL('../dist/e2ee.js', import.meta.url), 'utf8'))();
 
 if (typeof crypto.subtle.timingSafeEqual !== 'function') {
   crypto.subtle.timingSafeEqual = (a, b) => {
