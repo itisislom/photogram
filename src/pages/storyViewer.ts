@@ -303,16 +303,18 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     });
     storyCache.ownStories = own;
     storyCache.followedGroups = grps;
+    var prevByUserId = storyCache.byUserId;
+    var prevByUsername = storyCache.byUsername;
     storyCache.byUserId = {};
     storyCache.byUsername = {};
-    ringCache.byUserId = {};
-    ringCache.byUsername = {};
     storyCache.fetchedAt = Date.now();
     var curUid = Number(window.__pgStoriesCurrentUserId || window.__pgE2eeUserId || 0);
     if (own.length > 0) {
       storeUserStoriesInCache(own[0].authorId || curUid, own[0].authorUsername || '', own, askedAt);
     } else if (curUid > 0) {
-      checkedRingAt.uid[String(curUid)] = Date.now();
+      var ownRing = ringCache.byUserId[String(curUid)];
+      if (ownRing) delete ringCache.byUsername[String(ownRing.username || '').toLowerCase()];
+      delete ringCache.byUserId[String(curUid)];
     }
     for (var i = 0; i < grps.length; i++) {
       var g = grps[i];
@@ -320,7 +322,16 @@ export function renderStoryViewerScript(t: Translations = ru): string {
       var u = g.user || {};
       storeUserStoriesInCache(u.id || g.stories[0].authorId, u.username || g.stories[0].authorUsername, g.stories, askedAt);
     }
+    var hasLeft = false;
+    Object.keys(prevByUserId).forEach(function(k) {
+      if (!storyCache.byUserId[k]) { delete checkedRingAt.uid[k]; hasLeft = true; }
+    });
+    Object.keys(prevByUsername).forEach(function(k) {
+      if (!storyCache.byUsername[k]) { delete checkedRingAt.uname[k]; hasLeft = true; }
+    });
+    if (curUid > 0 && !own.length) checkedRingAt.uid[String(curUid)] = Date.now();
     applyRingsToRoot(document, true);
+    if (hasLeft) scheduleHydrateRings();
     return storyCache;
   }
 
@@ -387,7 +398,10 @@ export function renderStoryViewerScript(t: Translations = ru): string {
   }
 
   async function fetchMissingRings(missingUids, missingUnames) {
-    if (activeRingsPromise) return activeRingsPromise;
+    if (activeRingsPromise) {
+      activeRingsPromise.then(scheduleHydrateRings);
+      return activeRingsPromise;
+    }
     var uids = missingUids.slice(0, 50);
     var unames = missingUnames.slice(0, 50);
     if (!uids.length && !unames.length) return;
@@ -398,6 +412,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     if (uids.length) qs.push('user_ids=' + encodeURIComponent(uids.join(',')));
     if (unames.length) qs.push('usernames=' + encodeURIComponent(unames.join(',')));
     activeRingsPromise = (async function() {
+      var answered = false;
       try {
         var res = await fetch('/api/stories/rings?' + qs.join('&'), {
           method: 'GET',
@@ -406,6 +421,17 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         if (res.ok) {
           var d = await res.json().catch(function() { return null; });
           if (d && d.success && Array.isArray(d.rings)) {
+            answered = true;
+            uids.forEach(function(k) {
+              var old = ringCache.byUserId[k];
+              if (old) delete ringCache.byUsername[String(old.username || '').toLowerCase()];
+              delete ringCache.byUserId[k];
+            });
+            unames.forEach(function(k) {
+              var old = ringCache.byUsername[k];
+              if (old) delete ringCache.byUserId[String(old.userId || '')];
+              delete ringCache.byUsername[k];
+            });
             for (var r = 0; r < d.rings.length; r++) {
               var info = d.rings[r];
               if (!info || !info.userId) continue;
@@ -418,6 +444,11 @@ export function renderStoryViewerScript(t: Translations = ru): string {
           }
         }
       } catch (e) {}
+      if (!answered) {
+        var retryAt = Date.now() - 25000;
+        uids.forEach(function(k) { checkedRingAt.uid[k] = retryAt; });
+        unames.forEach(function(k) { checkedRingAt.uname[k] = retryAt; });
+      }
       activeRingsPromise = null;
     })();
     return activeRingsPromise;
@@ -489,6 +520,8 @@ export function renderStoryViewerScript(t: Translations = ru): string {
         el.removeAttribute('data-pg-story-active');
         el.removeAttribute('data-pg-story-uid');
         el.removeAttribute('data-pg-story-uname');
+      }
+      if (!list || !list.length) {
         if (!skipFetch) {
           if (uid && /^[0-9]+$/.test(uid) && (!checkedRingAt.uid[uid] || (nowMs - checkedRingAt.uid[uid]) > 30000)) {
             missingUidSet[uid] = true;
@@ -1128,6 +1161,7 @@ export function renderStoryViewerScript(t: Translations = ru): string {
     loadAll: loadAllActiveStoriesMap,
     saveForUser: saveStoriesForUser,
     hydrateRings: hydrateAllRings,
+    syncRings: function(rootEl) { applyRingsToRoot(rootEl || document, false); },
     isAllSeen: areAllStoriesSeen,
     firstUnseenIndex: findFirstUnseenIndex,
     markSeen: markStorySeen,

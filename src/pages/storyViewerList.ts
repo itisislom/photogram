@@ -176,6 +176,7 @@ export function renderStoryViewerListScript(t: Translations = ru): string {
 
       bodyEl.appendChild(row);
     }
+    if (window.pgStories && window.pgStories.syncRings) window.pgStories.syncRings(bodyEl);
   }
 
   window.closeStoryViewerList = function(fromPop, fromSwipe) {
